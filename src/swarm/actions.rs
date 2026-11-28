@@ -109,8 +109,70 @@ fn last_agents_cache() -> &'static std::sync::Mutex<HashMap<String, Vec<Value>>>
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+type TplCacheEntry = (Instant, Option<String>, Vec<Value>);
+
+fn templates_cache() -> &'static Mutex<HashMap<String, TplCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, TplCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const TEMPLATES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn invalidate_templates_cache(inst_id: &str) {
+    if let Ok(mut cache) = templates_cache().lock() {
+        cache.remove(inst_id);
+    }
+}
+
+fn cached_list_templates(
+    state: &Arc<AppState>,
+    inst_id: &str,
+    version: Option<&str>,
+    force: bool,
+) -> Result<(Vec<Value>, u64), String> {
+    if !force {
+        if let Ok(cache) = templates_cache().lock() {
+            if let Some((ts, cached_ver, items)) = cache.get(inst_id) {
+                if ts.elapsed() < TEMPLATES_CACHE_TTL && cached_ver.as_deref() == version {
+                    return Ok((items.clone(), 0));
+                }
+            }
+        }
+    }
+    let (data, elapsed_ms) = call_and_unwrap(state, inst_id, "list_templates", json!({}), 8_000)?;
+    let arr = data
+        .get("templates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Ok(mut cache) = templates_cache().lock() {
+        cache.insert(
+            inst_id.to_string(),
+            (Instant::now(), version.map(ToOwned::to_owned), arr.clone()),
+        );
+    }
+    Ok((arr, elapsed_ms))
+}
+
 fn extract_swarm_class(v: &Value) -> Option<String> {
     normalize_swarm_class(v.get("class").and_then(Value::as_str))
+}
+
+fn server_tool_accepts_prop(
+    state: &Arc<AppState>,
+    server_id: &str,
+    tool: &str,
+    prop: &str,
+) -> bool {
+    let servers = lockv(&state.servers);
+    servers
+        .iter()
+        .find(|s| s.id == server_id)
+        .and_then(|s| s.tools.iter().find(|t| t.name == tool))
+        .and_then(|t| t.input_schema.as_ref())
+        .and_then(|sc| sc.get("properties"))
+        .and_then(Value::as_object)
+        .is_some_and(|props| props.contains_key(prop))
 }
 
 fn agent_class_key(agent_name: &str) -> String {
@@ -328,6 +390,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         workspace: Option<String>,
         locked: bool,
         paired: bool,
+        has_list_templates: bool,
     }
     struct ResidentSnap {
         id: String,
@@ -339,6 +402,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         bridge_port: Option<u16>,
         locked: bool,
         paired: bool,
+        has_memory: bool,
+        has_reload: bool,
     }
 
     let (instances_snap, residents_snap, mcp_targets) = {
@@ -348,13 +413,25 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         let mut targets = Vec::new();
         for s in servers.iter() {
             let url = server_url_str(&s.transport, s.bound_host.as_deref());
+            let hybrid_path = if matches!(s.transport, Transport::Stdio { .. }) || s.via_ssh {
+                Some(format!("/mcp/s/{}", s.id))
+            } else {
+                None
+            };
             let auth = crate::auth::net::server_auth_status(s);
             let meta = detect_server(s);
-            if let Some(ref u) = url {
+            if !matches!(meta.as_ref().map(|m| m.kind), Some(SwarmKind::Instance))
+                && (url.is_some() || hybrid_path.is_some())
+            {
                 targets.push(json!({
                     "id": s.id,
                     "label": s.label,
-                    "url": u,
+                    "transport": match s.transport {
+                        Transport::Http { .. } => "http",
+                        Transport::Stdio { .. } => "stdio",
+                    },
+                    "url": url,
+                    "hybrid_path": hybrid_path,
                     "state": s.state.as_str(),
                     "swarm_kind": meta.as_ref().map(|m| m.kind.as_str()),
                 }));
@@ -371,6 +448,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         workspace: m.workspace,
                         locked: auth.locked,
                         paired: auth.paired,
+                        has_list_templates: s.tools.iter().any(|t| t.name == "list_templates"),
                     }),
                     SwarmKind::Resident => ress.push(ResidentSnap {
                         id: s.id.clone(),
@@ -382,6 +460,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         bridge_port: m.bridge_port,
                         locked: auth.locked,
                         paired: auth.paired,
+                        has_memory: s.tools.iter().any(|t| t.name == "memory_search"),
+                        has_reload: s.tools.iter().any(|t| t.name == "reload"),
                     }),
                 }
             }
@@ -398,10 +478,11 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                 scope.spawn(move || {
                     let mut agents = Value::Array(vec![]);
                     let mut runs = Value::Array(vec![]);
+                    let mut templates = Value::Array(vec![]);
                     let mut error: Option<String> = None;
                     let mut stale_agents = false;
                     if inst.state == SState::Up {
-                        let (ag_res, runs_res) = std::thread::scope(|inner| {
+                        let (ag_res, runs_res, tpl_res) = std::thread::scope(|inner| {
                             let st1 = Arc::clone(&st);
                             let id1 = inst.id.clone();
                             let h_ag = inner.spawn(move || {
@@ -424,7 +505,21 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                                     8_000,
                                 )
                             });
-                            (h_ag.join().ok(), h_runs.join().ok())
+                            let h_tpl = if inst.has_list_templates {
+                                let st3 = Arc::clone(&st);
+                                let id3 = inst.id.clone();
+                                let ver3 = inst.version.clone();
+                                Some(inner.spawn(move || {
+                                    cached_list_templates(&st3, &id3, ver3.as_deref(), false)
+                                }))
+                            } else {
+                                None
+                            };
+                            (
+                                h_ag.join().ok(),
+                                h_runs.join().ok(),
+                                h_tpl.and_then(|h| h.join().ok()),
+                            )
                         });
                         match ag_res {
                             Some(Ok((v, _))) => {
@@ -457,6 +552,9 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                                 runs = v;
                             }
                         }
+                        if let Some(Ok((arr, _))) = tpl_res {
+                            templates = Value::Array(arr);
+                        }
                     }
                     json!({
                         "id": inst.id,
@@ -471,6 +569,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         "agents": agents,
                         "stale_agents": stale_agents,
                         "runs": runs,
+                        "templates": templates,
                         "error": error,
                     })
                 })
@@ -511,6 +610,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         "bridge_port": r.bridge_port,
                         "locked": r.locked,
                         "paired": r.paired,
+                        "has_memory": r.has_memory,
+                        "has_reload": r.has_reload,
                         "status": status_val,
                         "error": error,
                     })
@@ -609,25 +710,35 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(name) = req_str(req, "name") else {
                 return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
             };
-            let Some(prompt) = req_str(req, "prompt") else {
-                return Some(json!({"ok": false, "error": "prompt manquant"}));
-            };
-            // NB : `create_agent` dans Swarm-control valide son entrée en `.strict()`
-            // et n'accepte pas de champ `class` — on mémorise `class` côté MCP Control.
+            let prompt = req_str(req, "prompt");
+            let template = req_str(req, "template");
+            if prompt.is_none() && template.is_none() {
+                return Some(json!({"ok": false, "error": "prompt ou template requis"}));
+            }
             let wanted_class = normalize_swarm_class(req_str(req, "class"));
             let mut args = Map::new();
             args.insert("name".into(), json!(name));
-            args.insert("prompt".into(), json!(prompt));
+            if let Some(p) = prompt {
+                args.insert("prompt".into(), json!(p));
+            }
+            if let Some(t) = template {
+                args.insert("template".into(), json!(t));
+            }
             for k in ["runner", "model", "copyEnvFrom", "cloneFrom", "config"] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
             }
-            if let Some(b) = req.get("resident").and_then(Value::as_bool) {
-                args.insert("resident".into(), json!(b));
+            for k in ["resident", "executable", "unit"] {
+                if let Some(b) = req.get(k).and_then(Value::as_bool) {
+                    args.insert(k.into(), json!(b));
+                }
             }
-            if let Some(b) = req.get("executable").and_then(Value::as_bool) {
-                args.insert("executable".into(), json!(b));
+            // Envoyer `class` uniquement si l'instance cible l'accepte dans son schéma `.strict()`.
+            if let Some(ref cls) = wanted_class {
+                if server_tool_accepts_prop(state, inst, "create_agent", "class") {
+                    args.insert("class".into(), json!(cls));
+                }
             }
             manage::add_log(
                 state,
@@ -636,13 +747,21 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             );
             match call_and_unwrap(state, inst, "create_agent", Value::Object(args), 25_000) {
                 Ok((data, elapsed_ms)) => {
-                    if let Some(ref cls) = wanted_class {
+                    invalidate_templates_cache(inst);
+                    let effective_cls = wanted_class.or_else(|| {
+                        normalize_swarm_class(
+                            data.get("class")
+                                .or_else(|| data.get("template").and_then(|t| t.get("class")))
+                                .and_then(Value::as_str),
+                        )
+                    });
+                    if let Some(ref cls) = effective_cls {
                         set_agent_class_by_name(state, name, Some(cls));
                     }
                     let followed_id = data.get("resident").and_then(|r| {
                         let url = r.get("url")?.as_str()?;
                         let lbl = r.get("name").and_then(Value::as_str);
-                        auto_follow_resident_url(state, url, name, lbl, wanted_class.as_deref())
+                        auto_follow_resident_url(state, url, name, lbl, effective_cls.as_deref())
                     });
                     json!({
                         "ok": true,
@@ -755,6 +874,12 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(v));
                 }
             }
+            let class_arg = req.get("class").and_then(Value::as_str);
+            if let Some(cls) = class_arg {
+                if server_tool_accepts_prop(state, inst, "update_agent_config", "class") {
+                    args.insert("class".into(), json!(cls));
+                }
+            }
             if let Some(arr) = req.get("mcpServers").and_then(Value::as_array) {
                 args.insert("mcpServers".into(), Value::Array(arr.clone()));
             }
@@ -774,6 +899,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 15_000,
             ) {
                 Ok((data, elapsed_ms)) => {
+                    if let Some(cls) = class_arg {
+                        let trimmed = cls.trim();
+                        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+                            set_agent_class_by_name(state, name, None);
+                        } else if let Some(norm) = normalize_swarm_class(Some(trimmed)) {
+                            set_agent_class_by_name(state, name, Some(&norm));
+                        }
+                    }
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
                 Err(e) => json!({"ok": false, "error": e}),
@@ -985,11 +1118,29 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 .get("background")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let verify = req.get("verify").and_then(Value::as_bool).unwrap_or(false);
+            if verify && background {
+                return Some(json!({
+                    "ok": false,
+                    "error": "verify:true exige background:false (tour synchrone)"
+                }));
+            }
             let mut args = Map::new();
             args.insert("runner".into(), json!(runner));
             args.insert("prompt".into(), json!(prompt));
             args.insert("background".into(), json!(background));
-            for k in ["agentName", "model", "path", "sessionId", "config"] {
+            if verify {
+                args.insert("verify".into(), json!(true));
+            }
+            for k in [
+                "agentName",
+                "archetype",
+                "provider",
+                "model",
+                "path",
+                "sessionId",
+                "config",
+            ] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
@@ -1002,7 +1153,6 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 .and_then(Value::as_u64)
                 .unwrap_or(180_000)
                 .clamp(5_000, 600_000);
-            args.insert("timeoutMs".into(), json!(req_timeout));
 
             manage::add_log(
                 state,
@@ -1083,6 +1233,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     json!({"ok": false, "error": "op manquant (status|stream|wait|kill|list)"}),
                 );
             };
+            if !matches!(op, "status" | "stream" | "wait" | "kill" | "list") {
+                return Some(
+                    json!({"ok": false, "error": "op invalide (status|stream|wait|kill|list attendu)"}),
+                );
+            }
             let mut args = Map::new();
             args.insert("action".into(), json!(op));
             for k in ["agentName", "runId", "runner", "config"] {
@@ -1090,13 +1245,28 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(v));
                 }
             }
-            if let Some(t) = req.get("timeoutMs").and_then(Value::as_u64) {
+            let wait_timeout_ms = req
+                .get("timeoutMs")
+                .and_then(Value::as_u64)
+                .map(|t| t.clamp(1_000, 60_000));
+            if let Some(t) = wait_timeout_ms {
                 args.insert("timeoutMs".into(), json!(t));
             }
             if let Some(ts) = req.get("sinceTimestamp").and_then(Value::as_u64) {
                 args.insert("sinceTimestamp".into(), json!(ts));
             }
-            match call_and_unwrap(state, inst, "agent_control", Value::Object(args), 15_000) {
+            let rpc_timeout = if op == "wait" {
+                wait_timeout_ms.unwrap_or(15_000).saturating_add(5_000)
+            } else {
+                15_000
+            };
+            match call_and_unwrap(
+                state,
+                inst,
+                "agent_control",
+                Value::Object(args),
+                rpc_timeout,
+            ) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1114,9 +1284,31 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 return Some(json!({"ok": false, "error": "port bridge invalide"}));
             };
             let op = req_str(req, "op").unwrap_or("status");
-            match call_bridge_loopback(port, op, 5_000) {
-                Ok(data) => json!({"ok": true, "data": data}),
-                Err(e) => json!({"ok": false, "error": e}),
+            if op == "send" && !req.get("async").and_then(Value::as_bool).unwrap_or(false) {
+                let Some(msg) = req_str(req, "message").map(ToOwned::to_owned) else {
+                    return Some(json!({"ok": false, "error": "message bridge requis"}));
+                };
+                let job_id =
+                    jobs::start_job(state, "bridge_send", &format!("bridge:{port}"), None, &msg);
+                manage::add_log(
+                    state,
+                    "info",
+                    &format!("[swarm] bridge POST /send sur 127.0.0.1:{port} ({job_id})"),
+                );
+                let st = Arc::clone(state);
+                let jid = job_id.clone();
+                let payload_owned = req.clone();
+                std::thread::spawn(move || {
+                    let t0 = Instant::now();
+                    let res = call_bridge_loopback(port, "send", Some(&payload_owned), 120_000);
+                    jobs::finish_job(&st, &jid, t0.elapsed().as_millis() as u64, res);
+                });
+                json!({"ok": true, "job_id": job_id})
+            } else {
+                match call_bridge_loopback(port, op, Some(req), 8_000) {
+                    Ok(data) => json!({"ok": true, "data": data}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
             }
         }
 
@@ -1289,12 +1481,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if agent.is_none() && sid.is_none() {
                 return Some(json!({"ok": false, "error": "agent ou server_id requis"}));
             }
+            let mut target_agent = agent.clone();
             if let Some(ref ag) = agent {
                 set_agent_class_by_name(state, ag, valid.as_deref());
             }
             if let Some(ref id) = sid {
                 set_swarm_class(state, id, valid.as_deref());
-                if agent.is_none() {
+                if target_agent.is_none() {
                     let inferred = {
                         let servers = lockv(&state.servers);
                         servers
@@ -1304,13 +1497,432 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     };
                     if let Some(ag) = inferred {
                         set_agent_class_by_name(state, &ag, valid.as_deref());
+                        target_agent = Some(ag);
+                    }
+                }
+            }
+            if let Some(ref ag_name) = target_agent {
+                let inst_id = req_str(req, "instance_id")
+                    .map(ToOwned::to_owned)
+                    .or_else(|| {
+                        let servers = lockv(&state.servers);
+                        servers.iter().find_map(|s| {
+                            let m = detect_server(s)?;
+                            if s.state == SState::Up && m.kind == SwarmKind::Instance {
+                                Some(s.id.clone())
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                if let Some(ref iid) = inst_id {
+                    if server_tool_accepts_prop(state, iid, "update_agent_config", "class") {
+                        let _ = call_and_unwrap(
+                            state,
+                            iid,
+                            "update_agent_config",
+                            json!({
+                                "name": ag_name,
+                                "class": valid.as_deref().unwrap_or("auto"),
+                            }),
+                            8_000,
+                        );
                     }
                 }
             }
             json!({"ok": true, "class": valid})
         }
 
+        "swarm_list_templates" => {
+            let Some(inst) = req_str(req, "instance_id") else {
+                return Some(json!({"ok": false, "error": "instance_id manquant"}));
+            };
+            if let Some(cfg) = req_str(req, "config") {
+                match call_and_unwrap(
+                    state,
+                    inst,
+                    "list_templates",
+                    json!({"config": cfg}),
+                    10_000,
+                ) {
+                    Ok((data, elapsed_ms)) => {
+                        json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            } else {
+                match cached_list_templates(state, inst, None, true) {
+                    Ok((templates, elapsed_ms)) => {
+                        let count = templates.len();
+                        json!({
+                            "ok": true,
+                            "data": {"count": count, "templates": templates},
+                            "elapsed_ms": elapsed_ms,
+                        })
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            }
+        }
+
+        "swarm_resident_memory_search" => {
+            let Some(sid) = req_str(req, "server_id") else {
+                return Some(json!({"ok": false, "error": "server_id manquant"}));
+            };
+            let Some(query) = req_str(req, "query") else {
+                return Some(json!({"ok": false, "error": "query manquant"}));
+            };
+            let mut args = Map::new();
+            args.insert("query".into(), json!(query));
+            if let Some(lim) = req.get("limit").and_then(Value::as_u64) {
+                args.insert("limit".into(), json!(lim.clamp(1, 100)));
+            }
+            if let Some(scope) = req_str(req, "scope") {
+                if !matches!(scope, "self" | "swarm") {
+                    return Some(
+                        json!({"ok": false, "error": "scope invalide (self | swarm attendu)"}),
+                    );
+                }
+                args.insert("scope".into(), json!(scope));
+            }
+            match call_and_unwrap(state, sid, "memory_search", Value::Object(args), 8_000) {
+                Ok((data, elapsed_ms)) => {
+                    json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+
+        "swarm_resident_memory_store" => {
+            let Some(sid) = req_str(req, "server_id") else {
+                return Some(json!({"ok": false, "error": "server_id manquant"}));
+            };
+            let Some(text) = req_str(req, "text") else {
+                return Some(json!({"ok": false, "error": "text manquant"}));
+            };
+            let mut args = Map::new();
+            args.insert("text".into(), json!(text));
+            if let Some(arr) = req.get("tags").and_then(Value::as_array) {
+                let tags: Vec<Value> = arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .take(32)
+                    .map(|s| json!(s))
+                    .collect();
+                if !tags.is_empty() {
+                    args.insert("tags".into(), Value::Array(tags));
+                }
+            }
+            manage::add_log(state, "info", &format!("[swarm] memory_store sur {sid}"));
+            match call_and_unwrap(state, sid, "memory_store", Value::Object(args), 8_000) {
+                Ok((data, elapsed_ms)) => {
+                    json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+
+        "swarm_resident_memory_forget" => {
+            let Some(sid) = req_str(req, "server_id") else {
+                return Some(json!({"ok": false, "error": "server_id manquant"}));
+            };
+            let Some(id) = req_str(req, "id") else {
+                return Some(json!({"ok": false, "error": "id du souvenir manquant"}));
+            };
+            manage::add_log(state, "info", &format!("[swarm] memory_forget sur {sid}"));
+            match call_and_unwrap(state, sid, "memory_forget", json!({"id": id}), 8_000) {
+                Ok((data, elapsed_ms)) => {
+                    json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+
+        "swarm_resident_reload" => {
+            let Some(sid) = req_str(req, "server_id") else {
+                return Some(json!({"ok": false, "error": "server_id manquant"}));
+            };
+            manage::add_log(
+                state,
+                "info",
+                &format!("[swarm] resident reload (.env) sur {sid}"),
+            );
+            match call_and_unwrap(state, sid, "reload", json!({}), 8_000) {
+                Ok((data, elapsed_ms)) => {
+                    json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+
         _ => return None,
     };
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{Origin, Settings, ToolInfo};
+    use std::collections::VecDeque;
+
+    fn test_state() -> Arc<AppState> {
+        Arc::new(AppState {
+            servers: Mutex::new(Vec::new()),
+            log: Mutex::new(VecDeque::new()),
+            settings: Mutex::new(Settings::default()),
+            children: Mutex::new(HashMap::new()),
+            config_path: String::new(),
+            peers: Mutex::new(HashMap::new()),
+            allowed_origins: Mutex::new(Vec::new()),
+            allowed_hosts: Mutex::new(Vec::new()),
+            spawn_fails: Mutex::new(HashMap::new()),
+            runtime: Mutex::new(crate::runtime::RuntimeLog::new()),
+            spawning: Mutex::new(HashSet::new()),
+            update_latest: Mutex::new(None),
+            lan_ok: Mutex::new(None),
+        })
+    }
+
+    fn mk_server(id: &str, label: &str, transport: Transport) -> Server {
+        Server {
+            id: id.into(),
+            label: label.into(),
+            transport,
+            origin: Origin::Manual,
+            enabled: true,
+            state: SState::Up,
+            pid: None,
+            bound_host: None,
+            server_name: None,
+            version: Some("0.2.0".into()),
+            protocol: Some("2026-07-28".into()),
+            sse: false,
+            sse_endpoint: false,
+            ws: false,
+            lang: None,
+            framework: Some("litemcp".into()),
+            in_container: false,
+            container_name: None,
+            via_ssh: false,
+            tools: Vec::new(),
+            latency_ms: None,
+            last_seen_ts: None,
+            last_error: None,
+            start_cmd: None,
+            auto_restart: false,
+            favorite: false,
+            tools_disabled: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn normalize_class_valide_les_douze_slugs_et_rejette_le_reste() {
+        let valid = [
+            "coordinator",
+            "coder",
+            "explorer",
+            "verifier",
+            "monitor",
+            "trading",
+            "browser",
+            "discord",
+            "google",
+            "whatsapp",
+            "x",
+            "custom",
+        ];
+        for slug in valid {
+            assert_eq!(normalize_swarm_class(Some(slug)).as_deref(), Some(slug));
+            assert_eq!(
+                normalize_swarm_class(Some(&format!(" {} ", slug.to_uppercase()))).as_deref(),
+                Some(slug)
+            );
+        }
+        assert_eq!(normalize_swarm_class(Some("logo")), None);
+        assert_eq!(normalize_swarm_class(Some("../etc")), None);
+        assert_eq!(normalize_swarm_class(Some("")), None);
+        assert_eq!(normalize_swarm_class(None), None);
+    }
+
+    #[test]
+    fn parse_http_url_parts_et_server_url_str() {
+        assert_eq!(
+            parse_http_url_parts("http://127.0.0.1:23080/mcp"),
+            Some((None, 23080, "/mcp".into()))
+        );
+        assert_eq!(
+            parse_http_url_parts("https://192.168.1.50:23085/custom"),
+            Some((Some("192.168.1.50".into()), 23085, "/custom".into()))
+        );
+        assert_eq!(parse_http_url_parts("http://127.0.0.1:bad/mcp"), None);
+        assert_eq!(parse_http_url_parts("ftp://127.0.0.1:80/mcp"), None);
+
+        let url = server_url_str(
+            &Transport::Http {
+                host: Some("192.168.1.10".into()),
+                port: 23081,
+                path: "/mcp".into(),
+            },
+            None,
+        );
+        assert_eq!(url.as_deref(), Some("http://192.168.1.10:23081/mcp"));
+        assert_eq!(
+            server_url_str(
+                &Transport::Stdio {
+                    program: "node".into(),
+                    args: vec![],
+                    env: Vec::new(),
+                    workdir: None,
+                },
+                None,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn schema_outil_et_resolution_classe_agent() {
+        let state = test_state();
+        let mut inst = mk_server(
+            "inst-1",
+            "Swarm Control",
+            Transport::Http {
+                host: None,
+                port: 23080,
+                path: "/mcp".into(),
+            },
+        );
+        inst.server_name = Some("swarm-control-1".into());
+        inst.tools.push(ToolInfo {
+            name: "create_agent".into(),
+            desc: String::new(),
+            input_schema: Some(
+                json!({"type": "object", "properties": {"class": {"type": "string"}}}),
+            ),
+        });
+
+        let mut res = mk_server(
+            "res-1",
+            "Trader",
+            Transport::Http {
+                host: None,
+                port: 23081,
+                path: "/mcp".into(),
+            },
+        );
+        res.server_name = Some("swarm-trader".into());
+
+        *lockv(&state.servers) = vec![inst, res.clone()];
+        assert!(server_tool_accepts_prop(
+            &state,
+            "inst-1",
+            "create_agent",
+            "class"
+        ));
+        assert!(!server_tool_accepts_prop(
+            &state,
+            "inst-1",
+            "create_agent",
+            "inexistant"
+        ));
+
+        set_agent_class_by_name(&state, "Trader", Some("trading"));
+        let snap = snapshot_swarm_classes(&state);
+        assert_eq!(resolve_server_swarm_class(&res, &snap), Some("trading"));
+
+        set_swarm_class(&state, "res-1", Some("verifier"));
+        let snap2 = snapshot_swarm_classes(&state);
+        assert_eq!(resolve_server_swarm_class(&res, &snap2), Some("verifier"));
+    }
+
+    #[test]
+    fn overview_mcp_targets_hybride_et_cache_templates() {
+        let state = test_state();
+        let mut inst = mk_server(
+            "inst-c",
+            "Swarm Control",
+            Transport::Http {
+                host: None,
+                port: 23080,
+                path: "/mcp".into(),
+            },
+        );
+        inst.server_name = Some("swarm-control-1".into());
+        inst.state = SState::Down;
+
+        let stdio_srv = mk_server(
+            "pg-stdio",
+            "PostgreSQL",
+            Transport::Stdio {
+                program: "npx".into(),
+                args: vec!["pg".into()],
+                env: Vec::new(),
+                workdir: None,
+            },
+        );
+        let http_srv = mk_server(
+            "gh-http",
+            "GitHub",
+            Transport::Http {
+                host: Some("127.0.0.1".into()),
+                port: 9999,
+                path: "/mcp".into(),
+            },
+        );
+        *lockv(&state.servers) = vec![inst, stdio_srv, http_srv];
+
+        if let Ok(mut cache) = templates_cache().lock() {
+            cache.insert(
+                "inst-c".into(),
+                (
+                    Instant::now(),
+                    Some("0.2.0".into()),
+                    vec![json!({"name": "trading"})],
+                ),
+            );
+        }
+        let (cached, elapsed) =
+            cached_list_templates(&state, "inst-c", Some("0.2.0"), false).unwrap();
+        assert_eq!(elapsed, 0);
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0]["name"], "trading");
+        invalidate_templates_cache("inst-c");
+
+        let ov = build_overview(&state);
+        let targets = ov["mcp_targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2, "instance Swarm exclue des mcp_targets");
+        let pg = targets.iter().find(|t| t["id"] == "pg-stdio").unwrap();
+        assert_eq!(pg["transport"], "stdio");
+        assert_eq!(pg["hybrid_path"], "/mcp/s/pg-stdio");
+        let gh = targets.iter().find(|t| t["id"] == "gh-http").unwrap();
+        assert_eq!(gh["transport"], "http");
+        assert_eq!(gh["url"], "http://127.0.0.1:9999/mcp");
+    }
+
+    #[test]
+    fn actions_swarm_validation_entrees_et_inconnues() {
+        let state = test_state();
+        assert!(handle_swarm_action(&state, "swarm_inconnue", &json!({})).is_none());
+
+        for (action, payload) in [
+            ("swarm_create_agent", json!({"instance_id": "x"})),
+            (
+                "swarm_agent_control",
+                json!({"instance_id": "x", "op": "bogus"}),
+            ),
+            ("swarm_bridge_action", json!({"port": 23080, "op": "bogus"})),
+            (
+                "swarm_run_agent",
+                json!({"instance_id": "x", "runner": "claude"}),
+            ),
+            ("swarm_run_parallel", json!({"instance_id": "x"})),
+            ("swarm_resident_memory_store", json!({"server_id": "x"})),
+        ] {
+            let res = handle_swarm_action(&state, action, &payload).expect("action gérée");
+            assert_eq!(res["ok"], false, "{action} doit rejeter l'entrée invalide");
+        }
+    }
 }

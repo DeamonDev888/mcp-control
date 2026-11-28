@@ -1,3 +1,17 @@
+## [0.8.16] — 2026-11-28
+
+### Swarm-control v0.2.0 — Bridge HTTP, câblage hybride & optimisation UI complète
+- **Support complet Swarm-control v0.2.0 (`src/swarm/detect.rs`, `src/swarm/actions.rs`, `src/ui/swarm-logos/trading.svg`, `src/ui.rs`)** : détection des instances à outils fusionnés (`run_control` / `agent_resident`) et des résidents à 11 outils, prise en charge de `list_templates` avec cache mémoire de 60 s (`TEMPLATES_CACHE`), mémoire sémantique (`memory_store`, `memory_search`, `memory_forget`), `reload` `.env`, indicateur `rebuildNeeded`, et 13e logo SVG animé officiel `trading.svg`.
+- **Bridge HTTP loopback complet & tâches suivies (`src/swarm/rpc.rs`, `src/swarm/actions.rs`, `src/swarm/jobs.rs`)** : prise en charge de `status`, `health`, `reset`, `POST /send` (`async`, `channel`, `author`, `guild`), `GET /turn/<id>`, authentification `Authorization: Bearer`, suivi `bridge_send` et contrôle borné `swarm_agent_control` (`status|stream|wait|kill|list`).
+- **Interface Essaim Swarm optimisée & câblage MCP hybride (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui/swarm.css`)** : rendu sans scintillement ni perte de scroll (`_sigSwarm`), tiroir Bridge HTTP dédié, câblage réel `.mcp.json` et Hermes `config.yaml` pour les cibles HTTP et Stdio hybrides (`/mcp/s/<id>`), configuration rapide (`model`, `env`, `schedule`), runs en arrière-plan, badge `COMPILATION`, pagination `Suite stream` (`sinceTimestamp`), raccourcis clavier et bouton *Vider* sur la chronologie A2A.
+- **Gateway & Tests (`src/gateway.rs`, `src/swarm/*.rs`, `src/ui.rs`, `tests/e2e/scenarios_swarm.rs`)** : exposition des annonces LiteMCP Swarm dans `mcp-control://swarm` et ajout d'une couverture unitaire et E2E étendue (isolation `jobs`, bridge loopback, détection v0.2.0, cache `templates`, `mcp_targets`, CSP stricte et `data-act`).
+
+## [0.8.15] — 2026-11-27
+
+### Swarm-control — Sondes optimisées & séparation Explorateur / Essaim
+- **Séparation nette Serveurs MCP / Essaim (`src/ui/app.js`, `src/swarm/detect.rs`, `src/ui.rs`)** : `Swarm Control` et `Overmind MCP` restent affichés dans **Serveurs MCP** tout en conservant leur détection d'orchestrateur (`swarm_kind === "instance"`), l'onglet **Swarm** étant réservé aux agents résidents avec tests unitaires dédiés.
+- **Optimisation des sondes & flux (`src/probe.rs`, `src/manage/json.rs`, `src/swarm/actions.rs`)** : amélioration du sondage et de l'intégration Swarm-control.
+
 ## [0.8.14] — 2026-11-27
 
 ### Boutique — Mise à jour 1-clic & redirection depuis l'Explorateur

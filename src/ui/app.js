@@ -9,7 +9,7 @@ const MCC_VERSION = '__MCC_VERSION__';
 let activeView = 'dashboard';
 let explorerTab = 'mcp'; // 'mcp' | 'swarm'
 const SWARM_CLASS_SLUGS = new Set([
-  'coordinator', 'coder', 'explorer', 'verifier', 'monitor',
+  'coordinator', 'coder', 'explorer', 'verifier', 'monitor', 'trading',
   'browser', 'discord', 'google', 'whatsapp', 'x', 'custom',
 ]);
 function swarmLogoClassFor(name, kind, cls) {
@@ -21,6 +21,7 @@ function swarmLogoClassFor(name, kind, cls) {
   if (/coord|orch|lead|boss|hive|swarm-control/.test(n)) return 'coordinator';
   if (/cod|dev|eng|build|rust|front|back|full/.test(n)) return 'coder';
   if (/explor|research|scout|search|analy/.test(n)) return 'explorer';
+  if (/trad|market|crypto|quant|chart|ohlc|binance/.test(n)) return 'trading';
   if (/verif|review|audit|test|qa|sec/.test(n)) return 'verifier';
   if (/monit|ops|watch|health|alert/.test(n)) return 'monitor';
   if (/brows|web|chrome|play/.test(n)) return 'browser';
@@ -6096,6 +6097,7 @@ const ACT = {
   'swarm-toggle-create': () => swarmToggleCreate(),
   'swarm-quick-create': () => swarmQuickCreate(),
   'swarm-new-cls': el => swarmNewClassChange(el),
+  'swarm-new-tpl': el => swarmNewTemplateChange(el),
   'swarm-create-submit': () => swarmCreateSubmit(),
   'swarm-agent-start': el => swarmAgentStart(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'swarm-agent-stop': el => swarmAgentStop(el.dataset.inst, el.dataset.name, el.dataset.runner),
@@ -6103,24 +6105,40 @@ const ACT = {
   'swarm-res-status': el => swarmResStatus(el.dataset.id),
   'swarm-res-stop': el => swarmResStop(el.dataset.id, el.dataset.clear === '1'),
   'swarm-res-logs': el => swarmToggleResLogs(el.dataset.id),
+  'swarm-res-reload': el => swarmResReload(el.dataset.id),
+  'swarm-res-mem-toggle': el => swarmToggleResMemory(el.dataset.id),
+  'swarm-res-mem-search': el => swarmSearchResMemory(el.dataset.id),
+  'swarm-res-mem-store': el => swarmStoreResMemory(el.dataset.id),
+  'swarm-res-mem-forget': el => swarmForgetResMemory(el.dataset.id, el.dataset.memid),
   'swarm-res-hist-more': el => swarmLoadMoreHistory(el.dataset.id),
   'swarm-res-sess-reset': el => swarmResSessionReset(el.dataset.id),
   'swarm-res-sess-set': el => swarmResSessionSet(el.dataset.id),
   'swarm-set-cls': el => swarmChangeAgentClass(el),
   'swarm-follow-url': el => swarmFollowResidentUrl(el.dataset.url, el.dataset.name),
-  'swarm-bridge-op': el => swarmBridgeOp(el.dataset.port, el.dataset.op),
+  'swarm-bridge-op': el => swarmBridgeOp(el.dataset.id, el.dataset.port, el.dataset.op),
+  'swarm-bridge-toggle': el => swarmToggleResBridge(el.dataset.id, el.dataset.port),
+  'swarm-bridge-send': el => swarmBridgeSend(el.dataset.id, el.dataset.port),
+  'swarm-bridge-turn': el => swarmBridgeTurn(el.dataset.id, el.dataset.port, el.dataset.turn),
+  'swarm-a2a-clear': () => swarmClearA2a(),
   'swarm-console-target': el => swarmConsoleTargetChange(el),
   'swarm-send-ask': () => swarmSendAsk(),
   'swarm-clear-feed': () => swarmClearFeed(),
+  'swarm-copy-msg': el => swarmCopyMsg(el.dataset.idx),
   'swarm-load-cfg': el => swarmLoadConfig(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'swarm-cfg-pick': el => swarmCfgPick(el),
   'swarm-cfg-file': el => swarmCfgFileSwitch(el.dataset.file),
   'swarm-cfg-save': () => swarmCfgSave(),
+  'swarm-cfg-set-model': () => swarmCfgSetModel(),
+  'swarm-cfg-set-env': () => swarmCfgSetEnv(),
+  'swarm-cfg-set-sched': () => swarmCfgSetSched(),
+  'swarm-cfg-clr-sched': () => swarmCfgClearSched(),
   'swarm-cfg-wire-mcp': () => swarmCfgWireMcp(),
   'swarm-par-add': () => swarmParAdd(),
   'swarm-par-del': el => swarmParDel(el.dataset.idx),
   'swarm-par-run': () => swarmParRun(),
+  'swarm-bg-run': () => swarmBgRun(),
   'swarm-run-ctrl': el => swarmRunCtrl(el.dataset.inst, el.dataset.op, el.dataset.runid, el.dataset.agent),
+  'swarm-stream-more': () => swarmStreamMore(),
   'swarm-stream-close': () => swarmStreamClose(),
   'store': () => openStore(),
   'access-open': el => openAccessDlg(el.dataset.pending === '1'),

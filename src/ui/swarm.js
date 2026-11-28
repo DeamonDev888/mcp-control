@@ -14,34 +14,40 @@ let swarmFilterRunner = 'all';
 let swarmFilterState = 'all';
 let swarmSearch = '';
 let swarmCreateOpen = false;
+let swarmNewTemplate = '';
 let swarmNewClass = 'coder';
-let swarmConsoleTarget = ''; // 'res:<server_id>' | 'inst:<instance_id>:<agent_name>'
+let swarmConsoleTarget = ''; // 'res:<server_id>' | 'inst:<instance_id>:<agent_name>' | 'arch:<instance_id>'
 let swarmFeedsByTarget = {}; // { [target]: [{ts, role, title, meta, text, err, fromJournal}] }
 let swarmHistLoaded = {}; // { [server_id]: { loaded: true, oldestTs: u64|null, hasMore: bool } }
 let swarmResLogsOpen = {}; // { [server_id]: { open: bool, output: string, live: bool, bytes: number } }
+let swarmResMemOpen = {}; // { [server_id]: { open: bool, scope: 'self'|'swarm', query: string, results: [], loading: bool, err: string } }
+let swarmResBridgeOpen = {}; // { [server_id]: { open: bool, port: number, out: string, lastTurnId: string } }
 let swarmResidentLive = {}; // { [server_id]: statusObj }
+let _sigSwarm = '';
+let _lastSwarmFeedSig = '';
 let swarmCfgAgent = '';
 let swarmCfgFile = 'prompt.md';
 let swarmCfgData = null;
-let swarmStreamOut = null; // {runId, agentName, text}
+let swarmStreamOut = null; // {instId, runId, agentName, text, timestamp, isComplete, status}
 let swarmPollTimer = null;
 let swarmParallelDraft = [
-  {runner: 'claude', agentName: '', prompt: ''},
-  {runner: 'claude', agentName: '', prompt: ''},
+  {runner: 'claude', agentName: '', archetype: '', prompt: ''},
+  {runner: 'claude', agentName: '', archetype: '', prompt: ''},
 ];
 
 const SWARM_CLASSES = [
-  ['coder', 'Coder (développement)'],
+  ['coder', 'Coder (d\u00e9veloppement)'],
   ['coordinator', 'Coordinator (orchestration)'],
   ['explorer', 'Explorer (recherche / audit)'],
   ['verifier', 'Verifier (tests / revue)'],
   ['monitor', 'Monitor (supervision)'],
+  ['trading', 'Trading (march\u00e9s / TradingView)'],
   ['browser', 'Browser (navigation web)'],
   ['discord', 'Discord'],
   ['google', 'Google Workspace'],
   ['whatsapp', 'WhatsApp'],
   ['x', 'X / Twitter'],
-  ['custom', 'Custom (personnalisé)'],
+  ['custom', 'Custom (personnalis\u00e9)'],
 ];
 
 function swarmFeedFor(target) {
@@ -50,8 +56,8 @@ function swarmFeedFor(target) {
   return swarmFeedsByTarget[k];
 }
 
-function swarmRerenderActive() {
-  if (activeView === 'swarm') renderSwarmView();
+function swarmRerenderActive(skipIfSame) {
+  if (activeView === 'swarm') renderSwarmView(!!skipIfSame);
   if (selectedId && detailCache && (detailTab === 'swarm-chat' || detailTab === 'swarm-cfg')) {
     _sigDetail = '';
     renderDetail();
@@ -70,9 +76,11 @@ function swarmStopPoll() {
 function swarmTypingInView() {
   const el = document.activeElement;
   if (!el || !el.id) return false;
+  if (el.id.startsWith('swMem') || el.id.startsWith('swQuick') || el.id.startsWith('swBr')) return true;
   return [
     'swA2aPrompt', 'swA2aFrom', 'swA2aVia', 'swAskPrompt', 'swAskFrom', 'swAskModel', 'swAskPath',
     'swCfgEditor', 'swNewPrompt', 'swNewName', 'swNewModel', 'swNewClone', 'swAgentSearch',
+    'swBgPrompt', 'swBgAgent',
   ].includes(el.id) || (el.classList && (el.classList.contains('sw-par-prompt') || el.classList.contains('sw-par-agent')));
 }
 
@@ -186,7 +194,7 @@ async function swarmRefresh(showToast) {
     }
   } finally {
     swarmLoading = false;
-    swarmRerenderActive();
+    swarmRerenderActive(!showToast);
   }
 }
 
@@ -384,6 +392,104 @@ async function swarmFollowResidentUrl(url, agentName) {
   }
 }
 
+function swarmResHasCap(serverId, cap, toolName) {
+  const resEntry = ((swarmData && swarmData.residents) || []).find(r => r.id === serverId);
+  if (resEntry && resEntry[cap] != null) return Boolean(resEntry[cap]);
+  const srv = (state && state.servers || []).find(s => s.id === serverId);
+  const tools = (srv && srv.tools_list) || (detailCache && detailCache.id === serverId && detailCache.tools_list) || null;
+  if (Array.isArray(tools) && toolName) return tools.some(t => t && t.name === toolName);
+  return false;
+}
+
+async function swarmResReload(serverId) {
+  if (!serverId) return;
+  const j = await postAction({action: 'swarm_resident_reload', server_id: serverId});
+  if (j && j.ok) {
+    const reloaded = Boolean(j.data && j.data.reloaded);
+    toast(reloaded ? 'Variables .env recharg\u00e9es \u00e0 chaud' : 'Variables .env d\u00e9j\u00e0 \u00e0 jour', 'ok', 2400);
+  }
+}
+
+function swarmToggleResMemory(serverId) {
+  if (!serverId) return;
+  const cur = swarmResMemOpen[serverId];
+  if (cur && cur.open) {
+    cur.open = false;
+  } else {
+    swarmResMemOpen[serverId] = Object.assign({open: true, scope: 'self', query: '', results: [], loading: false, err: ''}, cur || {}, {open: true});
+  }
+  swarmRerenderActive();
+}
+
+async function swarmSearchResMemory(serverId) {
+  if (!serverId) return;
+  const qEl = document.getElementById('swMemQuery_' + serverId);
+  const scEl = document.getElementById('swMemScope_' + serverId);
+  const query = (qEl && qEl.value || '').trim();
+  const scope = (scEl && scEl.value) || 'self';
+  if (!query) { toast('Saisissez des mots-cl\u00e9s de recherche', 'err', 2200); return; }
+  swarmResMemOpen[serverId] = {open: true, scope, query, results: [], loading: true, err: ''};
+  swarmRerenderActive();
+  const j = await postAction({action: 'swarm_resident_memory_search', server_id: serverId, query, scope, limit: 25}, {quiet: true});
+  if (j && j.ok && j.data) {
+    swarmResMemOpen[serverId] = {
+      open: true,
+      scope: j.data.scope || scope,
+      query,
+      results: Array.isArray(j.data.results) ? j.data.results : [],
+      loading: false,
+      err: '',
+    };
+  } else {
+    swarmResMemOpen[serverId] = {
+      open: true,
+      scope,
+      query,
+      results: [],
+      loading: false,
+      err: (j && j.error) || 'Erreur de recherche m\u00e9moire',
+    };
+  }
+  swarmRerenderActive();
+}
+
+async function swarmStoreResMemory(serverId) {
+  if (!serverId) return;
+  const tEl = document.getElementById('swMemText_' + serverId);
+  const tagEl = document.getElementById('swMemTags_' + serverId);
+  const text = (tEl && tEl.value || '').trim();
+  const tagsRaw = (tagEl && tagEl.value || '').trim();
+  if (!text) { toast('Texte \u00e0 m\u00e9moriser requis', 'err', 2200); return; }
+  const tags = tagsRaw ? tagsRaw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 32) : [];
+  const payload = {action: 'swarm_resident_memory_store', server_id: serverId, text};
+  if (tags.length) payload.tags = tags;
+  const j = await postAction(payload);
+  if (j && j.ok) {
+    if (tEl) tEl.value = '';
+    if (tagEl) tagEl.value = '';
+    toast('Souvenir enregistr\u00e9 (' + ((j.data && j.data.id) || 'ok') + ')', 'ok', 2200);
+    const cur = swarmResMemOpen[serverId];
+    if (cur && cur.query) {
+      await swarmSearchResMemory(serverId);
+    } else {
+      swarmRerenderActive();
+    }
+  }
+}
+
+async function swarmForgetResMemory(serverId, memId) {
+  if (!serverId || !memId) return;
+  const j = await postAction({action: 'swarm_resident_memory_forget', server_id: serverId, id: memId});
+  if (j && j.ok) {
+    const cur = swarmResMemOpen[serverId];
+    if (cur && Array.isArray(cur.results)) {
+      cur.results = cur.results.filter(m => m.id !== memId);
+    }
+    toast((j.data && j.data.ok === false) ? 'Souvenir d\u00e9j\u00e0 absent' : 'Souvenir oubli\u00e9', 'ok', 2000);
+    swarmRerenderActive();
+  }
+}
+
 async function swarmPollJobs() {
   const j = await postAction({action: 'swarm_job_status'}, {quiet: true});
   if (!j || !j.ok || !swarmData) return;
@@ -396,7 +502,9 @@ async function swarmPollJobs() {
       completedAny = true;
       const feedKey = job.kind === 'ask'
         ? ('res:' + job.server_id)
-        : (job.kind === 'run_agent' && job.agent ? ('inst:' + job.server_id + ':' + job.agent) : swarmConsoleTarget);
+        : (job.kind === 'run_agent'
+            ? (job.agent ? ('inst:' + job.server_id + ':' + job.agent) : ('arch:' + job.server_id))
+            : swarmConsoleTarget);
       if (job.kind === 'ask' || job.kind === 'run_agent') {
         const feed = swarmFeedFor(feedKey);
         if (job.status === 'done' && job.result) {
@@ -406,12 +514,16 @@ async function swarmPollJobs() {
           if (r.queuedMs != null && r.queuedMs > 0) metaParts.push('file ' + r.queuedMs + ' ms');
           if (r.sessionId) metaParts.push('session ' + r.sessionId);
           if (r.via && r.via.length) metaParts.push('via ' + r.via.join(' \u2192 '));
+          if (r.routedTo && r.routedTo.instance) metaParts.push('rout\u00e9 ' + r.routedTo.instance);
+          let bodyTxt = typeof r.reply === 'string' ? r.reply : (typeof r.result === 'string' ? r.result : (typeof r.output === 'string' ? r.output : JSON.stringify(r, null, 2)));
+          if (r.verified) bodyTxt += '\n\n[Verifier] ' + r.verified;
+          if (r.verifiedError) bodyTxt += '\n\n[Verifier erreur] ' + r.verifiedError;
           feed.push({
             ts: Date.now(),
             role: 'agent',
             title: r.agent || job.agent || job.server_id,
             meta: metaParts.join(' \u00b7 '),
-            text: typeof r.reply === 'string' ? r.reply : (typeof r.output === 'string' ? r.output : JSON.stringify(r, null, 2)),
+            text: bodyTxt,
             err: false,
           });
         } else {
@@ -424,6 +536,17 @@ async function swarmPollJobs() {
             err: true,
           });
         }
+      } else if (job.kind === 'bridge_send') {
+        const bPort = Number(String(job.server_id || '').replace(/^bridge:/, '')) || 0;
+        for (const sid of Object.keys(swarmResBridgeOpen)) {
+          if (swarmResBridgeOpen[sid] && swarmResBridgeOpen[sid].port === bPort) {
+            swarmResBridgeOpen[sid].open = true;
+            swarmResBridgeOpen[sid].out = job.status === 'done'
+              ? JSON.stringify(job.result || {}, null, 2)
+              : ('Erreur bridge : ' + (job.error || 'inconnue'));
+          }
+        }
+        toast(job.status === 'done' ? `Bridge :${bPort} (/send) OK` : `Bridge :${bPort} : ${job.error || 'erreur'}`, job.status === 'done' ? 'ok' : 'err', 3000);
       } else if (job.status === 'done') {
         toast(`T\u00e2che Swarm ${job.id} termin\u00e9e`, 'ok', 2500);
       } else {
@@ -432,10 +555,10 @@ async function swarmPollJobs() {
     }
   }
   if (completedAny) {
-    swarmRerenderActive();
+    swarmRerenderActive(false);
     swarmRefresh(false);
   } else {
-    swarmRerenderActive();
+    swarmRerenderActive(true);
   }
 }
 
@@ -569,17 +692,70 @@ function renderSwarmBanners(insts, agents, anns) {
   return parts.join('');
 }
 
-function renderSwarmView() {
+function swarmInvalidateRender() {
+  _sigSwarm = '';
+}
+
+function swarmViewSignature(insts, ress, agents, jobs) {
+  const feedKey = swarmConsoleTarget || '_default';
+  const feedsLen = Object.keys(swarmFeedsByTarget).sort().map(k => k + ':' + swarmFeedsByTarget[k].length).join(',');
+  return JSON.stringify({
+    swarmTab,
+    swarmLive,
+    swarmLoading: !swarmData && swarmLoading,
+    swarmA2aFilter,
+    swarmSelectedInst,
+    swarmFilterRunner,
+    swarmFilterState,
+    swarmSearch,
+    swarmCreateOpen,
+    swarmNewTemplate,
+    swarmNewClass,
+    swarmConsoleTarget,
+    feedKey,
+    feedsLen,
+    a2aLen: swarmA2aEvents.length,
+    swarmCfgAgent,
+    swarmCfgFile,
+    cfgName: swarmCfgData && swarmCfgData.name,
+    cfgRo: swarmCfgData && swarmCfgData.read_only,
+    swarmResidentLive,
+    swarmResLogsOpen,
+    swarmResMemOpen,
+    swarmResBridgeOpen,
+    swarmStreamOut,
+    insts: insts.map(i => ({id: i.id, st: i.state, ver: i.version, err: i.error, ag: (i.agents || []).length, runs: (i.runs || []).length, tpl: (i.templates || []).length})),
+    ress: ress.map(r => ({id: r.id, st: r.state, cls: r.swarm_class, err: r.error, s: r.status})),
+    jobs: jobs.slice(0, 15).map(j => ({id: j.id, st: j.status, ms: j.elapsed_ms})),
+  });
+}
+
+function renderSwarmView(skipIfSame) {
   const contentEl = document.getElementById('content');
   if (!contentEl || activeView !== 'swarm') return;
-  const savedInputs = swarmCaptureInputs(contentEl);
-  delete contentEl.dataset.srvId;
 
   const insts = (swarmData && swarmData.instances) || [];
   const ress = (swarmData && swarmData.residents) || [];
   const anns = ((swarmData && swarmData.announcements) || []).filter(a => !a.followed && a.swarm_kind === 'resident');
   const agents = swarmAllAgents();
   const jobs = (swarmData && swarmData.jobs) || [];
+
+  const nextSig = swarmViewSignature(insts, ress, agents, jobs);
+  if (skipIfSame && nextSig === _sigSwarm && contentEl.querySelector('.sw-wrap')) {
+    return;
+  }
+  _sigSwarm = nextSig;
+
+  const savedInputs = swarmCaptureInputs(contentEl);
+  const prevScroll = {
+    timeline: contentEl.querySelector('.sw-timeline')?.scrollTop ?? null,
+    memHits: contentEl.querySelector('.sw-mem-hits')?.scrollTop ?? null,
+    streamPre: contentEl.querySelector('.sw-stream-pre')?.scrollTop ?? null,
+    cfgEd: document.getElementById('swCfgEditor')?.scrollTop ?? null,
+    feed: document.getElementById('swConsoleFeed')?.scrollTop ?? null,
+  };
+  delete contentEl.dataset.srvId;
+
   const upInsts = insts.filter(i => i.state === 'UP');
   const resUp = ress.filter(r => r.state === 'UP').length;
   const runningJobs = jobs.filter(j => j.status === 'running').length;
@@ -652,7 +828,7 @@ function renderSwarmView() {
       <div class="sw-kpi accent-cyan">
         <span class="k-lbl">Agents r&eacute;sidents</span>
         <span class="k-val">${esc(String(resUp))}/${esc(String(ress.length))}</span>
-        <span class="k-sub">${ress.length ? 'MCP actifs (7 outils r\u00e9sidents)' : 'aucun r\u00e9sident d\u00e9marr\u00e9'}</span>
+        <span class="k-sub">${ress.length ? 'MCP actifs (outils r\u00e9sidents)' : 'aucun r\u00e9sident d\u00e9marr\u00e9'}</span>
       </div>
       <div class="sw-kpi accent-orange">
         <span class="k-lbl">Agents configur&eacute;s</span>
@@ -677,8 +853,48 @@ function renderSwarmView() {
   </div>`;
 
   swarmRestoreInputs(contentEl, savedInputs);
+  const tlEl = contentEl.querySelector('.sw-timeline');
+  if (tlEl && prevScroll.timeline != null) tlEl.scrollTop = prevScroll.timeline;
+  const memEl = contentEl.querySelector('.sw-mem-hits');
+  if (memEl && prevScroll.memHits != null) memEl.scrollTop = prevScroll.memHits;
+  const stEl = contentEl.querySelector('.sw-stream-pre');
+  if (stEl && prevScroll.streamPre != null) stEl.scrollTop = prevScroll.streamPre;
+  const edEl = document.getElementById('swCfgEditor');
+  if (edEl && prevScroll.cfgEd != null) edEl.scrollTop = prevScroll.cfgEd;
   const feedEl = document.getElementById('swConsoleFeed');
-  if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
+  if (feedEl) {
+    const fSig = swarmConsoleTarget + ':' + swarmFeedFor(swarmConsoleTarget).length;
+    if (fSig !== _lastSwarmFeedSig || prevScroll.feed == null) {
+      feedEl.scrollTop = feedEl.scrollHeight;
+      _lastSwarmFeedSig = fSig;
+    } else {
+      feedEl.scrollTop = prevScroll.feed;
+    }
+  }
+}
+
+function renderResBridgeDrawer(serverId, port) {
+  const b = swarmResBridgeOpen[serverId];
+  if (!b || !b.open || !port) return '';
+  return `<div class="sw-bridge-box">
+    <div class="sw-logs-head">
+      <span>Pont HTTP <code>127.0.0.1:${esc(String(port))}</code></span>
+      <div class="sw-toolbar">
+        <button type="button" data-act="swarm-bridge-op" data-id="${esc(serverId)}" data-port="${esc(String(port))}" data-op="status">/status</button>
+        <button type="button" data-act="swarm-bridge-op" data-id="${esc(serverId)}" data-port="${esc(String(port))}" data-op="health">/health</button>
+        <button type="button" class="danger" data-act="swarm-bridge-op" data-id="${esc(serverId)}" data-port="${esc(String(port))}" data-op="reset">POST /reset</button>
+        <button type="button" data-act="swarm-bridge-toggle" data-id="${esc(serverId)}" data-port="${esc(String(port))}">Fermer</button>
+      </div>
+    </div>
+    <div class="sw-toolbar">
+      <input id="swBrMsg_${esc(serverId)}" placeholder="Message HTTP POST /send&hellip;">
+      <input id="swBrTok_${esc(serverId)}" type="password" placeholder="SWARM_TOKEN (opt.)">
+      <label class="sw-check"><input type="checkbox" id="swBrAsync_${esc(serverId)}" checked> async (202)</label>
+      <button type="button" class="primary" data-act="swarm-bridge-send" data-id="${esc(serverId)}" data-port="${esc(String(port))}">Envoyer /send</button>
+      ${b.lastTurnId ? `<button type="button" data-act="swarm-bridge-turn" data-id="${esc(serverId)}" data-port="${esc(String(port))}" data-turn="${esc(b.lastTurnId)}">Lire /turn/${esc(b.lastTurnId)}</button>` : ''}
+    </div>
+    ${b.out ? `<pre class="sw-stream-pre">${escPre(b.out)}</pre>` : ''}
+  </div>`;
 }
 
 function renderResLogsDrawer(serverId) {
@@ -692,6 +908,49 @@ function renderResLogsDrawer(serverId) {
       </div>
     </div>
     <pre class="sw-stream-pre">${escPre(lg.output || '(sortie vide)')}</pre>
+  </div>`;
+}
+
+function renderResMemoryDrawer(serverId) {
+  const mem = swarmResMemOpen[serverId];
+  if (!mem || !mem.open) return '';
+  const hits = mem.results || [];
+  const hitsHtml = mem.loading
+    ? '<div class="sw-empty">Recherche en cours&hellip;</div>'
+    : (mem.err
+        ? `<div class="sw-card-err">${esc(mem.err)}</div>`
+        : (hits.length
+            ? `<div class="sw-mem-hits">${hits.map(m => `<div class="sw-mem-hit">
+                <div>
+                  <div>${esc(m.text || '')}</div>
+                  <div class="sw-mem-hit-meta">
+                    ${m.agent ? `<span class="tag sw-runner">${esc(m.agent)}</span>` : ''}
+                    ${(m.tags || []).map(t => `<span class="d-meta-pill">${esc(t)}</span>`).join('')}
+                    ${m.score != null ? `<span>score ${esc(Number(m.score).toFixed(2))}</span>` : ''}
+                  </div>
+                </div>
+                ${(m.id && mem.scope !== 'swarm') ? `<button type="button" class="danger" data-act="swarm-res-mem-forget" data-id="${esc(serverId)}" data-memid="${esc(m.id)}">Oublier</button>` : ''}
+              </div>`).join('')}</div>`
+            : `<div class="sw-empty">${mem.query ? 'Aucun souvenir trouv&eacute;.' : 'Saisissez une requ&ecirc;te pour interroger la m&eacute;moire JSONL de cet agent ou de l\'essaim.'}</div>`));
+  return `<div class="sw-mem-box">
+    <div class="sw-logs-head">
+      <span>M&eacute;moire native (<code>memory_search</code> / <code>memory_store</code>)</span>
+      <button type="button" data-act="swarm-res-mem-toggle" data-id="${esc(serverId)}">Fermer</button>
+    </div>
+    <div class="sw-toolbar">
+      <input id="swMemQuery_${esc(serverId)}" placeholder="Mots-cl&eacute;s&hellip;" value="${esc(mem.query || '')}">
+      <select id="swMemScope_${esc(serverId)}" aria-label="Port&eacute;e m&eacute;moire">
+        <option value="self"${mem.scope === 'swarm' ? '' : ' selected'}>Agent (self)</option>
+        <option value="swarm"${mem.scope === 'swarm' ? ' selected' : ''}>Essaim (swarm)</option>
+      </select>
+      <button type="button" class="primary" data-act="swarm-res-mem-search" data-id="${esc(serverId)}">Chercher</button>
+    </div>
+    ${hitsHtml}
+    <div class="sw-toolbar">
+      <input id="swMemText_${esc(serverId)}" placeholder="M&eacute;moriser un fait (aucun secret)&hellip;">
+      <input id="swMemTags_${esc(serverId)}" placeholder="tags (opt. a,b)">
+      <button type="button" class="primary" data-act="swarm-res-mem-store" data-id="${esc(serverId)}">M&eacute;moriser</button>
+    </div>
   </div>`;
 }
 
@@ -823,6 +1082,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
       <div class="sw-node-meta">
         ${agCls ? `<span class="tag swarm-res">${esc(agCls)}</span>` : '<span class="tag swarm-res">r&eacute;sident</span>'}
         ${st.runner ? `<span class="tag sw-runner">${esc(st.runner)}</span>` : ''}
+        ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
         ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">sess ${esc(String(st.session).slice(0, 8))}</span>` : ''}
@@ -830,10 +1090,15 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
       ${busy && st.current ? `<div class="sw-edge is-active"><b>${esc(st.current.from || '?')}</b><span class="sw-arrow">&rarr;</span><b>${esc(agName)}</b><span>${esc(String(st.current.elapsedMs || 0))} ms</span></div>` : ''}
       ${r.error ? `<div class="sw-card-err">${esc(r.error)}</div>` : ''}
       ${renderResLogsDrawer(r.id)}
+      ${renderResMemoryDrawer(r.id)}
+      ${r.bridge_port ? renderResBridgeDrawer(r.id, r.bridge_port) : ''}
       <div class="sw-toolbar">
         ${needsPair ? `<button type="button" class="primary" data-act="server-pair" data-id="${esc(r.id)}">${ic('lock')} Appairer</button>` : ''}
         <button type="button" class="primary" data-act="swarm-open-console" data-target="res:${esc(r.id)}">Dialoguer</button>
         ${r.state === 'UP' ? `<button type="button" data-act="swarm-res-logs" data-id="${esc(r.id)}">Logs</button>` : ''}
+        ${(r.state === 'UP' && swarmResHasCap(r.id, 'has_memory', 'memory_search')) ? `<button type="button" data-act="swarm-res-mem-toggle" data-id="${esc(r.id)}">M&eacute;moire</button>` : ''}
+        ${(r.state === 'UP' && swarmResHasCap(r.id, 'has_reload', 'reload')) ? `<button type="button" data-act="swarm-res-reload" data-id="${esc(r.id)}">Reload .env</button>` : ''}
+        ${r.bridge_port ? `<button type="button" data-act="swarm-bridge-toggle" data-id="${esc(r.id)}" data-port="${esc(String(r.bridge_port))}">Bridge :${esc(String(r.bridge_port))}</button>` : ''}
         <button type="button" data-act="select" data-id="${esc(r.id)}">Fiche</button>
         ${r.state === 'UP' ? `<button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(r.id)}" data-clear="0">Stop</button>` : ''}
       </div>
@@ -918,6 +1183,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
         <button type="button" class="exp-pill ${swarmA2aFilter==='orch'?'sel':''}" data-act="swarm-a2a-filter" data-mode="orch">Parall&egrave;le</button>
         <button type="button" class="exp-pill ${swarmA2aFilter==='runs'?'sel':''}" data-act="swarm-a2a-filter" data-mode="runs">Runs</button>
         <button type="button" class="exp-pill ${swarmA2aFilter==='err'?'sel':''}" data-act="swarm-a2a-filter" data-mode="err">Erreurs</button>
+        ${swarmA2aEvents.length ? '<button type="button" data-act="swarm-a2a-clear">Vider</button>' : ''}
       </div>
     </div>
     <div class="sw-timeline">${timelineHtml}</div>`;
@@ -953,6 +1219,18 @@ function renderSwarmAgentsTab(insts, agents) {
   const clsOpts = SWARM_CLASSES.map(([id, lbl]) =>
     `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
   ).join('');
+  const activeUpInst = upInsts.find(i => i.id === swarmSelectedInst) || upInsts[0] || null;
+  const templates = (activeUpInst && activeUpInst.templates) || [];
+  const tplOpts = ['<option value="">Prompt libre (sans mod\u00e8le)</option>'].concat(templates.map(t =>
+    `<option value="${esc(t.name)}"${swarmNewTemplate === t.name ? ' selected' : ''}>${esc(t.name)}${t.source === 'workspace' ? ' [ws]' : ''}</option>`
+  )).join('');
+  const selTpl = swarmNewTemplate ? templates.find(t => t.name === swarmNewTemplate) : null;
+  const tplHintHtml = selTpl ? `<div class="sw-tpl-hint">
+    <span><b>${esc(selTpl.name)}</b> : ${esc(selTpl.description || '')}</span>
+    ${(selTpl.requiredVars && selTpl.requiredVars.length) ? `<span class="d-meta-pill">Variables requises : ${esc(selTpl.requiredVars.join(', '))}</span>` : ''}
+    ${(selTpl.expectedMcpServers && selTpl.expectedMcpServers.length) ? `<span class="d-meta-pill">MCP attendus : ${esc(selTpl.expectedMcpServers.join(', '))}</span>` : ''}
+    ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))}</span>` : ''}
+  </div>` : '';
 
   let createHtml = '';
   if (swarmCreateOpen || (upInsts.length > 0 && agents.length === 0)) {
@@ -963,12 +1241,14 @@ function renderSwarmAgentsTab(insts, agents) {
       </div>
       <div class="sw-form-row">
         <div class="sw-field"><label for="swNewName">Nom de l'agent</label><input id="swNewName" placeholder="ex. alice, reviewer, ops"></div>
+        ${templates.length ? `<div class="sw-field"><label for="swNewTemplate">Mod&egrave;le (<code>template</code>)</label><select id="swNewTemplate" data-act="swarm-new-tpl">${tplOpts}</select></div>` : ''}
         <div class="sw-field"><label for="swNewClass">Classe / Logo</label><select id="swNewClass" data-act="swarm-new-cls">${clsOpts}</select></div>
         <div class="sw-field"><label for="swNewRunner">Runner</label><select id="swNewRunner"><option value="claude">claude</option><option value="hermes">hermes</option><option value="antigravity">antigravity</option></select></div>
-        <div class="sw-field"><label for="swNewModel">Mod&egrave;le (optionnel)</label><input id="swNewModel" placeholder="ex. sonnet, opus, gemini-2.5-pro"></div>
+        <div class="sw-field"><label for="swNewModel">Mod&egrave;le IA (optionnel)</label><input id="swNewModel" placeholder="ex. sonnet, opus, gemini-2.5-pro"></div>
         <div class="sw-field"><label for="swNewClone">Cloner / Copier env (opt.)</label><input id="swNewClone" placeholder="profil Hermes ou settings.json"></div>
       </div>
-      <div class="sw-field"><label for="swNewPrompt">Prompt syst&egrave;me (<code>prompt.md</code> / <code>SOUL.md</code>)</label><textarea id="swNewPrompt" placeholder="Décrivez la mission, les outils et les consignes de cet agent&hellip;"></textarea></div>
+      ${tplHintHtml}
+      <div class="sw-field"><label for="swNewPrompt">Prompt syst&egrave;me (<code>prompt.md</code> / <code>SOUL.md</code>)${selTpl ? ' <span class="d-meta-pill">optionnel avec mod&egrave;le</span>' : ''}</label><textarea id="swNewPrompt" placeholder="${selTpl ? 'Laissez vide pour utiliser la persona du mod\u00e8le\u2026' : 'D\u00e9crivez la mission, les outils et les consignes de cet agent\u2026'}"></textarea></div>
       <div class="sw-toolbar">
         <label class="sw-check"><input type="checkbox" id="swNewResident" checked> D&eacute;marrer imm&eacute;diatement en agent r&eacute;sident MCP</label>
         <label class="sw-check"><input type="checkbox" id="swNewExe"> Cr&eacute;er aussi un binaire autonome (<code>bin/&lt;nom&gt;</code>)</label>
@@ -1052,16 +1332,87 @@ function renderSwarmAgentsTab(insts, agents) {
     ${cardsHtml}`;
 }
 
-function swarmWiredMcpSet(filesMap) {
+function swarmWiredMcpSet(filesMap, runner) {
   const wired = new Set();
-  if (!filesMap || filesMap['.mcp.json'] == null) return wired;
-  try {
-    const raw = filesMap['.mcp.json'];
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const map = (parsed && (parsed.mcpServers || parsed.servers)) || {};
-    Object.keys(map).forEach(k => wired.add(k.toLowerCase()));
-  } catch (_) {}
+  if (!filesMap) return wired;
+  if (filesMap['.mcp.json'] != null) {
+    try {
+      const raw = filesMap['.mcp.json'];
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const map = (parsed && (parsed.mcpServers || parsed.servers)) || {};
+      Object.keys(map).forEach(k => wired.add(k.toLowerCase()));
+    } catch (_) {}
+  }
+  if (runner === 'hermes' && typeof filesMap['settings.json'] === 'string') {
+    const m = filesMap['settings.json'].match(/^mcp_servers:\s*$([\s\S]*)/m);
+    if (m) {
+      for (const line of m[1].split(/\r?\n/)) {
+        if (line.trim() && !/^\s/.test(line)) break;
+        const km = line.match(/^  ([A-Za-z0-9_.-]+):/);
+        if (km) wired.add(km[1].toLowerCase());
+      }
+    }
+  }
   return wired;
+}
+
+function swarmMcpCandidates() {
+  const selfName = (swarmCfgAgent || '').toLowerCase();
+  const list = (state && Array.isArray(state.servers))
+    ? state.servers.filter(s => s.swarm_kind !== 'instance' && (s.swarm_agent || '').toLowerCase() !== selfName)
+    : ((swarmData && swarmData.mcp_targets) || []).filter(t => t.swarm_kind !== 'instance');
+  return list.slice(0, 32);
+}
+
+function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly) {
+  if (isReadOnly || !swarmCfgAgent) return '';
+  let parsed = null;
+  if (activeRunner !== 'hermes' && typeof filesMap['settings.json'] === 'string') {
+    try { parsed = JSON.parse(filesMap['settings.json']); } catch (_) {}
+  }
+  const curModel = (parsed && parsed.env && parsed.env.ANTHROPIC_MODEL) || (parsed && parsed.model) || '';
+  const sched = parsed && typeof parsed.schedule === 'object' ? parsed.schedule : null;
+  const schedRow = activeRunner !== 'hermes'
+    ? `<div class="sw-quick-sched">
+        <input id="swQuickSchedEvery" placeholder="Cycle (5m, 1h)" value="${esc((sched && sched.every) || '')}">
+        <input id="swQuickSchedWin" placeholder="Fen&ecirc;tre 09:00-18:00" value="${esc((sched && sched.window) || '')}">
+        <input id="swQuickSchedPrompt" placeholder="Prompt planifi&eacute; (from: schedule)&hellip;" value="${esc((sched && sched.prompt) || '')}">
+        <button type="button" data-act="swarm-cfg-set-sched">Planifier</button>
+        ${sched ? '<button type="button" class="danger" data-act="swarm-cfg-clr-sched">Retirer</button>' : '<span></span>'}
+      </div>`
+    : '';
+  return `<div class="sw-quick-cfg">
+    <div class="sw-logs-head"><span>Param&egrave;tres rapides (${esc(activeRunner)})</span></div>
+    <div class="sw-quick-row">
+      <input id="swQuickModel" placeholder="Mod&egrave;le IA (ex. sonnet, gemini-2.5-pro)" value="${esc(curModel)}">
+      <button type="button" data-act="swarm-cfg-set-model">Appliquer mod&egrave;le</button>
+    </div>
+    <div class="sw-quick-env">
+      <input id="swQuickEnvK" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
+      <input id="swQuickEnvV" type="password" placeholder="Valeur secr&egrave;te (jamais lue en clair)">
+      <button type="button" data-act="swarm-cfg-set-env">Poser ENV</button>
+    </div>
+    ${schedRow}
+  </div>`;
+}
+
+function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
+  const candidates = swarmMcpCandidates();
+  if (!candidates.length || activeRunner === 'antigravity') return '';
+  const wiredSet = swarmWiredMcpSet(filesMap, activeRunner);
+  const checks = candidates.map(t => {
+    const n = typeof srvName === 'function' ? srvName(t) : String(t.label || t.id || '');
+    const isChecked = wiredSet.has(String(t.id || '').toLowerCase())
+      || wiredSet.has(String(n || '').toLowerCase())
+      || wiredSet.has(String(t.label || '').toLowerCase());
+    const modeTag = t.hybrid_path ? 'HYBRIDE' : 'HTTP';
+    return `<label class="sw-mcp-chip"><input type="checkbox" class="sw-mcp-cb" value="${esc(t.label)}" data-sid="${esc(t.id)}"${isChecked ? ' checked' : ''}> <span>${esc(t.label)}</span> <span class="d-meta-pill">${modeTag}</span></label>`;
+  }).join('');
+  return `<div class="sw-field">
+    <label>Serveurs MCP Control c&acirc;bl&eacute;s dans <code>mcpServers</code> (${esc(String(candidates.length))})</label>
+    <div class="sw-mcp-list">${checks}</div>
+    <div><button type="button" data-act="swarm-cfg-wire-mcp" ${(!swarmCfgAgent || isReadOnly) ? 'disabled' : ''}>Appliquer les serveurs coch&eacute;s</button></div>
+  </div>`;
 }
 
 function swarmAvailableCfgFiles(filesMap, runner) {
@@ -1087,6 +1438,10 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
     const val = 'inst:' + a._instanceId + ':' + a.name;
     targetOpts.push(`<option value="${esc(val)}"${swarmConsoleTarget === val ? ' selected' : ''}>[Run] ${esc(a.name)} (${esc(a.runner || '?')})</option>`);
   }
+  for (const inst of insts) {
+    const val = 'arch:' + inst.id;
+    targetOpts.push(`<option value="${esc(val)}"${swarmConsoleTarget === val ? ' selected' : ''}>[Arch\u00e9type \u00e9ph\u00e9m\u00e8re] ${esc(inst.label)} (${esc(inst.state)})</option>`);
+  }
 
   let selectedRes = null;
   if (swarmConsoleTarget.startsWith('res:')) {
@@ -1097,6 +1452,8 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
   let statusBar = '';
   let histMoreBtn = '';
   let logsDrawer = '';
+  let memDrawer = '';
+  let bridgeDrawer = '';
   if (selectedRes) {
     const st = swarmResidentLive[selectedRes.id] || selectedRes.status || {};
     const stName = st.state || (selectedRes.state === 'UP' ? 'idle' : 'offline');
@@ -1106,29 +1463,34 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
     }
     statusBar = `<div class="sw-status-bar">
       <span class="tag ${stName === 'busy' ? 'sw-busy' : (selectedRes.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
+      ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
       <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
       <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
       ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
       ${st.current && st.current.from ? `<span>en cours (${esc(st.current.from)}) ${esc(String(st.current.elapsedMs || 0))} ms</span>` : ''}
       <button type="button" data-act="swarm-res-status" data-id="${esc(selectedRes.id)}">Statut</button>
       <button type="button" data-act="swarm-res-logs" data-id="${esc(selectedRes.id)}">Logs</button>
+      ${swarmResHasCap(selectedRes.id, 'has_memory', 'memory_search') ? `<button type="button" data-act="swarm-res-mem-toggle" data-id="${esc(selectedRes.id)}">M&eacute;moire</button>` : ''}
+      ${swarmResHasCap(selectedRes.id, 'has_reload', 'reload') ? `<button type="button" data-act="swarm-res-reload" data-id="${esc(selectedRes.id)}" title="Relire &agrave; chaud .env et EXTERNAL_ENV_PATH">Reload .env</button>` : ''}
       <button type="button" data-act="swarm-res-sess-reset" data-id="${esc(selectedRes.id)}" title="Oublier la session courante">Nouvelle session</button>
       <button type="button" data-act="swarm-res-sess-set" data-id="${esc(selectedRes.id)}" title="Forcer un ID de session">Session&hellip;</button>
       <button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(selectedRes.id)}" data-clear="0">Stop</button>
       <button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(selectedRes.id)}" data-clear="1">Vider file</button>
-      ${selectedRes.bridge_port ? `<button type="button" data-act="swarm-bridge-op" data-port="${esc(String(selectedRes.bridge_port))}" data-op="status">Bridge :${esc(String(selectedRes.bridge_port))}</button><button type="button" data-act="swarm-bridge-op" data-port="${esc(String(selectedRes.bridge_port))}" data-op="reset">Reset bridge</button>` : ''}
+      ${selectedRes.bridge_port ? `<button type="button" data-act="swarm-bridge-toggle" data-id="${esc(selectedRes.id)}" data-port="${esc(String(selectedRes.bridge_port))}">Bridge :${esc(String(selectedRes.bridge_port))}</button>` : ''}
     </div>`;
     logsDrawer = renderResLogsDrawer(selectedRes.id);
+    memDrawer = renderResMemoryDrawer(selectedRes.id);
+    bridgeDrawer = selectedRes.bridge_port ? renderResBridgeDrawer(selectedRes.id, selectedRes.bridge_port) : '';
   }
 
   const runningAsk = jobs.filter(j => (j.kind === 'ask' || j.kind === 'run_agent') && j.status === 'running');
   const feed = swarmFeedFor(swarmConsoleTarget);
   const feedHtml = feed.length
-    ? histMoreBtn + feed.map(m => `<div class="sw-msg ${m.role === 'user' ? 'is-user' : ''} ${m.err ? 'is-err' : ''}">
-        <div class="sw-msg-head"><b>${esc(m.title)}</b><span>${esc(m.meta || '')}</span></div>
+    ? histMoreBtn + feed.map((m, idx) => `<div class="sw-msg ${m.role === 'user' ? 'is-user' : ''} ${m.err ? 'is-err' : ''}">
+        <div class="sw-msg-head"><b>${esc(m.title)}</b><div class="sw-toolbar"><span>${esc(m.meta || '')}</span><button type="button" class="sw-msg-copy" data-act="swarm-copy-msg" data-idx="${idx}" title="Copier">${ic('copy')}</button></div></div>
         <pre>${escPre(m.text)}</pre>
       </div>`).join('')
-    : '<div class="sw-empty">Envoyez un prompt &agrave; un agent r&eacute;sident (<code>ask</code>) ou via l\'orchestrateur (<code>run_agent</code>).</div>';
+    : '<div class="sw-empty">Envoyez un prompt &agrave; un agent r&eacute;sident (<code>ask</code>), un agent persistant ou un arch&eacute;type &eacute;ph&eacute;m&egrave;re (<code>run_agent</code>).</div>';
 
   const cfgAgObj = swarmCfgAgent ? agents.find(a => (a.name || '').toLowerCase() === swarmCfgAgent.toLowerCase()) : null;
   const activeRunner = (swarmCfgData && swarmCfgData.runner) || (cfgAgObj && cfgAgObj.runner) || 'claude';
@@ -1139,12 +1501,11 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
   const curContent = filesMap[swarmCfgFile] != null
     ? (typeof filesMap[swarmCfgFile] === 'string' ? filesMap[swarmCfgFile] : JSON.stringify(filesMap[swarmCfgFile], null, 2))
     : '';
-  const wiredSet = swarmWiredMcpSet(filesMap);
-  const mcpTargets = ((swarmData && swarmData.mcp_targets) || []).filter(t => !t.swarm_kind || t.swarm_kind === 'resident');
-  const mcpChecks = mcpTargets.slice(0, 24).map(t => {
-    const isChecked = wiredSet.has(String(t.label || '').toLowerCase()) || wiredSet.has(String(t.id || '').toLowerCase());
-    return `<label class="sw-mcp-chip"><input type="checkbox" class="sw-mcp-cb" value="${esc(t.label)}"${isChecked ? ' checked' : ''}> ${esc(t.label)}</label>`;
-  }).join('');
+  const isGlobalRo = Boolean(swarmCfgData && swarmCfgData.read_only);
+
+  const isInstMode = swarmConsoleTarget.startsWith('inst:');
+  const isArchMode = swarmConsoleTarget.startsWith('arch:');
+  const archOpts = SWARM_CLASSES.map(([id, lbl]) => `<option value="${esc(id)}">${esc(lbl.split(' ')[0])}</option>`).join('');
 
   return `<div class="sw-split">
     <div class="sw-console-box">
@@ -1156,6 +1517,8 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       </div>
       ${statusBar}
       ${logsDrawer}
+      ${memDrawer}
+      ${bridgeDrawer}
       ${runningAsk.length ? `<div class="sw-status-bar"><span class="spin">${ic('refresh')}</span><span>${esc(String(runningAsk.length))} requ&ecirc;te(s) en cours&hellip;</span></div>` : ''}
       <div class="sw-feed" id="swConsoleFeed">${feedHtml}</div>
       <div class="sw-field">
@@ -1163,9 +1526,9 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
         <textarea id="swAskPrompt" placeholder="Votre message pour l'agent&hellip;" ${targetOpts.length ? '' : 'disabled'}></textarea>
       </div>
       <div class="sw-toolbar">
-        <input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>
+        ${isArchMode ? `<select id="swAskRunner" aria-label="Runner arch&eacute;type"><option value="claude">claude</option><option value="hermes">hermes</option><option value="antigravity">antigravity</option></select><select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
         <input id="swAskModel" placeholder="mod&egrave;le (opt.)" ${targetOpts.length ? '' : 'disabled'}>
-        ${swarmConsoleTarget.startsWith('inst:') ? `<input id="swAskPath" placeholder="workdir path (opt.)" ${targetOpts.length ? '' : 'disabled'}>` : ''}
+        ${(isInstMode || isArchMode) ? `<input id="swAskPath" placeholder="workdir path (opt.)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Relire (verifier)</label>` : ''}
         <button type="button" class="primary" data-act="swarm-send-ask" ${targetOpts.length ? '' : 'disabled'}>Envoyer</button>
         <button type="button" data-act="swarm-clear-feed">Effacer vue</button>
       </div>
@@ -1173,7 +1536,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
 
     <div class="sw-console-box">
       <div class="sw-sec-head">
-        <h2>Configuration${swarmCfgAgent ? ' : ' + esc(swarmCfgAgent) : ''}${swarmCfgData && swarmCfgData.read_only ? ' <span class="d-meta-pill">lecture seule</span>' : ''}</h2>
+        <h2>Configuration${swarmCfgAgent ? ' : ' + esc(swarmCfgAgent) : ''}${isGlobalRo ? ' <span class="d-meta-pill">lecture seule</span>' : ''}</h2>
         <div class="sw-toolbar">
           <select id="swCfgAgentSel" aria-label="Agent &agrave; configurer" data-act="swarm-cfg-pick">
             <option value="">Choisir un agent&hellip;</option>
@@ -1191,11 +1554,8 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       <div class="sw-toolbar">
         <button type="button" class="primary" data-act="swarm-cfg-save" ${(!swarmCfgAgent || isReadOnlyFile) ? 'disabled' : ''}>Enregistrer ${esc(swarmCfgFile)}</button>
       </div>
-      ${(mcpTargets.length && activeRunner !== 'antigravity') ? `<div class="sw-field">
-        <label>Serveurs MCP Control c&acirc;bl&eacute;s dans <code>mcpServers</code></label>
-        <div class="sw-mcp-list">${mcpChecks}</div>
-        <div><button type="button" data-act="swarm-cfg-wire-mcp" ${(!swarmCfgAgent || (swarmCfgData && swarmCfgData.read_only)) ? 'disabled' : ''}>Appliquer les serveurs coch&eacute;s</button></div>
-      </div>` : ''}
+      ${renderSwarmQuickCfg(filesMap, activeRunner, isGlobalRo)}
+      ${renderSwarmMcpSection(filesMap, activeRunner, isGlobalRo)}
     </div>
   </div>`;
 }
@@ -1215,6 +1575,10 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       <option value="antigravity"${row.runner==='antigravity'?' selected':''}>antigravity</option>
     </select>
     <input class="sw-par-agent" data-idx="${idx}" list="swKnownAgentsList" placeholder="agent (opt.)" value="${esc(row.agentName || '')}">
+    <select class="sw-par-arch" data-idx="${idx}" aria-label="Arch&eacute;type t&acirc;che ${idx + 1}">
+      <option value="">sans arch&eacute;type</option>
+      ${SWARM_CLASSES.map(([id, lbl]) => `<option value="${esc(id)}"${row.archetype===id?' selected':''}>${esc(lbl.split(' ')[0])}</option>`).join('')}
+    </select>
     <input class="sw-par-prompt" data-idx="${idx}" placeholder="Prompt pour la t&acirc;che #${idx + 1}&hellip;" value="${esc(row.prompt || '')}">
     <button type="button" class="danger" data-act="swarm-par-del" data-idx="${idx}" aria-label="Retirer la t&acirc;che ${idx + 1}" ${swarmParallelDraft.length <= 1 ? 'disabled' : ''}>&times;</button>
   </div>`).join('');
@@ -1231,10 +1595,13 @@ function renderSwarmRunsTab(insts, agents, jobs) {
         const rid = r.runId || r.id || '';
         const aname = r.agentName || r.name || '';
         const st = r.status || r.state || '?';
+        const isBuild = r.runner === 'build' || String(rid).startsWith('build-');
         return `<div class="sw-ann-row">
-          <div><span class="tag ${st==='running'?'sw-busy':'sw-idle'}">${esc(st)}</span> <b>${esc(aname || rid)}</b> ${rid ? `<span class="srow-pill">${esc(rid)}</span>` : ''} <span class="d-meta-pill">${esc(r._instanceLabel)}</span></div>
+          <div><span class="tag ${st==='running'?'sw-busy':'sw-idle'}">${esc(st)}</span> ${isBuild ? '<span class="tag swarm">COMPILATION</span> ' : ''}<b>${esc(aname || rid)}</b> ${rid ? `<span class="srow-pill">${esc(rid)}</span>` : ''} <span class="d-meta-pill">${esc(r._instanceLabel)}</span></div>
           <div class="sw-toolbar">
+            <button type="button" data-act="swarm-run-ctrl" data-inst="${esc(r._instanceId)}" data-op="status" data-runid="${esc(rid)}" data-agent="${esc(aname)}">Statut</button>
             <button type="button" data-act="swarm-run-ctrl" data-inst="${esc(r._instanceId)}" data-op="stream" data-runid="${esc(rid)}" data-agent="${esc(aname)}">Stream</button>
+            <button type="button" data-act="swarm-run-ctrl" data-inst="${esc(r._instanceId)}" data-op="wait" data-runid="${esc(rid)}" data-agent="${esc(aname)}">Attendre</button>
             <button type="button" class="danger" data-act="swarm-run-ctrl" data-inst="${esc(r._instanceId)}" data-op="kill" data-runid="${esc(rid)}" data-agent="${esc(aname)}">Kill</button>
           </div>
         </div>`;
@@ -1260,6 +1627,27 @@ function renderSwarmRunsTab(insts, agents, jobs) {
 
   return `${agentListHtml}<div class="sw-form">
       <div class="sw-sec-head">
+        <h2>Run unitaire en arri&egrave;re-plan (<code>run_agent {background: true}</code>)</h2>
+        ${insts.length > 1 ? `<select id="swBgInst" aria-label="Instance run">${instOpts}</select>` : ''}
+      </div>
+      <div class="sw-par-row">
+        <select id="swBgRunner" aria-label="Runner arri&egrave;re-plan">
+          <option value="claude">claude</option>
+          <option value="hermes">hermes</option>
+          <option value="antigravity">antigravity</option>
+        </select>
+        <input id="swBgAgent" list="swKnownAgentsList" placeholder="agent (opt.)">
+        <select id="swBgArch" aria-label="Arch&eacute;type arri&egrave;re-plan">
+          <option value="">sans arch&eacute;type</option>
+          ${SWARM_CLASSES.map(([id, lbl]) => `<option value="${esc(id)}">${esc(lbl.split(' ')[0])}</option>`).join('')}
+        </select>
+        <input id="swBgPrompt" placeholder="Instruction &agrave; ex&eacute;cuter en arri&egrave;re-plan&hellip;">
+        <button type="button" class="primary" data-act="swarm-bg-run" ${upInsts.length ? '' : 'disabled'}>Lancer</button>
+      </div>
+    </div>
+
+    <div class="sw-form">
+      <div class="sw-sec-head">
         <h2>Ex&eacute;cution parall&egrave;le (<code>run_agents_parallel</code>, jusqu'&agrave; 10 t&acirc;ches)</h2>
         ${insts.length > 1 ? `<select id="swParInst" aria-label="Instance cible">${instOpts}</select>` : ''}
       </div>
@@ -1274,7 +1662,13 @@ function renderSwarmRunsTab(insts, agents, jobs) {
     <div class="sw-sec-head"><h2>Runs actifs (<code>agent_control</code>)</h2></div>
     ${runsHtml}
     ${swarmStreamOut ? `<div class="sw-form">
-      <div class="sw-sec-head"><h2>Stream : ${esc(swarmStreamOut.agentName || swarmStreamOut.runId)}</h2><button type="button" data-act="swarm-stream-close">Fermer</button></div>
+      <div class="sw-sec-head">
+        <h2>Stream : ${esc(swarmStreamOut.agentName || swarmStreamOut.runId)}${swarmStreamOut.status ? ` <span class="d-meta-pill">${esc(swarmStreamOut.status)}</span>` : ''}</h2>
+        <div class="sw-toolbar">
+          ${(!swarmStreamOut.isComplete && swarmStreamOut.instId) ? `<button type="button" class="primary" data-act="swarm-stream-more">Suite stream</button>` : ''}
+          <button type="button" data-act="swarm-stream-close">Fermer</button>
+        </div>
+      </div>
       <pre class="sw-stream-pre">${escPre(swarmStreamOut.text)}</pre>
     </div>` : ''}
 
@@ -1341,8 +1735,8 @@ function renderSwarmDetailChat(s) {
   const feed = swarmFeedFor(target);
   const runningJobs = jobs.filter(j => j.status === 'running' && j.server_id === s.id);
   const feedHtml = feed.length
-    ? histMoreBtn + feed.map(m => `<div class="sw-msg ${m.role === 'user' ? 'is-user' : ''} ${m.err ? 'is-err' : ''}">
-        <div class="sw-msg-head"><b>${esc(m.title)}</b><span>${esc(m.meta || '')}</span></div>
+    ? histMoreBtn + feed.map((m, idx) => `<div class="sw-msg ${m.role === 'user' ? 'is-user' : ''} ${m.err ? 'is-err' : ''}">
+        <div class="sw-msg-head"><b>${esc(m.title)}</b><div class="sw-toolbar"><span>${esc(m.meta || '')}</span><button type="button" class="sw-msg-copy" data-act="swarm-copy-msg" data-idx="${idx}" title="Copier">${ic('copy')}</button></div></div>
         <pre>${escPre(m.text)}</pre>
       </div>`).join('')
     : `<div class="sw-empty">Aucune conversation enregistr&eacute;e pour <b>${esc(s.swarm_agent || s.label)}</b>.<br>Envoyez un message ci-dessous pour dialoguer directement avec l'agent.</div>`;
@@ -1351,13 +1745,14 @@ function renderSwarmDetailChat(s) {
   const barHtml = `<div class="sw-status-bar">
     <span class="tag ${stName === 'busy' ? 'sw-busy' : (s.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
     ${st.runner ? `<span class="tag sw-runner">${esc(st.runner)}</span>` : ''}
+    ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
     <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
     <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
     ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
     ${st.current && st.current.from ? `<span>en cours (${esc(st.current.from)}) ${esc(String(st.current.elapsedMs || 0))} ms</span>` : ''}
     <button type="button" data-act="swarm-res-status" data-id="${esc(s.id)}">Statut</button>
-    ${s.state === 'UP' ? `<button type="button" data-act="swarm-res-logs" data-id="${esc(s.id)}">Logs</button><button type="button" data-act="swarm-res-sess-reset" data-id="${esc(s.id)}">Nouvelle session</button><button type="button" data-act="swarm-res-sess-set" data-id="${esc(s.id)}">Session&hellip;</button><button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(s.id)}" data-clear="0">Stop</button><button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(s.id)}" data-clear="1">Vider file</button>` : ''}
-    ${s.swarm_bridge_port ? `<button type="button" data-act="swarm-bridge-op" data-port="${esc(String(s.swarm_bridge_port))}" data-op="status">Bridge :${esc(String(s.swarm_bridge_port))}</button><button type="button" data-act="swarm-bridge-op" data-port="${esc(String(s.swarm_bridge_port))}" data-op="reset">Reset bridge</button>` : ''}
+    ${s.state === 'UP' ? `<button type="button" data-act="swarm-res-logs" data-id="${esc(s.id)}">Logs</button>${swarmResHasCap(s.id, 'has_memory', 'memory_search') ? `<button type="button" data-act="swarm-res-mem-toggle" data-id="${esc(s.id)}">M&eacute;moire</button>` : ''}${swarmResHasCap(s.id, 'has_reload', 'reload') ? `<button type="button" data-act="swarm-res-reload" data-id="${esc(s.id)}" title="Relire &agrave; chaud .env et EXTERNAL_ENV_PATH">Reload .env</button>` : ''}<button type="button" data-act="swarm-res-sess-reset" data-id="${esc(s.id)}">Nouvelle session</button><button type="button" data-act="swarm-res-sess-set" data-id="${esc(s.id)}">Session&hellip;</button><button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(s.id)}" data-clear="0">Stop</button><button type="button" class="danger" data-act="swarm-res-stop" data-id="${esc(s.id)}" data-clear="1">Vider file</button>` : ''}
+    ${s.swarm_bridge_port ? `<button type="button" data-act="swarm-bridge-toggle" data-id="${esc(s.id)}" data-port="${esc(String(s.swarm_bridge_port))}">Bridge :${esc(String(s.swarm_bridge_port))}</button>` : ''}
   </div>`;
 
   const chatCls = st.class || s.swarm_class || (resEntry && resEntry.swarm_class) || '';
@@ -1372,6 +1767,8 @@ function renderSwarmDetailChat(s) {
       </div>
       ${barHtml}
       ${renderResLogsDrawer(s.id)}
+      ${renderResMemoryDrawer(s.id)}
+      ${s.swarm_bridge_port ? renderResBridgeDrawer(s.id, s.swarm_bridge_port) : ''}
       ${runningJobs.length ? `<div class="sw-status-bar"><span class="spin">${ic('refresh')}</span><span>R&eacute;ponse de l'agent en cours&hellip;</span></div>` : ''}
       <div class="sw-feed" id="swConsoleFeed">${feedHtml}</div>
       <div class="sw-field">
@@ -1402,18 +1799,13 @@ function renderSwarmDetailCfg(s) {
   const curContent = filesMap[swarmCfgFile] != null
     ? (typeof filesMap[swarmCfgFile] === 'string' ? filesMap[swarmCfgFile] : JSON.stringify(filesMap[swarmCfgFile], null, 2))
     : '';
-  const wiredSet = swarmWiredMcpSet(filesMap);
-  const mcpTargets = ((swarmData && swarmData.mcp_targets) || []).filter(t => !t.swarm_kind || t.swarm_kind === 'resident');
-  const mcpChecks = mcpTargets.slice(0, 24).map(t => {
-    const isChecked = wiredSet.has(String(t.label || '').toLowerCase()) || wiredSet.has(String(t.id || '').toLowerCase());
-    return `<label class="sw-mcp-chip"><input type="checkbox" class="sw-mcp-cb" value="${esc(t.label)}"${isChecked ? ' checked' : ''}> ${esc(t.label)}</label>`;
-  }).join('');
+  const isGlobalRo = Boolean(swarmCfgData && swarmCfgData.read_only);
 
   const cfgCls = (cfgAg && cfgAg.class) || s.swarm_class || '';
   return `<div class="sw-detail-pane">
     <div class="sw-console-box">
       <div class="sw-sec-head">
-        <h2>${swarmIconSvg('ic-hornet', swarmCfgAgent || s.swarm_agent || s.label, 'resident', cfgCls)} Configuration &mdash; ${esc(swarmCfgAgent || s.swarm_agent || s.label)}${swarmCfgData && swarmCfgData.read_only ? ' <span class="d-meta-pill">lecture seule (via r&eacute;sident)</span>' : ''}</h2>
+        <h2>${swarmIconSvg('ic-hornet', swarmCfgAgent || s.swarm_agent || s.label, 'resident', cfgCls)} Configuration &mdash; ${esc(swarmCfgAgent || s.swarm_agent || s.label)}${isGlobalRo ? ' <span class="d-meta-pill">lecture seule (via r&eacute;sident)</span>' : ''}</h2>
         <div class="sw-toolbar">
           ${renderClassSelect(s.swarm_agent || swarmCfgAgent || '', s.id, cfgCls)}
           ${agents.length ? `<select id="swCfgAgentSel" aria-label="Agent &agrave; configurer" data-act="swarm-cfg-pick">
@@ -1433,11 +1825,8 @@ function renderSwarmDetailCfg(s) {
       <div class="sw-toolbar">
         <button type="button" class="primary" data-act="swarm-cfg-save" ${(!swarmCfgAgent || isReadOnly) ? 'disabled' : ''}>Enregistrer ${esc(swarmCfgFile)}</button>
       </div>
-      ${(mcpTargets.length && activeRunner !== 'antigravity' && !(swarmCfgData && swarmCfgData.read_only)) ? `<div class="sw-field">
-        <label>Serveurs MCP Control c&acirc;bl&eacute;s dans <code>mcpServers</code></label>
-        <div class="sw-mcp-list">${mcpChecks}</div>
-        <div><button type="button" data-act="swarm-cfg-wire-mcp" ${swarmCfgAgent ? '' : 'disabled'}>Appliquer les serveurs coch&eacute;s</button></div>
-      </div>` : ''}
+      ${renderSwarmQuickCfg(filesMap, activeRunner, isGlobalRo)}
+      ${renderSwarmMcpSection(filesMap, activeRunner, isGlobalRo)}
     </div>
   </div>`;
 }
@@ -1481,11 +1870,30 @@ function swarmToggleCreate() {
   renderSwarmView();
 }
 
+function swarmNewTemplateChange(el) {
+  swarmNewTemplate = (el && el.value) || '';
+  const allTpls = ((swarmData && swarmData.instances) || []).flatMap(i => i.templates || []);
+  const tpl = allTpls.find(t => t.name === swarmNewTemplate);
+  if (tpl && tpl.class) swarmNewClass = tpl.class;
+  renderSwarmView();
+  if (tpl) {
+    const clsEl = document.getElementById('swNewClass');
+    const runEl = document.getElementById('swNewRunner');
+    const exeEl = document.getElementById('swNewExe');
+    if (clsEl && tpl.class) clsEl.value = tpl.class;
+    if (runEl && tpl.defaults && tpl.defaults.runner) runEl.value = tpl.defaults.runner;
+    if (exeEl && tpl.defaults) exeEl.checked = Boolean(tpl.defaults.executable);
+    const prevImg = document.querySelector('#swNewClsPrev img');
+    if (prevImg && tpl.class) prevImg.setAttribute('src', swarmLogoUrl(tpl.class, 'resident', tpl.class));
+  }
+}
+
 async function swarmCreateSubmit() {
   const insts = (swarmData && swarmData.instances) || [];
   const upInst = insts.find(i => i.id === swarmSelectedInst && i.state === 'UP') || insts.find(i => i.state === 'UP') || insts[0];
   const inst = upInst ? upInst.id : '';
   const name = (document.getElementById('swNewName')?.value || '').trim();
+  const template = (document.getElementById('swNewTemplate')?.value || swarmNewTemplate || '').trim();
   const agentCls = document.getElementById('swNewClass')?.value || swarmNewClass || 'coder';
   const runner = document.getElementById('swNewRunner')?.value || 'claude';
   const model = (document.getElementById('swNewModel')?.value || '').trim();
@@ -1494,8 +1902,10 @@ async function swarmCreateSubmit() {
   const resident = !!document.getElementById('swNewResident')?.checked;
   const executable = !!document.getElementById('swNewExe')?.checked;
   if (!inst) { toast('Aucune instance Swarm UP disponible', 'err', 3000); return; }
-  if (!name || !prompt) { toast('Nom et prompt syst\u00e8me requis', 'err', 3000); return; }
-  const payload = {action: 'swarm_create_agent', instance_id: inst, name, runner, prompt, resident, executable, class: agentCls};
+  if (!name || (!prompt && !template)) { toast('Nom et prompt (ou mod\u00e8le) requis', 'err', 3000); return; }
+  const payload = {action: 'swarm_create_agent', instance_id: inst, name, runner, resident, executable, class: agentCls};
+  if (template) payload.template = template;
+  if (prompt) payload.prompt = prompt;
   if (model) payload.model = model;
   if (cloneVal) {
     if (runner === 'hermes') payload.cloneFrom = cloneVal;
@@ -1503,8 +1913,13 @@ async function swarmCreateSubmit() {
   }
   const j = await postAction(payload);
   if (j && j.ok) {
-    toast(`Agent \u00ab ${name} \u00bb cr\u00e9\u00e9${j.followed_id ? ' et suivi en r\u00e9sident' : ''}`, 'ok', 2600);
+    const d = j.data || {};
+    const buildHint = (d.build && d.build.status === 'building') ? ' (compilation lanc\u00e9e)' : '';
+    toast(`Agent \u00ab ${name} \u00bb cr\u00e9\u00e9${j.followed_id ? ' et suivi en r\u00e9sident' : ''}${buildHint}`, 'ok', 3000);
+    const partialErr = d.executableError || d.residentError || d.templateError || d.classError;
+    if (partialErr) toast(String(partialErr), 'err', 4500);
     swarmCreateOpen = false;
+    swarmNewTemplate = '';
     await load();
     await swarmRefresh(false);
   }
@@ -1569,16 +1984,97 @@ async function swarmResStop(serverId, clearQueue) {
   }
 }
 
-async function swarmBridgeOp(port, op) {
+function swarmToggleResBridge(serverId, port) {
+  if (!serverId) return;
+  const p = Number(port) || 0;
+  const cur = swarmResBridgeOpen[serverId];
+  if (cur && cur.open) {
+    cur.open = false;
+  } else {
+    swarmResBridgeOpen[serverId] = Object.assign({open: true, port: p, out: '', lastTurnId: ''}, cur || {}, {open: true, port: p});
+  }
+  swarmRerenderActive(false);
+}
+
+async function swarmBridgeOp(serverId, port, op) {
   const j = await postAction({action: 'swarm_bridge_action', port: Number(port), op});
   if (j && j.ok) {
-    toast(`Bridge :${port} (${op}) OK`, 'ok', 2500);
+    if (serverId) {
+      swarmResBridgeOpen[serverId] = Object.assign(swarmResBridgeOpen[serverId] || {open: true, port: Number(port), lastTurnId: ''}, {
+        open: true,
+        port: Number(port),
+        out: JSON.stringify(j.data || {}, null, 2),
+      });
+    }
+    toast(`Bridge :${port} (${op}) OK`, 'ok', 2200);
+    swarmRerenderActive(false);
   }
+}
+
+async function swarmBridgeSend(serverId, port) {
+  if (!serverId || !port) return;
+  const msgEl = document.getElementById('swBrMsg_' + serverId);
+  const tokEl = document.getElementById('swBrTok_' + serverId);
+  const asyncEl = document.getElementById('swBrAsync_' + serverId);
+  const message = (msgEl && msgEl.value || '').trim();
+  const token = (tokEl && tokEl.value || '').trim();
+  const isAsync = !!(asyncEl && asyncEl.checked);
+  if (!message) { toast('Message bridge requis', 'err', 2200); return; }
+  const payload = {action: 'swarm_bridge_action', port: Number(port), op: 'send', message, async: isAsync};
+  if (token) payload.token = token;
+  if (msgEl) msgEl.value = '';
+  const j = await postAction(payload);
+  if (j && j.ok) {
+    if (j.job_id) {
+      toast(`Envoi bridge lanc\u00e9 (${j.job_id})`, 'ok', 2400);
+      swarmEnsurePoll();
+      await swarmPollJobs();
+    } else {
+      const turnId = (j.data && j.data.turnId) || '';
+      swarmResBridgeOpen[serverId] = Object.assign(swarmResBridgeOpen[serverId] || {}, {
+        open: true,
+        port: Number(port),
+        lastTurnId: turnId || (swarmResBridgeOpen[serverId] && swarmResBridgeOpen[serverId].lastTurnId) || '',
+        out: JSON.stringify(j.data || {}, null, 2),
+      });
+      toast(turnId ? `Tour ${turnId} mis en file (202)` : `Bridge :${port} (/send) OK`, 'ok', 2400);
+      swarmRerenderActive(false);
+    }
+  }
+}
+
+async function swarmBridgeTurn(serverId, port, turnId) {
+  if (!serverId || !port || !turnId) return;
+  const tok = (document.getElementById('swBrTok_' + serverId)?.value || '').trim();
+  const payload = {action: 'swarm_bridge_action', port: Number(port), op: 'turn', turn_id: turnId};
+  if (tok) payload.token = tok;
+  const j = await postAction(payload);
+  if (j && j.ok) {
+    swarmResBridgeOpen[serverId] = Object.assign(swarmResBridgeOpen[serverId] || {}, {
+      open: true,
+      port: Number(port),
+      lastTurnId: turnId,
+      out: JSON.stringify(j.data || {}, null, 2),
+    });
+    swarmRerenderActive(false);
+  }
+}
+
+function swarmCopyMsg(idx) {
+  const feed = swarmFeedFor(swarmConsoleTarget);
+  const m = feed[Number(idx)];
+  if (!m) return;
+  copyText(m.text || '');
+}
+
+function swarmClearA2a() {
+  swarmA2aEvents = [];
+  swarmRerenderActive(false);
 }
 
 function swarmConsoleTargetChange(el) {
   swarmConsoleTarget = el.value || '';
-  swarmRerenderActive();
+  swarmRerenderActive(false);
   if (swarmConsoleTarget.startsWith('res:')) {
     swarmEnsureResidentHistory(swarmConsoleTarget.slice(4));
   }
@@ -1590,12 +2086,13 @@ async function swarmSendAsk() {
   const from = (document.getElementById('swAskFrom')?.value || '').trim() || 'mcp-control';
   const model = (document.getElementById('swAskModel')?.value || '').trim();
   const workPath = (document.getElementById('swAskPath')?.value || '').trim();
+  const verify = !!document.getElementById('swAskVerify')?.checked;
   if (!prompt) { toast('Prompt vide', 'err', 2200); return; }
   if (!swarmConsoleTarget) { toast('Aucune cible s\u00e9lectionn\u00e9e', 'err', 2500); return; }
 
   swarmFeedFor(swarmConsoleTarget).push({ts: Date.now(), role: 'user', title: from, meta: swarmConsoleTarget, text: prompt, err: false});
   if (promptEl) promptEl.value = '';
-  swarmRerenderActive();
+  swarmRerenderActive(false);
 
   if (swarmConsoleTarget.startsWith('res:')) {
     const sid = swarmConsoleTarget.slice(4);
@@ -1619,6 +2116,27 @@ async function swarmSendAsk() {
       prompt,
       background: false,
     };
+    if (verify) payload.verify = true;
+    if (model) payload.model = model;
+    if (workPath) payload.path = workPath;
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      swarmEnsurePoll();
+      await swarmPollJobs();
+    }
+  } else if (swarmConsoleTarget.startsWith('arch:')) {
+    const instId = swarmConsoleTarget.slice(5);
+    const runner = document.getElementById('swAskRunner')?.value || 'claude';
+    const archetype = document.getElementById('swAskArch')?.value || 'explorer';
+    const payload = {
+      action: 'swarm_run_agent',
+      instance_id: instId,
+      runner,
+      archetype,
+      prompt,
+      background: false,
+    };
+    if (verify) payload.verify = true;
     if (model) payload.model = model;
     if (workPath) payload.path = workPath;
     const j = await postAction(payload);
@@ -1631,7 +2149,7 @@ async function swarmSendAsk() {
 
 function swarmClearFeed() {
   swarmFeedsByTarget[swarmConsoleTarget || '_default'] = [];
-  swarmRerenderActive();
+  swarmRerenderActive(false);
 }
 
 async function swarmLoadConfig(instId, name, runner, stayInDetail) {
@@ -1643,7 +2161,7 @@ async function swarmLoadConfig(instId, name, runner, stayInDetail) {
   const j = await postAction(payload, {quiet: !!stayInDetail});
   if (j && j.ok) {
     swarmCfgData = Object.assign({runner: runner || undefined}, j.data || {});
-    swarmRerenderActive();
+    swarmRerenderActive(false);
   }
 }
 
@@ -1656,7 +2174,7 @@ function swarmCfgPick(el) {
 
 function swarmCfgFileSwitch(file) {
   swarmCfgFile = file || 'prompt.md';
-  swarmRerenderActive();
+  swarmRerenderActive(false);
 }
 
 async function swarmCfgSave() {
@@ -1675,17 +2193,110 @@ async function swarmCfgSave() {
   }
 }
 
+async function swarmCfgSetModel() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  const model = (document.getElementById('swQuickModel')?.value || '').trim();
+  if (!model) { toast('Nom du mod\u00e8le requis', 'err', 2200); return; }
+  const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, model});
+  if (j && j.ok) {
+    toast(`Mod\u00e8le mis \u00e0 jour : ${model}`, 'ok', 2200);
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, '', activeView !== 'swarm');
+    await swarmRefresh(false);
+  }
+}
+
+async function swarmCfgSetEnv() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  const kEl = document.getElementById('swQuickEnvK');
+  const vEl = document.getElementById('swQuickEnvV');
+  const k = (kEl && kEl.value || '').trim();
+  const v = (vEl && vEl.value) || '';
+  if (!k) { toast('Cl\u00e9 ENV requise', 'err', 2200); return; }
+  const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, env: {[k]: v}});
+  if (j && j.ok) {
+    if (kEl) kEl.value = '';
+    if (vEl) vEl.value = '';
+    toast(`Variable ${k} enregistr\u00e9e`, 'ok', 2200);
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, '', activeView !== 'swarm');
+  }
+}
+
+async function swarmCfgSetSched() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  const every = (document.getElementById('swQuickSchedEvery')?.value || '').trim();
+  const win = (document.getElementById('swQuickSchedWin')?.value || '').trim();
+  const prompt = (document.getElementById('swQuickSchedPrompt')?.value || '').trim();
+  if (!every || !prompt) { toast('Cycle (ex. 5m) et prompt requis', 'err', 2400); return; }
+  let doc = {};
+  try { doc = JSON.parse((swarmCfgData && swarmCfgData.files && swarmCfgData.files['settings.json']) || '{}'); } catch (_) {}
+  if (!doc || typeof doc !== 'object') doc = {};
+  doc.schedule = win ? {every, window: win, prompt} : {every, prompt};
+  const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, file: 'settings.json', content: JSON.stringify(doc, null, 2)});
+  if (j && j.ok) {
+    toast(`T\u00e2che planifi\u00e9e (${every}) enregistr\u00e9e`, 'ok', 2400);
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, '', activeView !== 'swarm');
+  }
+}
+
+async function swarmCfgClearSched() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  let doc = {};
+  try { doc = JSON.parse((swarmCfgData && swarmCfgData.files && swarmCfgData.files['settings.json']) || '{}'); } catch (_) {}
+  if (!doc || typeof doc !== 'object') return;
+  delete doc.schedule;
+  const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, file: 'settings.json', content: JSON.stringify(doc, null, 2)});
+  if (j && j.ok) {
+    toast('T\u00e2che planifi\u00e9e retir\u00e9e', 'ok', 2200);
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, '', activeView !== 'swarm');
+  }
+}
+
+function swarmYamlQuote(raw) {
+  const s = String(raw ?? '');
+  return /^[A-Za-z0-9_.:/@-]+$/.test(s) ? s : JSON.stringify(s);
+}
+
 async function swarmCfgWireMcp() {
   if (!swarmCfgAgent || !swarmSelectedInst) return;
-  const checked = [...document.querySelectorAll('.sw-mcp-cb:checked')].map(el => el.value);
-  const j = await postAction({
-    action: 'swarm_update_config',
-    instance_id: swarmSelectedInst,
-    name: swarmCfgAgent,
-    mcpServers: checked,
-  });
-  if (j && j.ok) {
-    toast(`mcpServers mis \u00e0 jour (${checked.length} serveur${checked.length > 1 ? 's' : ''})`, 'ok', 2500);
+  const checkedEls = [...document.querySelectorAll('.sw-mcp-cb:checked')];
+  const cfgAg = swarmAllAgents().find(a => (a.name || '').toLowerCase() === swarmCfgAgent.toLowerCase());
+  const activeRunner = (swarmCfgData && swarmCfgData.runner) || (cfgAg && cfgAg.runner) || 'claude';
+  const bCmd = (state && state.bridge_command) || 'mcp-control';
+  const mcpObj = {};
+  const yamlLines = [];
+
+  for (const el of checkedEls) {
+    const sid = el.dataset.sid || '';
+    const s = (typeof byId === 'function' ? byId(sid) : null)
+      || ((swarmData && swarmData.mcp_targets) || []).find(t => t.id === sid || t.label === el.value);
+    if (!s) continue;
+    const hUrl = (typeof hybridUrl === 'function' && hybridUrl(s)) || (s.hybrid_path ? window.location.origin + s.hybrid_path : '');
+    const key = hUrl ? s.id : (typeof srvName === 'function' ? srvName(s) : String(s.id || el.value));
+    if (hUrl) {
+      mcpObj[key] = {command: bCmd, args: ['bridge', '--url', hUrl]};
+      yamlLines.push(`  ${key}:`, `    command: ${swarmYamlQuote(bCmd)}`, `    args:`, `    - bridge`, `    - --url`, `    - ${swarmYamlQuote(hUrl)}`);
+    } else {
+      const url = s.url || (typeof srvUrl === 'function' ? srvUrl(s) : '');
+      if (!url) continue;
+      mcpObj[key] = {type: 'http', url};
+      yamlLines.push(`  ${key}:`, `    url: ${swarmYamlQuote(url)}`);
+    }
+  }
+
+  let okAll = true;
+  const mcpContent = JSON.stringify({mcpServers: mcpObj}, null, 2);
+  if (activeRunner === 'hermes') {
+    const rawYaml = String((swarmCfgData && swarmCfgData.files && swarmCfgData.files['settings.json']) || '');
+    const stripped = rawYaml.replace(/\n*mcp_servers:\r?\n[\s\S]*$/m, '').trimEnd();
+    const newYaml = yamlLines.length ? (stripped ? stripped + '\n\nmcp_servers:\n' : 'mcp_servers:\n') + yamlLines.join('\n') + '\n' : (stripped ? stripped + '\n' : '');
+    const rY = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, file: 'settings.json', content: newYaml});
+    okAll = Boolean(rY && rY.ok);
+  }
+  const rM = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, file: '.mcp.json', content: mcpContent});
+  okAll = okAll && Boolean(rM && rM.ok);
+
+  if (okAll) {
+    toast(`mcpServers appliqu\u00e9s (${Object.keys(mcpObj).length} serveur${Object.keys(mcpObj).length > 1 ? 's' : ''})`, 'ok', 2500);
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, '', activeView !== 'swarm');
     await swarmRefresh(false);
   }
@@ -1694,11 +2305,13 @@ async function swarmCfgWireMcp() {
 function swarmSyncParallelDraftFromDom() {
   const runners = document.querySelectorAll('.sw-par-runner');
   const agents = document.querySelectorAll('.sw-par-agent');
+  const archs = document.querySelectorAll('.sw-par-arch');
   const prompts = document.querySelectorAll('.sw-par-prompt');
   if (!runners.length) return;
   swarmParallelDraft = [...runners].map((r, i) => ({
     runner: r.value || 'claude',
     agentName: agents[i] ? agents[i].value.trim() : '',
+    archetype: archs[i] ? archs[i].value : '',
     prompt: prompts[i] ? prompts[i].value : '',
   }));
 }
@@ -1706,15 +2319,15 @@ function swarmSyncParallelDraftFromDom() {
 function swarmParAdd() {
   swarmSyncParallelDraftFromDom();
   if (swarmParallelDraft.length >= 10) { toast('Maximum 10 t\u00e2ches en parall\u00e8le', 'err', 2500); return; }
-  swarmParallelDraft.push({runner: 'claude', agentName: '', prompt: ''});
-  renderSwarmView();
+  swarmParallelDraft.push({runner: 'claude', agentName: '', archetype: '', prompt: ''});
+  renderSwarmView(false);
 }
 
 function swarmParDel(idx) {
   swarmSyncParallelDraftFromDom();
   if (swarmParallelDraft.length <= 1) return;
   swarmParallelDraft.splice(Number(idx), 1);
-  renderSwarmView();
+  renderSwarmView(false);
 }
 
 async function swarmParRun() {
@@ -1727,6 +2340,7 @@ async function swarmParRun() {
     .map(t => {
       const o = {runner: t.runner || 'claude', prompt: t.prompt.trim()};
       if (t.agentName) o.agentName = t.agentName;
+      else if (t.archetype) o.archetype = t.archetype;
       return o;
     });
   if (!tasks.length) { toast('Saisissez au moins un prompt', 'err', 2500); return; }
@@ -1739,19 +2353,63 @@ async function swarmParRun() {
   }
 }
 
-async function swarmRunCtrl(instId, op, runId, agentName) {
+async function swarmBgRun() {
+  const insts = (swarmData && swarmData.instances) || [];
+  const inst = document.getElementById('swBgInst')?.value || swarmSelectedInst || (insts.find(i => i.state === 'UP') || insts[0] || {}).id || '';
+  const runner = document.getElementById('swBgRunner')?.value || 'claude';
+  const agentName = (document.getElementById('swBgAgent')?.value || '').trim();
+  const archetype = document.getElementById('swBgArch')?.value || '';
+  const pEl = document.getElementById('swBgPrompt');
+  const prompt = (pEl && pEl.value || '').trim();
+  if (!inst) { toast('Aucune instance Swarm disponible', 'err', 3000); return; }
+  if (!prompt) { toast('Prompt requis', 'err', 2200); return; }
+  const payload = {action: 'swarm_run_agent', instance_id: inst, runner, prompt, background: true};
+  if (agentName) payload.agentName = agentName;
+  else if (archetype) payload.archetype = archetype;
+  if (pEl) pEl.value = '';
+  const j = await postAction(payload);
+  if (j && j.ok) {
+    const rid = (j.data && j.data.runId) || '';
+    toast(`Run lanc\u00e9 en arri\u00e8re-plan${rid ? ' (' + rid + ')' : ''}`, 'ok', 2600);
+    await swarmRefresh(false);
+  }
+}
+
+async function swarmRunCtrl(instId, op, runId, agentName, sinceTimestamp) {
   const payload = {action: 'swarm_agent_control', instance_id: instId, op};
   if (runId) payload.runId = runId;
   if (agentName) payload.agentName = agentName;
+  if (sinceTimestamp != null) payload.sinceTimestamp = sinceTimestamp;
+  if (op === 'wait') payload.timeoutMs = 15000;
   const j = await postAction(payload);
   if (j && j.ok) {
     if (op === 'stream') {
+      const d = j.data || {};
+      const chunk = typeof d.output === 'string' ? d.output : (typeof d === 'string' ? d : JSON.stringify(d, null, 2));
+      const prevText = (sinceTimestamp != null && swarmStreamOut && swarmStreamOut.runId === runId) ? swarmStreamOut.text : '';
       swarmStreamOut = {
+        instId,
         runId,
         agentName,
-        text: typeof j.data === 'string' ? j.data : JSON.stringify(j.data, null, 2),
+        status: d.status || '',
+        isComplete: Boolean(d.isComplete),
+        timestamp: d.timestamp || Date.now(),
+        text: (prevText ? (prevText + chunk) : chunk) || '(sortie vide)',
       };
-      renderSwarmView();
+      renderSwarmView(false);
+    } else if (op === 'status' || op === 'wait') {
+      const d = j.data || {};
+      swarmStreamOut = {
+        instId,
+        runId,
+        agentName,
+        status: d.status || op,
+        isComplete: d.status !== 'running',
+        timestamp: Date.now(),
+        text: JSON.stringify(d, null, 2),
+      };
+      renderSwarmView(false);
+      if (op === 'wait') await swarmRefresh(false);
     } else if (op === 'kill') {
       toast('Run interrompu', 'ok', 2200);
       await swarmRefresh(false);
@@ -1759,14 +2417,19 @@ async function swarmRunCtrl(instId, op, runId, agentName) {
   }
 }
 
+function swarmStreamMore() {
+  if (!swarmStreamOut || !swarmStreamOut.instId) return;
+  swarmRunCtrl(swarmStreamOut.instId, 'stream', swarmStreamOut.runId, swarmStreamOut.agentName, swarmStreamOut.timestamp || 0);
+}
+
 function swarmStreamClose() {
   swarmStreamOut = null;
-  renderSwarmView();
+  renderSwarmView(false);
 }
 
 function swarmToggleLive() {
   swarmLive = !swarmLive;
-  renderSwarmView();
+  renderSwarmView(false);
 }
 
 async function swarmSyncLogos() {
@@ -1778,13 +2441,13 @@ async function swarmSyncLogos() {
       : `Logos d\u00e9j\u00e0 \u00e0 jour (${j.unchanged} v\u00e9rifi\u00e9s)`;
     toast(msg, 'ok', 2800);
     await load();
-    swarmRerenderActive();
+    swarmRerenderActive(false);
   }
 }
 
 function swarmSetA2aFilter(mode) {
   swarmA2aFilter = mode || 'all';
-  renderSwarmView();
+  renderSwarmView(false);
 }
 
 async function swarmSendA2a() {
@@ -1811,7 +2474,7 @@ async function swarmSendA2a() {
   });
   if (swarmA2aEvents.length > 60) swarmA2aEvents.length = 60;
   if (promptEl) promptEl.value = '';
-  renderSwarmView();
+  renderSwarmView(false);
 
   const payload = {action: 'swarm_resident_ask', server_id: toId, prompt, from};
   if (via.length) payload.via = via;
@@ -1832,5 +2495,16 @@ document.addEventListener('keydown', (ev) => {
   } else if (t.id === 'swAskPrompt' && ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
     ev.preventDefault();
     swarmSendAsk();
+  } else if (t.id.startsWith('swMemQuery_') && ev.key === 'Enter') {
+    ev.preventDefault();
+    swarmSearchResMemory(t.id.slice('swMemQuery_'.length));
+  } else if (t.id.startsWith('swMemText_') && ev.key === 'Enter') {
+    ev.preventDefault();
+    swarmStoreResMemory(t.id.slice('swMemText_'.length));
+  } else if (t.id.startsWith('swBrMsg_') && ev.key === 'Enter') {
+    ev.preventDefault();
+    const sid = t.id.slice('swBrMsg_'.length);
+    const b = swarmResBridgeOpen[sid];
+    if (b && b.port) swarmBridgeSend(sid, b.port);
   }
 });

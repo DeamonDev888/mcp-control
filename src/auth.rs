@@ -43,7 +43,7 @@ pub use registry::{
 /// les sept actions d'appairage et de registre du lot M1.
 /// Lot M4 : `server_pair` (appairage sortant de MCP Control avec un serveur
 /// LiteMCP verrouillé, point 5).
-pub const ADMIN_ACTIONS: [&str; 53] = [
+pub const ADMIN_ACTIONS: [&str; 58] = [
     "pair_list",
     "pair_approve",
     "pair_reject",
@@ -97,6 +97,11 @@ pub const ADMIN_ACTIONS: [&str; 53] = [
     "swarm_resident_session",
     "swarm_resident_config",
     "swarm_set_agent_class",
+    "swarm_list_templates",
+    "swarm_resident_memory_search",
+    "swarm_resident_memory_store",
+    "swarm_resident_memory_forget",
+    "swarm_resident_reload",
 ];
 
 /// Cette action est-elle réservée à la session locale (`admin`) ?

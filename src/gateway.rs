@@ -1403,9 +1403,19 @@ fn dynamic_resources(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let anns: Vec<Value> = manage::litemcp_announcements(&st)["announcements"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter(|a| a.get("swarm_kind").and_then(Value::as_str).is_some())
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let doc = json!({
                         "swarm_stats": full["swarm_stats"],
                         "servers": swarm_servers,
+                        "announcements": anns,
                         "recent_jobs": crate::swarm::jobs::list_jobs(&st),
                     });
                     Ok(ResourceContents {

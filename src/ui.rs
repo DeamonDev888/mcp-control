@@ -662,6 +662,7 @@ pub fn swarm_logo_svg(name: &str) -> Option<&'static str> {
         "explorer" => Some(include_str!("ui/swarm-logos/explorer.svg")),
         "verifier" => Some(include_str!("ui/swarm-logos/verifier.svg")),
         "monitor" => Some(include_str!("ui/swarm-logos/monitor.svg")),
+        "trading" => Some(include_str!("ui/swarm-logos/trading.svg")),
         "browser" => Some(include_str!("ui/swarm-logos/browser.svg")),
         "discord" => Some(include_str!("ui/swarm-logos/discord.svg")),
         "google" => Some(include_str!("ui/swarm-logos/google.svg")),
@@ -2215,6 +2216,7 @@ mod tests {
             "coordinator",
             "coder",
             "explorer",
+            "trading",
             "verifier",
             "monitor",
             "browser",
@@ -2362,5 +2364,38 @@ mod tests {
             ),
             "renderDetail() doit conserver Conversation et Config agent réservés aux agents résidents"
         );
+    }
+
+    #[test]
+    fn swarm_ui_fonctions_cles_zero_style_en_ligne_et_actions_cables() {
+        for fname in [
+            "renderSwarmView",
+            "renderSwarmHiveTab",
+            "renderSwarmAgentsTab",
+            "renderSwarmConsoleTab",
+            "renderSwarmRunsTab",
+            "renderSwarmDetailChat",
+            "renderSwarmDetailCfg",
+            "renderResBridgeDrawer",
+            "renderResMemoryDrawer",
+            "renderSwarmQuickCfg",
+            "renderSwarmMcpSection",
+        ] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(
+                !body.contains("style=") && !body.contains(".style.") && !body.contains("onclick="),
+                "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
+            );
+        }
+        for cls in [
+            ".sw-quick-cfg",
+            ".sw-quick-row",
+            ".sw-quick-env",
+            ".sw-quick-sched",
+            ".sw-bridge-box",
+            ".sw-msg-copy",
+        ] {
+            assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
+        }
     }
 }

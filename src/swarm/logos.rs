@@ -8,7 +8,7 @@
 //! - **Ultra-léger** : `curl` système (zéro nouvelle dépendance), en-têtes
 //!   `If-None-Match` / `ETag` (`304 Not Modified` = 0 octet sur les logos
 //!   inchangés), cache mémoire `RwLock` (0 accès disque sur les requêtes UI).
-//! - **Sécurité stricte** : liste blanche des 12 slugs, HTTPS TLS ≥ 1.2,
+//! - **Sécurité stricte** : liste blanche des 13 slugs, HTTPS TLS ≥ 1.2,
 //!   plafond 600 Kio par fichier, validation SVG anti-XSS (rejet `<script`,
 //!   `javascript:`, `on*=`, `foreignObject`), écriture atomique `.tmp` → rename.
 
@@ -26,15 +26,16 @@ pub const EMBEDDED_SWARM_VERSION: &str = "0.1.2";
 /// Taille maximale acceptée pour un SVG téléchargé (600 Kio).
 const MAX_SVG_BYTES: usize = 600 * 1024;
 
-/// Table blanche des 12 logos officiels (slug → chemin relatif dans
+/// Table blanche des 13 logos officiels (slug → chemin relatif dans
 /// `DeamonDev888/swarm-control@main`).
-pub const LOGO_SLUGS: [(&str, &str); 12] = [
+pub const LOGO_SLUGS: [(&str, &str); 13] = [
     ("logo", "assets/pixel/hornet-pixel-logo.svg"),
     ("coordinator", "assets/classes/hornet-pixel-coordinator.svg"),
     ("coder", "assets/classes/hornet-pixel-coder.svg"),
     ("explorer", "assets/classes/hornet-pixel-explorer.svg"),
     ("verifier", "assets/classes/hornet-pixel-verifier.svg"),
     ("monitor", "assets/classes/hornet-pixel-monitor.svg"),
+    ("trading", "assets/classes/hornet-pixel-trading.svg"),
     ("browser", "assets/classes/hornet-pixel-browser.svg"),
     ("discord", "assets/classes/hornet-pixel-discord.svg"),
     ("google", "assets/classes/hornet-pixel-google.svg"),

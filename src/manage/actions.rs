@@ -94,6 +94,11 @@ pub const ACTIONS: &[&str] = &[
     "swarm_resident_session",
     "swarm_resident_config",
     "swarm_set_agent_class",
+    "swarm_list_templates",
+    "swarm_resident_memory_search",
+    "swarm_resident_memory_store",
+    "swarm_resident_memory_forget",
+    "swarm_resident_reload",
 ];
 
 /// Port HTTP LOCAL d'un serveur (None : stdio, ou serveur distant). Un hôte

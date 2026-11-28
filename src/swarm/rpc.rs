@@ -137,27 +137,103 @@ pub fn unwrap_tool_json(result: &Value) -> Result<Value, String> {
 }
 
 /// Appelle un endpoint du bridge HTTP optionnel (`swarm-control --bridge <port>`)
-/// STRICTEMENT sur `127.0.0.1` avec une liste blanche de routes.
-pub fn call_bridge_loopback(port: u16, op: &str, timeout_ms: u64) -> Result<Value, String> {
-    let (method, path) = match op {
-        "status" => ("GET", "/status"),
-        "health" => ("GET", "/health"),
-        "reset" => ("POST", "/reset"),
+/// STRICTEMENT sur `127.0.0.1` avec une liste blanche de routes (`/status`,
+/// `/health`, `/reset`, `/send`, `/turn/<id>`).
+pub fn call_bridge_loopback(
+    port: u16,
+    op: &str,
+    payload: Option<&Value>,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    let (method, path, body_bytes): (&str, String, Option<Vec<u8>>) = match op {
+        "status" => ("GET", "/status".to_string(), None),
+        "health" => ("GET", "/health".to_string(), None),
+        "reset" => ("POST", "/reset".to_string(), None),
+        "send" => {
+            let msg = payload
+                .and_then(|p| p.get("message"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "message bridge requis".to_string())?;
+            let mut body_obj = serde_json::Map::new();
+            body_obj.insert("message".into(), json!(msg));
+            if let Some(is_async) = payload
+                .and_then(|p| p.get("async"))
+                .and_then(Value::as_bool)
+            {
+                body_obj.insert("async".into(), json!(is_async));
+            }
+            for k in ["channel", "author", "guild"] {
+                if let Some(v) = payload
+                    .and_then(|p| p.get(k))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    body_obj.insert(k.into(), json!(v));
+                }
+            }
+            let bytes = Value::Object(body_obj).to_string().into_bytes();
+            ("POST", "/send".to_string(), Some(bytes))
+        }
+        "turn" => {
+            let turn_id = payload
+                .and_then(|p| p.get("turn_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "turn_id manquant".to_string())?;
+            if !turn_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err("turn_id invalide".to_string());
+            }
+            ("GET", format!("/turn/{turn_id}"), None)
+        }
         _ => return Err(format!("opération bridge inconnue : {op}")),
     };
+
+    let auth_hdr = match payload
+        .and_then(|p| p.get("token"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(tok) => {
+            if tok.contains('\r') || tok.contains('\n') {
+                return Err("jeton bridge invalide".to_string());
+            }
+            format!("Authorization: Bearer {tok}\r\n")
+        }
+        None => String::new(),
+    };
+
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    let timeout = Duration::from_millis(timeout_ms.clamp(500, 15_000));
+    let timeout = Duration::from_millis(timeout_ms.clamp(500, 180_000));
     let mut stream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|e| format!("bridge 127.0.0.1:{port} injoignable : {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
-    let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-    );
+    let req = match &body_bytes {
+        Some(bytes) => format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{auth_hdr}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        ),
+        None => format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{auth_hdr}Content-Length: 0\r\n\r\n"
+        ),
+    };
     stream
         .write_all(req.as_bytes())
         .map_err(|e| format!("écriture bridge : {e}"))?;
+    if let Some(ref bytes) = body_bytes {
+        stream
+            .write_all(bytes)
+            .map_err(|e| format!("écriture corps bridge : {e}"))?;
+    }
 
     let mut raw = Vec::new();
     const MAX_BRIDGE_BYTES: usize = 512 * 1024;
@@ -191,6 +267,9 @@ pub fn call_bridge_loopback(port: u16, op: &str, timeout_ms: u64) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn unwrap_deplie_json_text_et_erreurs() {
@@ -199,10 +278,133 @@ mod tests {
         });
         assert_eq!(unwrap_tool_json(&ok).unwrap()["count"], 2);
 
+        let sc = json!({
+            "structuredContent": {"ok": true, "mode": "structured"}
+        });
+        assert_eq!(unwrap_tool_json(&sc).unwrap()["mode"], "structured");
+
+        let plain = json!({
+            "content": [{"type": "text", "text": "rapport brut"}]
+        });
+        assert_eq!(unwrap_tool_json(&plain).unwrap()["text"], "rapport brut");
+
         let err = json!({
             "isError": true,
             "content": [{"type": "text", "text": "agent introuvable"}]
         });
         assert_eq!(unwrap_tool_json(&err).unwrap_err(), "agent introuvable");
+
+        let empty_err = json!({"isError": true});
+        assert_eq!(
+            unwrap_tool_json(&empty_err).unwrap_err(),
+            "{\"isError\":true}"
+        );
+    }
+
+    #[test]
+    fn call_bridge_loopback_validation_et_requetes_http() {
+        assert!(call_bridge_loopback(1, "badop", None, 500)
+            .unwrap_err()
+            .contains("inconnue"));
+        assert!(
+            call_bridge_loopback(1, "send", Some(&json!({"message": "  "})), 500)
+                .unwrap_err()
+                .contains("requis")
+        );
+        assert!(call_bridge_loopback(1, "turn", None, 500)
+            .unwrap_err()
+            .contains("turn_id manquant"));
+        assert!(
+            call_bridge_loopback(1, "turn", Some(&json!({"turn_id": "../bad"})), 500)
+                .unwrap_err()
+                .contains("turn_id invalide")
+        );
+        assert!(
+            call_bridge_loopback(1, "status", Some(&json!({"token": "bad\r\nhdr"})), 500,)
+                .unwrap_err()
+                .contains("jeton bridge invalide")
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+
+        let srv = thread::spawn(move || {
+            let mut captured = Vec::new();
+            for _ in 0..3 {
+                let (mut conn, _) = listener.accept().expect("accept");
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 2048];
+                loop {
+                    let n = conn.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(sep) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..sep]);
+                        let cl = head
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= sep + 4 + cl {
+                            break;
+                        }
+                    }
+                }
+                let raw_req = String::from_utf8_lossy(&buf).into_owned();
+                let first_line = raw_req.lines().next().unwrap_or("").to_string();
+                let resp_body = if first_line.starts_with("GET /status ") {
+                    r#"{"connected":true,"guild":"g1"}"#
+                } else if first_line.starts_with("POST /send ") {
+                    r#"{"turn_id":"t-42","queued":true}"#
+                } else if first_line.starts_with("GET /turn/t-42 ") {
+                    r#"{"status":"done","reply":"salut"}"#
+                } else {
+                    r#"{"error":"unexpected"}"#
+                };
+                captured.push(raw_req);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = conn.write_all(resp.as_bytes());
+            }
+            captured
+        });
+
+        let st = call_bridge_loopback(port, "status", None, 2_000).unwrap();
+        assert_eq!(st["connected"], true);
+
+        let snd = call_bridge_loopback(
+            port,
+            "send",
+            Some(&json!({
+                "message": "ping bridge",
+                "async": true,
+                "channel": "general",
+                "author": "alice",
+                "token": "tok-secret"
+            })),
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(snd["turn_id"], "t-42");
+
+        let trn =
+            call_bridge_loopback(port, "turn", Some(&json!({"turn_id": "t-42"})), 2_000).unwrap();
+        assert_eq!(trn["reply"], "salut");
+
+        let reqs = srv.join().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[1].contains("Authorization: Bearer tok-secret"));
+        assert!(reqs[1].contains("\"message\":\"ping bridge\""));
+        assert!(reqs[1].contains("\"async\":true"));
+        assert!(reqs[1].contains("\"channel\":\"general\""));
     }
 }

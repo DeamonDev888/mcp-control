@@ -134,3 +134,68 @@ pub fn list_jobs(state: &Arc<AppState>) -> Vec<Value> {
         .map(|q| q.iter().take(24).map(SwarmJob::to_json).collect())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Settings;
+    use std::collections::{HashMap, HashSet, VecDeque};
+    use std::sync::Mutex;
+
+    fn test_state() -> Arc<AppState> {
+        Arc::new(AppState {
+            servers: Mutex::new(Vec::new()),
+            log: Mutex::new(VecDeque::new()),
+            settings: Mutex::new(Settings::default()),
+            children: Mutex::new(HashMap::new()),
+            config_path: String::new(),
+            peers: Mutex::new(HashMap::new()),
+            allowed_origins: Mutex::new(Vec::new()),
+            allowed_hosts: Mutex::new(Vec::new()),
+            spawn_fails: Mutex::new(HashMap::new()),
+            runtime: Mutex::new(crate::runtime::RuntimeLog::new()),
+            spawning: Mutex::new(HashSet::new()),
+            update_latest: Mutex::new(None),
+            lan_ok: Mutex::new(None),
+        })
+    }
+
+    #[test]
+    fn jobs_cycle_eviction_plafond_utf8_et_isolation() {
+        let st1 = test_state();
+        let st2 = test_state();
+
+        let j1 = start_job(&st1, "run_agent", "inst-1", Some("alice".into()), "bonjour");
+        let mid = get_job(&st1, &j1).expect("job créé");
+        assert_eq!(mid["status"], "running");
+        assert_eq!(mid["kind"], "run_agent");
+        assert_eq!(mid["agent"], "alice");
+
+        finish_job(&st1, &j1, 42, Ok(serde_json::json!({"text": "ok"})));
+        let done = get_job(&st1, &j1).expect("job terminé");
+        assert_eq!(done["status"], "done");
+        assert_eq!(done["elapsed_ms"], 42);
+        assert_eq!(done["result"]["text"], "ok");
+
+        let j2 = start_job(&st1, "bridge_send", "res-1", None, "test");
+        finish_job(&st1, &j2, 7, Err("boom".into()));
+        let err = get_job(&st1, &j2).expect("job en erreur");
+        assert_eq!(err["status"], "error");
+        assert_eq!(err["error"], "boom");
+
+        assert!(
+            list_jobs(&st2).is_empty(),
+            "isolation par AppState attendue"
+        );
+        assert!(get_job(&st2, &j1).is_none());
+
+        for idx in 0..70 {
+            let _ = start_job(&st1, "parallel", "inst-1", None, &format!("p-{idx}"));
+        }
+        assert_eq!(list_jobs(&st1).len(), 24);
+        assert!(get_job(&st1, &j1).is_none(), "éviction au-delà de 64 jobs");
+
+        assert_eq!(truncate_preview("ééééé", 3), "ééé…");
+        assert_eq!(truncate_preview("abc", 3), "abc");
+    }
+}

@@ -572,3 +572,286 @@ fn swarm_e2e_classe_agent_logo_et_detection_sept_outils() {
     let det_nc = eng.get(&format!("/api/detail?id={id_noclass}")).json();
     assert_eq!(det_nc["swarm_class"], "verifier");
 }
+
+fn v020_admin_responder(tool: &str, args: &Value) -> Value {
+    match tool {
+        "list_agents" => json!({
+            "count": 1,
+            "agents": [{
+                "name": "trader",
+                "runner": "claude",
+                "class": "trading",
+                "hasSession": false,
+                "running": false
+            }]
+        }),
+        "agent_control" => json!({"runs": []}),
+        "list_templates" => json!({
+            "count": 1,
+            "templates": [{
+                "name": "trading",
+                "description": "Agent TradingView",
+                "class": "trading",
+                "requiredVars": [],
+                "expectedMcpServers": [],
+                "defaults": {"runner": "claude", "executable": false, "unit": false, "bridgePort": null},
+                "source": "builtin"
+            }]
+        }),
+        "create_agent" => {
+            assert_eq!(args["template"], "trading");
+            assert_eq!(args["class"], "trading");
+            assert!(
+                args.get("prompt").is_none(),
+                "create_agent avec template n'exige pas prompt"
+            );
+            json!({
+                "created": args["name"],
+                "runner": "claude",
+                "template": {"name": "trading", "class": "trading"}
+            })
+        }
+        "update_agent_config" => {
+            assert_eq!(args["name"], "trader");
+            assert_eq!(args["class"], "verifier");
+            json!({"agent": "trader", "changes": ["class -> verifier"]})
+        }
+        "run_agent" => {
+            assert!(
+                args.get("timeoutMs").is_none(),
+                "run_agent (.strict()) ne doit pas recevoir timeoutMs"
+            );
+            assert_eq!(args["archetype"], "explorer");
+            assert_eq!(args["verify"], true);
+            json!({
+                "agent": null,
+                "runner": "claude",
+                "result": "analyse exploree",
+                "verified": "OK"
+            })
+        }
+        _ => json!({"ok": true}),
+    }
+}
+
+fn v020_resident_responder(tool: &str, args: &Value) -> Value {
+    match tool {
+        "status" => json!({
+            "agent": "trader",
+            "class": "trading",
+            "runner": "claude",
+            "rebuildNeeded": true,
+            "state": "idle",
+            "queueLength": 0,
+            "turnsDone": 0
+        }),
+        "memory_store" => {
+            assert_eq!(args["text"], "Niveau BTC 95k");
+            json!({"id": "mem-1"})
+        }
+        "memory_search" => {
+            assert_eq!(args["scope"], "swarm");
+            json!({
+                "scope": "swarm",
+                "results": [{
+                    "id": "mem-1",
+                    "text": "Niveau BTC 95k",
+                    "tags": ["btc"],
+                    "score": 2.5,
+                    "agent": "trader",
+                    "runner": "claude",
+                    "ts": 1700000000000u64
+                }]
+            })
+        }
+        "memory_forget" => {
+            assert_eq!(args["id"], "mem-1");
+            json!({"ok": true})
+        }
+        "reload" => json!({"reloaded": true}),
+        _ => json!({"ok": true}),
+    }
+}
+
+#[test]
+fn swarm_e2e_v020_templates_memory_reload_run_agent_et_trading_logo() {
+    let _garde = serial_guard();
+    let mock_admin = spawn_mock_swarm(
+        "swarm-control-1",
+        json!([
+            {"name": "list_agents", "description": "list"},
+            {"name": "list_templates", "description": "templates"},
+            {"name": "create_agent", "description": "create", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "string"}, "class": {"type": "string"}}}},
+            {"name": "update_agent_config", "description": "update", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "class": {"type": "string"}}}},
+            {"name": "run_agent", "description": "run"},
+            {"name": "agent_start", "description": "start"},
+            {"name": "agent_stop", "description": "stop"},
+            {"name": "agent_control", "description": "ctrl"}
+        ]),
+        v020_admin_responder,
+    );
+    let mock_res = spawn_mock_swarm(
+        "swarm-trader",
+        json!([
+            {"name": "ask", "description": "ask"},
+            {"name": "status", "description": "status"},
+            {"name": "stop", "description": "stop"},
+            {"name": "history", "description": "history"},
+            {"name": "logs", "description": "logs"},
+            {"name": "config", "description": "config"},
+            {"name": "session", "description": "session"},
+            {"name": "memory_store", "description": "store"},
+            {"name": "memory_search", "description": "search"},
+            {"name": "memory_forget", "description": "forget"},
+            {"name": "reload", "description": "reload"}
+        ]),
+        v020_resident_responder,
+    );
+
+    let eng = spawn_loopback();
+
+    // 1. Le 13e logo officiel `trading` est servi en 200
+    assert_eq!(eng.get("/swarm-logo/trading.svg").status, 200);
+
+    let id_admin = eng.action(&json!({
+        "action": "add",
+        "label": "Swarm Control v020",
+        "transport": "http",
+        "port": mock_admin.port,
+        "path": "/mcp"
+    }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id_res = eng.action(&json!({
+        "action": "add",
+        "label": "Trader",
+        "transport": "http",
+        "port": mock_res.port,
+        "path": "/mcp"
+    }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id_stdio = eng.action(&json!({
+        "action": "add",
+        "label": "Stdio Helper",
+        "transport": "stdio",
+        "program": "mcp-e2e-dummy-stdio",
+        "args": []
+    }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    eng.action(&json!({"action": "refresh", "id": id_admin}));
+    eng.action(&json!({"action": "refresh", "id": id_res}));
+    let ok_up = wait_until(Duration::from_secs(10), || {
+        let st = eng.get("/api/state").json();
+        Some(
+            st["swarm_stats"]["instances"] == 1
+                && st["swarm_stats"]["residents"] == 1
+                && st["swarm_stats"]["up"] == 2,
+        )
+    });
+    assert!(ok_up, "instance v0.2.0 et résident UP attendus");
+
+    // 2. swarm_overview remonte templates[], has_memory, has_reload, status.rebuildNeeded et mcp_targets (stdio + http, sans instance)
+    let ov = eng.action(&json!({"action": "swarm_overview"}));
+    assert_eq!(ov["ok"], true);
+    assert_eq!(ov["instances"][0]["templates"][0]["name"], "trading");
+    assert_eq!(ov["residents"][0]["has_memory"], true);
+    assert_eq!(ov["residents"][0]["has_reload"], true);
+    assert_eq!(ov["residents"][0]["status"]["rebuildNeeded"], true);
+    assert_eq!(ov["residents"][0]["swarm_class"], "trading");
+    let targets = ov["mcp_targets"].as_array().expect("mcp_targets tableau");
+    assert!(
+        !targets.iter().any(|t| t["id"] == id_admin),
+        "l'instance orchestratrice ne doit pas être dans mcp_targets"
+    );
+    let stdio_t = targets
+        .iter()
+        .find(|t| t["id"] == id_stdio)
+        .expect("serveur stdio présent dans mcp_targets");
+    assert_eq!(stdio_t["transport"], "stdio");
+    assert_eq!(stdio_t["hybrid_path"], format!("/mcp/s/{id_stdio}"));
+
+    // 3. swarm_create_agent sans prompt avec template + class transmis grâce au schéma v0.2.0
+    let cr = eng.action(&json!({
+        "action": "swarm_create_agent",
+        "instance_id": id_admin,
+        "name": "trader2",
+        "template": "trading",
+        "class": "trading"
+    }));
+    assert_eq!(cr["ok"], true);
+    assert_eq!(cr["data"]["template"]["name"], "trading");
+
+    // 4. swarm_set_agent_class pousse update_agent_config {class} vers l'instance v0.2.0
+    let sc = eng.action(&json!({
+        "action": "swarm_set_agent_class",
+        "instance_id": id_admin,
+        "agent": "trader",
+        "class": "verifier"
+    }));
+    assert_eq!(sc["ok"], true);
+
+    // 5. swarm_run_agent sans timeoutMs + archetype + verify:true
+    let run = eng.action(&json!({
+        "action": "swarm_run_agent",
+        "instance_id": id_admin,
+        "runner": "claude",
+        "archetype": "explorer",
+        "verify": true,
+        "prompt": "inspecte",
+        "background": false
+    }));
+    assert_eq!(run["ok"], true);
+    let jid = run["job_id"].as_str().unwrap().to_string();
+    let mut final_job = Value::Null;
+    for _ in 0..40 {
+        let poll = eng.action(&json!({"action": "swarm_job_status", "job_id": jid}));
+        if poll["job"]["status"] == "done" {
+            final_job = poll["job"].clone();
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(final_job["status"], "done");
+    assert_eq!(final_job["result"]["verified"], "OK");
+
+    // 6. Outils résidents memory_store / memory_search / memory_forget / reload
+    let st_mem = eng.action(&json!({
+        "action": "swarm_resident_memory_store",
+        "server_id": id_res,
+        "text": "Niveau BTC 95k",
+        "tags": ["btc"]
+    }));
+    assert_eq!(st_mem["ok"], true);
+    assert_eq!(st_mem["data"]["id"], "mem-1");
+
+    let sr_mem = eng.action(&json!({
+        "action": "swarm_resident_memory_search",
+        "server_id": id_res,
+        "query": "btc",
+        "scope": "swarm",
+        "limit": 10
+    }));
+    assert_eq!(sr_mem["ok"], true);
+    assert_eq!(sr_mem["data"]["results"][0]["id"], "mem-1");
+
+    let fg_mem = eng.action(&json!({
+        "action": "swarm_resident_memory_forget",
+        "server_id": id_res,
+        "id": "mem-1"
+    }));
+    assert_eq!(fg_mem["ok"], true);
+    assert_eq!(fg_mem["data"]["ok"], true);
+
+    let rld = eng.action(&json!({
+        "action": "swarm_resident_reload",
+        "server_id": id_res
+    }));
+    assert_eq!(rld["ok"], true);
+    assert_eq!(rld["data"]["reloaded"], true);
+}

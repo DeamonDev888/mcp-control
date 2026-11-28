@@ -177,7 +177,11 @@ pub fn detect_server(s: &Server) -> Option<SwarmMeta> {
     let has_admin_tools = has_tool(s, "list_agents")
         && (has_tool(s, "agent_start")
             || has_tool(s, "create_agent")
-            || has_tool(s, "agent_control"));
+            || has_tool(s, "agent_control")
+            || has_tool(s, "run_control")
+            || has_tool(s, "agent_resident")
+            || has_tool(s, "agent_config")
+            || has_tool(s, "list_templates"));
     if has_admin_tools {
         let inst = s
             .server_name
@@ -198,7 +202,11 @@ pub fn detect_server(s: &Server) -> Option<SwarmMeta> {
         || has_tool(s, "delete_agent")
         || has_tool(s, "agent_start")
         || has_tool(s, "agent_stop")
-        || has_tool(s, "agent_control");
+        || has_tool(s, "agent_control")
+        || has_tool(s, "run_control")
+        || has_tool(s, "agent_resident")
+        || has_tool(s, "agent_config")
+        || has_tool(s, "list_templates");
     let has_resident_tools =
         has_tool(s, "ask") && has_tool(s, "status") && has_tool(s, "stop") && !has_any_admin_tool;
     if has_resident_tools
@@ -450,5 +458,46 @@ mod tests {
         let ov_meta = detect_server(&ov).expect("Overmind MCP doit rester détecté");
         assert_eq!(ov_meta.kind, SwarmKind::Instance);
         assert_eq!(ov_meta.kind.as_str(), "instance");
+    }
+
+    #[test]
+    fn detecte_instance_outils_fusionnes_v020_et_resident_onze_outils() {
+        let mut merged = dummy_server("srv-merged", "Swarm Merged");
+        merged.tools = ["list_agents", "run_control", "agent_resident"]
+            .into_iter()
+            .map(|n| ToolInfo {
+                name: n.into(),
+                desc: String::new(),
+                input_schema: None,
+            })
+            .collect();
+        let meta_inst = detect_server(&merged).expect("instance v0.2.0 outils fusionnés");
+        assert_eq!(meta_inst.kind, SwarmKind::Instance);
+
+        let mut res = dummy_server("srv-res-11", "Analyst");
+        res.server_name = Some("swarm-analyst".into());
+        res.tools = [
+            "ask",
+            "status",
+            "stop",
+            "history",
+            "logs",
+            "config",
+            "session",
+            "memory_store",
+            "memory_search",
+            "memory_forget",
+            "reload",
+        ]
+        .into_iter()
+        .map(|n| ToolInfo {
+            name: n.into(),
+            desc: String::new(),
+            input_schema: None,
+        })
+        .collect();
+        let meta_res = detect_server(&res).expect("résident 11 outils détecté");
+        assert_eq!(meta_res.kind, SwarmKind::Resident);
+        assert_eq!(meta_res.agent.as_deref(), Some("analyst"));
     }
 }
