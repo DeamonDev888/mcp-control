@@ -475,7 +475,7 @@ pub const STORE: &[StoreItem] = &[
         program: "swarm-control",
         args: &["--port", "23080"],
         env_vars: &[],
-        version: "0.1.2",
+        version: "0.2.1",
     },
 ];
 

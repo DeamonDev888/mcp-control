@@ -13,13 +13,13 @@
 .tag.sw-a2a{background:var(--tag-npm-bg);color:var(--tag-npm-fg);border:1px solid var(--tag-npm-line);font-weight:600}
 .tag.sw-live{background:var(--ok-soft);color:var(--ok-ink);border:1px solid var(--ok-line);font-weight:700}
 
-.sec-label-tabs{gap:6px}
-.expl-tabs{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:1}
-.expl-tab{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:var(--r2);background:transparent;border:1px solid transparent;color:var(--t3);font:700 0.6875rem/1 var(--sans);text-transform:uppercase;letter-spacing:.07em;cursor:pointer;white-space:nowrap;transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
+.sec-label-tabs{gap:4px;flex-wrap:wrap}
+.expl-tabs{display:inline-flex;align-items:center;gap:3px;min-width:0;flex:1 1 auto}
+.expl-tab{display:inline-flex;align-items:center;gap:4px;padding:4px 6px;border-radius:var(--r2);background:transparent;border:1px solid transparent;color:var(--t3);font:700 0.65rem/1 var(--sans);text-transform:uppercase;letter-spacing:.04em;cursor:pointer;white-space:nowrap;transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
 .expl-tab:hover{background:var(--hover);color:var(--t1)}
 .expl-tab.sel{background:var(--elevated);border-color:var(--border-soft);color:var(--t1);box-shadow:var(--sh-sm)}
 #explTabSwarm.sel{background:var(--orange-soft);border-color:var(--orange-line);color:var(--orange-ink)}
-#explTabSwarm .ic-hornet{width:17px;height:17px;border-radius:4px;flex-shrink:0;display:block}
+#explTabSwarm .ic-hornet{width:15px;height:15px;border-radius:4px;flex-shrink:0;display:block}
 #explTabSwarm .tb-count{margin-left:1px}
 
 /* Ligne spéciale « Essaim Swarm » épinglée en 1er dans l'Explorateur */

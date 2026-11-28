@@ -1,3 +1,10 @@
+## [0.8.18] — 2026-11-28
+
+### Essaim Swarm (`swarm-control 0.2.1`) — Protection des secrets, câblage MCP non destructif & UX nominale
+- **Protection des secrets masqués & édition multi-runner (`src/ui/swarm.js`)** : garde `askConfirm` avant toute réécriture complète d'un `settings.json` contenant des secrets masqués `"***"`, verrouillage lecture seule des fichiers non réinscriptibles par runner (`.env` partout, `.mcp.json` / `skill.md` sur `antigravity`), persistance de `swarmCfgRunner`, extraction `model.default` du `config.yaml` Hermes (`swarmHermesYamlModel`), runner par défaut adapté aux agents existants et préservé lors du choix d'un `template`.
+- **Câblage MCP non destructif & ciblage Détail *Conversation* (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui/swarm.css`)** : parseur YAML ligne par ligne `swarmUpdateHermesMcpYaml` préservant les sections et serveurs tiers sur Hermes, fusion non destructive `.mcp.json` + `enabledMcpjsonServers` sur Claude, passage explicite de `data-target` dans l'onglet Détail *Conversation*, empreinte `_sigSwarm` enrichie O(N) et alignement compact des onglets `SERVEURS MCP` / `SWARM`.
+- **Conformité stricte `run_agents_parallel`, suppression 1-clic & versions `0.2.1` (`src/swarm/actions.rs`, `src/swarm/logos.rs`, `src/manage/store.rs`, `src/ui.rs`)** : filtrage par liste blanche `sanitize_parallel_agents` (champ `model` + `taskId`, retrait de `archetype` non autorisé), arrêt automatique `agent_stop` avant `delete_agent` sur un agent résident, préservation de `swarm_class` résident au polling, alignement de `EMBEDDED_SWARM_VERSION` et du catalogue Boutique sur `"0.2.1"`, et nouveaux tests unitaires/contrats UI.
+
 ## [0.8.17] — 2026-11-28
 
 ### LiteMCP `2026-07-28` (`swarm-control 0.2.0`) — Correctif `tools/call`, SSH stateless & diagnostic HTTP

@@ -2380,6 +2380,10 @@ mod tests {
             "renderResMemoryDrawer",
             "renderSwarmQuickCfg",
             "renderSwarmMcpSection",
+            "swarmHermesYamlModel",
+            "swarmIsCfgFileWritable",
+            "swarmSettingsHasMaskedSecrets",
+            "swarmUpdateHermesMcpYaml",
         ] {
             let body = fn_body(SWARM_JS, fname);
             assert!(
@@ -2397,5 +2401,21 @@ mod tests {
         ] {
             assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
         }
+
+        let par_run = fn_body(SWARM_JS, "swarmParRun");
+        assert!(
+            !par_run.contains(".archetype"),
+            "swarmParRun() ne doit jamais envoyer `archetype` (interdit par run_agents_parallel)"
+        );
+
+        let det_chat = fn_body(SWARM_JS, "renderSwarmDetailChat");
+        assert!(
+            det_chat.contains("data-act=\"swarm-send-ask\" data-target=")
+                && det_chat.contains("data-act=\"swarm-clear-feed\" data-target=")
+                && det_chat.contains("data-act=\"swarm-copy-msg\" data-idx=")
+                && det_chat.contains("data-target=\"${esc(target)}\"")
+                && !det_chat.contains("data-inst=\"${esc(s.id)}\""),
+            "renderSwarmDetailChat() doit cibler explicitement `res:<id>` sans écraser swarmSelectedInst"
+        );
     }
 }

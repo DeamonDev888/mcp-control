@@ -601,8 +601,13 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                     let swarm_class = if r.state == SState::Up {
                         match call_and_unwrap(&st, &r.id, "status", json!({}), 8_000) {
                             Ok((v, _)) => {
-                                let cls = extract_swarm_class(&v);
-                                set_swarm_class(&st, &r.id, cls.as_deref());
+                                let cls = match extract_swarm_class(&v) {
+                                    Some(c) => {
+                                        set_swarm_class(&st, &r.id, Some(&c));
+                                        Some(c)
+                                    }
+                                    None => get_swarm_class(&st, &r.id),
+                                };
                                 status_val = v;
                                 cls
                             }
@@ -808,7 +813,27 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 "info",
                 &format!("[swarm] delete_agent '{name}' sur {inst}"),
             );
-            match call_and_unwrap(state, inst, "delete_agent", Value::Object(args), 15_000) {
+            let first = call_and_unwrap(
+                state,
+                inst,
+                "delete_agent",
+                Value::Object(args.clone()),
+                15_000,
+            );
+            let outcome = match first {
+                Err(ref e) if e.contains("résident") || e.contains("agent_stop") => {
+                    let _ = call_and_unwrap(
+                        state,
+                        inst,
+                        "agent_stop",
+                        Value::Object(args.clone()),
+                        15_000,
+                    );
+                    call_and_unwrap(state, inst, "delete_agent", Value::Object(args), 15_000)
+                }
+                other => other,
+            };
+            match outcome {
                 Ok((data, elapsed_ms)) => {
                     set_agent_class_by_name(state, name, None);
                     // Si un serveur résident suivi correspondait à cet agent supprimé, le retirer proprement.
@@ -1210,10 +1235,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     json!({"ok": false, "error": "agents doit contenir entre 1 et 10 tâches"}),
                 );
             }
+            let clean_agents = match sanitize_parallel_agents(&agents) {
+                Ok(v) => v,
+                Err(e) => return Some(json!({"ok": false, "error": e})),
+            };
             let wait_all = req.get("waitAll").and_then(Value::as_bool).unwrap_or(true);
-            let count = agents.len();
+            let count = clean_agents.len();
             let args = json!({
-                "agents": agents,
+                "agents": clean_agents,
                 "waitAll": wait_all,
             });
             let job_id = jobs::start_job(
@@ -1672,6 +1701,58 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
     Some(out)
 }
 
+fn sanitize_parallel_agents(raw: &[Value]) -> Result<Vec<Value>, String> {
+    const ALLOWED: &[&str] = &[
+        "agentName",
+        "autoResume",
+        "config",
+        "model",
+        "path",
+        "prompt",
+        "provider",
+        "runner",
+        "sessionId",
+        "taskId",
+    ];
+    let mut out = Vec::with_capacity(raw.len());
+    for (idx, item) in raw.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            return Err(format!("tâche #{} invalide (objet attendu)", idx + 1));
+        };
+        let runner = obj
+            .get("runner")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("tâche #{}: runner manquant", idx + 1))?;
+        let prompt = obj
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("tâche #{}: prompt manquant", idx + 1))?;
+        let mut clean = Map::new();
+        for &k in ALLOWED {
+            if let Some(v) = obj.get(k) {
+                if !v.is_null() {
+                    if let Some(s) = v.as_str() {
+                        let t = s.trim();
+                        if !t.is_empty() {
+                            clean.insert(k.to_string(), json!(t));
+                        }
+                    } else {
+                        clean.insert(k.to_string(), v.clone());
+                    }
+                }
+            }
+        }
+        clean.insert("runner".into(), json!(runner));
+        clean.insert("prompt".into(), json!(prompt));
+        out.push(Value::Object(clean));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1952,5 +2033,30 @@ mod tests {
             let res = handle_swarm_action(&state, action, &payload).expect("action gérée");
             assert_eq!(res["ok"], false, "{action} doit rejeter l'entrée invalide");
         }
+    }
+
+    #[test]
+    fn sanitize_parallel_agents_filtre_cles_et_valide_requis() {
+        let cleaned = sanitize_parallel_agents(&[json!({
+            "runner": "hermes",
+            "prompt": "  analyse BTC  ",
+            "agentName": "trader",
+            "model": "glm-5.3",
+            "taskId": "t-1",
+            "archetype": "trading",
+            "unknownExtra": 123
+        })])
+        .expect("tâche parallèle valide");
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0]["runner"], "hermes");
+        assert_eq!(cleaned[0]["prompt"], "analyse BTC");
+        assert_eq!(cleaned[0]["agentName"], "trader");
+        assert_eq!(cleaned[0]["model"], "glm-5.3");
+        assert_eq!(cleaned[0]["taskId"], "t-1");
+        assert!(cleaned[0].get("archetype").is_none());
+        assert!(cleaned[0].get("unknownExtra").is_none());
+
+        assert!(sanitize_parallel_agents(&[json!({"runner": "claude", "prompt": "   "})]).is_err());
+        assert!(sanitize_parallel_agents(&[json!({"prompt": "ok"})]).is_err());
     }
 }

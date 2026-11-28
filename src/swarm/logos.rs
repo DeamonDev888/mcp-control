@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Version embarquée à la compilation (utilisée comme base avant la 1re sync).
-pub const EMBEDDED_SWARM_VERSION: &str = "0.1.2";
+pub const EMBEDDED_SWARM_VERSION: &str = "0.2.1";
 
 /// Taille maximale acceptée pour un SVG téléchargé (600 Kio).
 const MAX_SVG_BYTES: usize = 600 * 1024;
