@@ -84,12 +84,51 @@ fn spawn_mock_swarm(
                             let _ = stream.write_all(resp.as_bytes());
                             return;
                         }
+                        let header_val = |name: &str| -> Option<String> {
+                            header_end.and_then(|he| {
+                                String::from_utf8_lossy(&raw[..he]).lines().find_map(|l| {
+                                    let (k, val) = l.split_once(':')?;
+                                    k.trim()
+                                        .eq_ignore_ascii_case(name)
+                                        .then(|| val.trim().to_string())
+                                })
+                            })
+                        };
+                        let proto_hdr = header_val("mcp-protocol-version");
                         let body = header_end
                             .map(|he| String::from_utf8_lossy(&raw[he..]).to_string())
                             .unwrap_or_default();
                         let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                         let id = v.get("id").cloned().unwrap_or(json!(1));
                         let method = v.get("method").and_then(Value::as_str).unwrap_or("");
+                        if method == "tools/call" && proto_hdr.as_deref() == Some("2026-07-28") {
+                            let tname = v["params"]["name"].as_str().unwrap_or("");
+                            let m_ok = header_val("mcp-method").as_deref() == Some("tools/call");
+                            let n_ok = header_val("mcp-name").as_deref() == Some(tname);
+                            let meta = &v["params"]["_meta"];
+                            let pv_ok = meta["io.modelcontextprotocol/protocolVersion"].as_str()
+                                == Some("2026-07-28");
+                            let cc_ok =
+                                meta["io.modelcontextprotocol/clientCapabilities"].is_object();
+                            if !m_ok || !n_ok || !pv_ok || !cc_ok {
+                                let err_body = json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "error": {
+                                        "code": if !m_ok || !n_ok { -32020 } else { -32602 },
+                                        "message": "missing required LiteMCP 2026-07-28 header or io.modelcontextprotocol/clientCapabilities in _meta"
+                                    }
+                                })
+                                .to_string();
+                                let resp = format!(
+                                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    err_body.len(),
+                                    err_body
+                                );
+                                let _ = stream.write_all(resp.as_bytes());
+                                return;
+                            }
+                        }
                         let reply = match method {
                             "initialize" => json!({
                                 "jsonrpc": "2.0",

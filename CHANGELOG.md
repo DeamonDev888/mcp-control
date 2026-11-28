@@ -1,3 +1,10 @@
+## [0.8.17] — 2026-11-28
+
+### LiteMCP `2026-07-28` (`swarm-control 0.2.0`) — Correctif `tools/call`, SSH stateless & diagnostic HTTP
+- **Envoi complet des métadonnées LiteMCP `2026-07-28` (`src/probe.rs`)** : `probe::call_http_tool` et `probe::ssh_call_tool` incluent désormais `_meta` complet (`io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`, `io.modelcontextprotocol/clientCapabilities: {}`) via le helper partagé `litemcp_strict_meta()`, avec repli stateless `2026-07-28` lorsque `protocol` est absent et appel SSH en un seul aller-retour `curl` pour les serveurs LiteMCP.
+- **Diagnostic HTTP non-2xx précis (`src/probe.rs`)** : `http_request` remonte le code HTTP réel (ex. `400`, `404`, `500`) et le message JSON-RPC `error.message` / `message` renvoyé par le serveur tout en préservant le préfixe `réponse HTTP non-2xx`.
+- **Résolution automatique `agent_control` / `run_control` & tests (`src/swarm/actions.rs`, `src/probe.rs`, `tests/e2e/scenarios_swarm.rs`)** : sélection automatique de l'outil de contrôle selon les capacités exposées, nouveaux tests unitaires `probe::tests` et validation stricte des en-têtes/métadonnées `2026-07-28` dans `MockSwarmServer`.
+
 ## [0.8.16] — 2026-11-28
 
 ### Swarm-control v0.2.0 — Bridge HTTP, câblage hybride & optimisation UI complète

@@ -367,6 +367,20 @@ fn parse_http_url_parts(url: &str) -> Option<(Option<String>, u16, String)> {
     Some((h, port, path.to_string()))
 }
 
+fn resolve_control_tool(state: &Arc<AppState>, server_id: &str) -> &'static str {
+    let servers = lockv(&state.servers);
+    let Some(s) = servers.iter().find(|s| s.id == server_id) else {
+        return "agent_control";
+    };
+    if s.tools.iter().any(|t| t.name == "agent_control") {
+        "agent_control"
+    } else if s.tools.iter().any(|t| t.name == "run_control") {
+        "run_control"
+    } else {
+        "agent_control"
+    }
+}
+
 fn call_and_unwrap(
     state: &Arc<AppState>,
     server_id: &str,
@@ -497,10 +511,11 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                             let st2 = Arc::clone(&st);
                             let id2 = inst.id.clone();
                             let h_runs = inner.spawn(move || {
+                                let ctrl_tool = resolve_control_tool(&st2, &id2);
                                 call_and_unwrap(
                                     &st2,
                                     &id2,
-                                    "agent_control",
+                                    ctrl_tool,
                                     json!({"action": "list"}),
                                     8_000,
                                 )
@@ -1260,13 +1275,8 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             } else {
                 15_000
             };
-            match call_and_unwrap(
-                state,
-                inst,
-                "agent_control",
-                Value::Object(args),
-                rpc_timeout,
-            ) {
+            let ctrl_tool = resolve_control_tool(state, inst);
+            match call_and_unwrap(state, inst, ctrl_tool, Value::Object(args), rpc_timeout) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1836,6 +1846,24 @@ mod tests {
         set_swarm_class(&state, "res-1", Some("verifier"));
         let snap2 = snapshot_swarm_classes(&state);
         assert_eq!(resolve_server_swarm_class(&res, &snap2), Some("verifier"));
+
+        assert_eq!(resolve_control_tool(&state, "inst-1"), "agent_control");
+        let mut inst2 = mk_server(
+            "inst-merged",
+            "Swarm Control Merged",
+            Transport::Http {
+                host: None,
+                port: 23082,
+                path: "/mcp".into(),
+            },
+        );
+        inst2.tools.push(ToolInfo {
+            name: "run_control".into(),
+            desc: String::new(),
+            input_schema: None,
+        });
+        lockv(&state.servers).push(inst2);
+        assert_eq!(resolve_control_tool(&state, "inst-merged"), "run_control");
     }
 
     #[test]

@@ -3781,40 +3781,71 @@ pub fn ssh_call_tool(
                 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
         .unwrap_or("2024-11-05");
-    let init_payload = mcp_remote_payload("initialize", 1);
-    let tmp = "/tmp/.mcc_call_$$";
     let curl_t = timeout_secs.clamp(2, 60);
-    let init_curl = format!(
-        "curl -s -m {t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
-         -H 'Content-Type: application/json' \
-         -H 'Accept: application/json, text/event-stream' \
-         -H 'MCP-Protocol-Version: {proto}' \
-         -d '{init_payload}'",
-        t = curl_t.min(10),
-    );
-    let call_curl = format!(
-        "curl -s -m {curl_t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
-         -H 'Content-Type: application/json' \
-         -H 'Accept: application/json, text/event-stream' \
-         -H 'MCP-Protocol-Version: {proto}' \
-         -H 'Mcp-Session-Id:'$sid \
-         --data-binary @-"
-    );
-    let remote = format!(
-        "{init_curl} -D {tmp} </dev/null >/dev/null; \
-         sid=$(grep -i mcp-session-id {tmp} | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
-         rm -f {tmp}; echo __MCC_CALL_SEP__; {call_curl}; echo"
-    );
-    let call_body = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": tool,
-            "arguments": arguments,
-        }
-    })
-    .to_string();
+    let is_litemcp = proto == crate::LITEMCP_PROTOCOL;
+    let (remote, call_body) = if is_litemcp {
+        let name_hdr = if !tool.is_empty()
+            && tool.len() <= 128
+            && tool
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b':'))
+        {
+            format!(" -H 'Mcp-Name: {tool}'")
+        } else {
+            String::new()
+        };
+        let remote = format!(
+            "echo __MCC_CALL_SEP__; curl -s -m {curl_t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+             -H 'Content-Type: application/json' \
+             -H 'Accept: application/json, text/event-stream' \
+             -H 'MCP-Protocol-Version: 2026-07-28' \
+             -H 'Mcp-Method: tools/call'{name_hdr} \
+             --data-binary @-; echo"
+        );
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": litemcp_tool_call_params(tool, &arguments),
+        })
+        .to_string();
+        (remote, body)
+    } else {
+        let init_payload = mcp_remote_payload("initialize", 1);
+        let tmp = "/tmp/.mcc_call_$$";
+        let init_curl = format!(
+            "curl -s -m {t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+             -H 'Content-Type: application/json' \
+             -H 'Accept: application/json, text/event-stream' \
+             -H 'MCP-Protocol-Version: {proto}' \
+             -d '{init_payload}'",
+            t = curl_t.min(10),
+        );
+        let call_curl = format!(
+            "curl -s -m {curl_t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+             -H 'Content-Type: application/json' \
+             -H 'Accept: application/json, text/event-stream' \
+             -H 'MCP-Protocol-Version: {proto}' \
+             -H 'Mcp-Session-Id:'$sid \
+             --data-binary @-"
+        );
+        let remote = format!(
+            "{init_curl} -D {tmp} </dev/null >/dev/null; \
+             sid=$(grep -i mcp-session-id {tmp} | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
+             rm -f {tmp}; echo __MCC_CALL_SEP__; {call_curl}; echo"
+        );
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": tool,
+                "arguments": arguments,
+            }
+        })
+        .to_string();
+        (remote, body)
+    };
 
     let out = ssh_exec_stdin(target, &remote, call_body.as_bytes(), 8, curl_t + 5)?;
     let elapsed = t0.elapsed().as_millis() as u64;
@@ -4618,10 +4649,32 @@ fn http_request(
         if status_code == 401 && crate::auth::net::is_litemcp_auth_challenge(&www_auth) {
             return Err(format!("{}: {}", host, crate::auth::net::LOCKED_SERVER_MSG));
         }
-        return Err(format!(
-            "{}: réponse HTTP non-2xx (port occupé par un non-MCP ?)",
-            host
-        ));
+        let body_msg = (sep > 0 && sep + 4 <= data.len())
+            .then(|| serde_json::from_slice::<Value>(&data[sep + 4..]).ok())
+            .flatten()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .or_else(|| v.get("message"))
+                    .and_then(Value::as_str)
+                    .map(|s| {
+                        s.trim()
+                            .chars()
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .take(160)
+                            .collect::<String>()
+                    })
+                    .filter(|s| !s.is_empty())
+            });
+        return match body_msg {
+            Some(msg) => Err(format!(
+                "{}: réponse HTTP non-2xx ({} — {})",
+                host, status_code, msg
+            )),
+            None => Err(format!(
+                "{}: réponse HTTP non-2xx ({} — port occupé par un non-MCP ?)",
+                host, status_code
+            )),
+        };
     }
     // ROBUSTESSE (audit 2026-10-25) : une réponse sans séparateur
     // CRLFCRLF (serveur qui répond 1-3 octets puis ferme) faisait
@@ -4830,11 +4883,7 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
     // REFUSENT un initialize nu — il leur faut `Mcp-Method` + les clés `_meta`
     // io.modelcontextprotocol/*. On sonde donc en 2 temps : legacy d'abord
     // (majorité des serveurs), stateless en repli.
-    let strict_meta = json!({
-        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": client_info.clone(),
-        "io.modelcontextprotocol/clientCapabilities": {}
-    });
+    let strict_meta = litemcp_strict_meta();
     let init_strict = json!({
         "protocolVersion": "2026-07-28",
         "capabilities": {},
@@ -5734,6 +5783,25 @@ fn fetch_http_tools_paginated(
     tools
 }
 
+fn litemcp_strict_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": crate::LITEMCP_PROTOCOL,
+        "io.modelcontextprotocol/clientInfo": {
+            "name": "mcp-control",
+            "version": env!("CARGO_PKG_VERSION")
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    })
+}
+
+fn litemcp_tool_call_params(tool: &str, arguments: &Value) -> Value {
+    json!({
+        "name": tool,
+        "arguments": arguments,
+        "_meta": litemcp_strict_meta(),
+    })
+}
+
 pub fn call_http_tool(
     host: &str,
     port: u16,
@@ -5745,22 +5813,13 @@ pub fn call_http_tool(
 ) -> Result<(Value, u64), String> {
     let t0 = Instant::now();
     let is_litemcp = protocol == Some(crate::LITEMCP_PROTOCOL);
-    let mut params = json!({
-        "name": tool,
-        "arguments": arguments,
-    });
+    let strict_hdrs = [
+        ("Mcp-Method", "tools/call"),
+        ("Mcp-Name", tool),
+        ("MCP-Protocol-Version", crate::LITEMCP_PROTOCOL),
+    ];
     if is_litemcp {
-        if let Some(obj) = params.as_object_mut() {
-            obj.insert(
-                "_meta".into(),
-                json!({"io.modelcontextprotocol/protocolVersion": crate::LITEMCP_PROTOCOL}),
-            );
-        }
-        let hdrs = [
-            ("Mcp-Method", "tools/call"),
-            ("Mcp-Name", tool),
-            ("MCP-Protocol-Version", crate::LITEMCP_PROTOCOL),
-        ];
+        let params = litemcp_tool_call_params(tool, &arguments);
         let (res, _) = rpc_call_host_headers(
             host,
             port,
@@ -5769,12 +5828,17 @@ pub fn call_http_tool(
             params,
             10,
             timeout_ms,
-            &hdrs,
+            &strict_hdrs,
         )?;
         return Ok((res, t0.elapsed().as_millis() as u64));
     }
 
-    // Mode MCP HTTP standard : essai direct, puis repli initialize + notifications/initialized + Mcp-Session-Id
+    let params = json!({
+        "name": tool,
+        "arguments": arguments,
+    });
+    // Mode MCP HTTP standard : essai direct, puis repli initialize + notifications/initialized + Mcp-Session-Id,
+    // puis repli stateless LiteMCP 2026-07-28 si aucune session n'est obtenue.
     match rpc_call_host_headers(
         host,
         port,
@@ -5792,7 +5856,7 @@ pub fn call_http_tool(
                 "capabilities": {},
                 "clientInfo": {"name": "mcp-control", "version": env!("CARGO_PKG_VERSION")},
             });
-            let Ok((_, head)) = rpc_call_host_headers(
+            if let Ok((_, head)) = rpc_call_host_headers(
                 host,
                 port,
                 path,
@@ -5801,26 +5865,38 @@ pub fn call_http_tool(
                 1,
                 timeout_ms,
                 &[],
-            ) else {
-                return Err(first_err);
-            };
-            if head.session_id.is_empty() {
-                return Err(first_err);
+            ) {
+                if !head.session_id.is_empty() {
+                    let hdrs = [("Mcp-Session-Id", head.session_id.as_str())];
+                    let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+                    let _ = http_post_host(host, port, path, notif, timeout_ms.min(2000), &hdrs);
+                    let (res, _) = rpc_call_host_headers(
+                        host,
+                        port,
+                        path,
+                        "tools/call",
+                        params,
+                        10,
+                        timeout_ms,
+                        &hdrs,
+                    )?;
+                    return Ok((res, t0.elapsed().as_millis() as u64));
+                }
             }
-            let hdrs = [("Mcp-Session-Id", head.session_id.as_str())];
-            let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
-            let _ = http_post_host(host, port, path, notif, timeout_ms.min(2000), &hdrs);
-            let (res, _) = rpc_call_host_headers(
+            let strict_params = litemcp_tool_call_params(tool, &arguments);
+            if let Ok((res, _)) = rpc_call_host_headers(
                 host,
                 port,
                 path,
                 "tools/call",
-                params,
+                strict_params,
                 10,
                 timeout_ms,
-                &hdrs,
-            )?;
-            Ok((res, t0.elapsed().as_millis() as u64))
+                &strict_hdrs,
+            ) {
+                return Ok((res, t0.elapsed().as_millis() as u64));
+            }
+            Err(first_err)
         }
     }
 }
@@ -5888,11 +5964,7 @@ pub fn probe_http_host_with(
         "capabilities": {},
         "clientInfo": client_info.clone()
     });
-    let strict_meta = json!({
-        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": client_info.clone(),
-        "io.modelcontextprotocol/clientCapabilities": {}
-    });
+    let strict_meta = litemcp_strict_meta();
     let init_strict = json!({
         "protocolVersion": "2026-07-28",
         "capabilities": {},
@@ -7913,5 +7985,176 @@ mcp-range|0.0.0.0:9000-9002->9000-9002/tcp, 0.0.0.0:5353->5353/udp\n";
         assert_eq!(parse_ssh_container_probe("", ss_cg, 3100), (true, None));
         let ss_host = "LISTEN 0 128 127.0.0.1:3100 0.0.0.0:* users:((\"node\",pid=777,fd=8))\n0::/user.slice/user-1000.slice\n";
         assert_eq!(parse_ssh_container_probe("", ss_host, 3100), (false, None));
+    }
+
+    fn read_one_http_req(conn: &mut std::net::TcpStream) -> (String, Value) {
+        use std::io::Read;
+        let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+        let mut raw = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let mut header_end: Option<usize> = None;
+        let mut cl = 0usize;
+        loop {
+            let n = conn.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&tmp[..n]);
+            if header_end.is_none() {
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = Some(pos + 4);
+                    cl = String::from_utf8_lossy(&raw[..pos])
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())?
+                        })
+                        .unwrap_or(0);
+                }
+            }
+            if let Some(he) = header_end {
+                if raw.len() >= he + cl {
+                    break;
+                }
+            }
+        }
+        let he = header_end.unwrap_or(raw.len());
+        let heads = String::from_utf8_lossy(&raw[..he]).into_owned();
+        let body: Value = serde_json::from_slice(&raw[he..]).unwrap_or(serde_json::Value::Null);
+        (heads, body)
+    }
+
+    #[test]
+    fn call_http_tool_litemcp_envoie_meta_complet_et_entetes_sep2243() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let (heads, body) = read_one_http_req(&mut conn);
+            let ok_body = r#"{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"{\"count\":0}"}]}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                ok_body.len(),
+                ok_body
+            );
+            let _ = conn.write_all(resp.as_bytes());
+            (heads, body)
+        });
+
+        let (res, _) = call_http_tool(
+            "127.0.0.1",
+            port,
+            "/mcp",
+            Some(crate::LITEMCP_PROTOCOL),
+            "list_agents",
+            serde_json::json!({"details": true}),
+            2_000,
+        )
+        .expect("call_http_tool LiteMCP doit réussir");
+        assert_eq!(res["content"][0]["text"], "{\"count\":0}");
+
+        let (heads, body) = srv.join().unwrap();
+        let h_low = heads.to_ascii_lowercase();
+        assert!(h_low.contains("mcp-method: tools/call"));
+        assert!(h_low.contains("mcp-name: list_agents"));
+        assert!(h_low.contains("mcp-protocol-version: 2026-07-28"));
+        let meta = &body["params"]["_meta"];
+        assert_eq!(
+            meta["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        assert!(meta["io.modelcontextprotocol/clientCapabilities"].is_object());
+        assert_eq!(
+            meta["io.modelcontextprotocol/clientInfo"]["name"],
+            "mcp-control"
+        );
+    }
+
+    #[test]
+    fn call_http_tool_litemcp_erreur_400_remonte_detail_jsonrpc() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _srv = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let _ = read_one_http_req(&mut conn);
+            let err_body = r#"{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"champ requis manquant"}}"#;
+            let resp = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                err_body.len(),
+                err_body
+            );
+            let _ = conn.write_all(resp.as_bytes());
+        });
+
+        let err = call_http_tool(
+            "127.0.0.1",
+            port,
+            "/mcp",
+            Some(crate::LITEMCP_PROTOCOL),
+            "list_agents",
+            serde_json::json!({}),
+            2_000,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("127.0.0.1: réponse HTTP non-2xx"), "{err}");
+        assert!(err.contains("400"), "{err}");
+        assert!(err.contains("champ requis manquant"), "{err}");
+    }
+
+    #[test]
+    fn call_http_tool_repli_litemcp_stateless_quand_protocole_absent() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            let mut seen = 0usize;
+            for _ in 0..3 {
+                let (mut conn, _) = listener.accept().unwrap();
+                seen += 1;
+                let (heads, body) = read_one_http_req(&mut conn);
+                let h_low = heads.to_ascii_lowercase();
+                let is_strict = h_low.contains("mcp-protocol-version: 2026-07-28")
+                    && h_low.contains("mcp-method: tools/call")
+                    && body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"]
+                        .is_object();
+                let resp = if is_strict {
+                    let ok = r#"{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        ok.len(),
+                        ok
+                    )
+                } else {
+                    let bad = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"legacy refused"}}"#;
+                    format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        bad.len(),
+                        bad
+                    )
+                };
+                let _ = conn.write_all(resp.as_bytes());
+                if is_strict {
+                    break;
+                }
+            }
+            seen
+        });
+
+        let (res, _) = call_http_tool(
+            "127.0.0.1",
+            port,
+            "/mcp",
+            None,
+            "list_agents",
+            serde_json::json!({}),
+            2_000,
+        )
+        .expect("repli stateless LiteMCP 2026-07-28 attendu");
+        assert_eq!(res["content"][0]["text"], "{\"ok\":true}");
+        assert_eq!(srv.join().unwrap(), 3);
     }
 }
