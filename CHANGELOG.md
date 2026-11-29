@@ -1,3 +1,10 @@
+## [0.8.19] — 2026-11-28
+
+### Essaim Swarm — Compatibilité `swarm-control 0.3.0` (7 outils MCP) & rétrocompatibilité `0.2.x`
+- **Résolution centralisée des noms d'outils (`src/swarm/tools.rs`)** : résolution automatique d'après les outils annoncés par l'instance (`tools/list`), basculant sans configuration entre la surface `0.3.0` à 7 outils (`agent_resident`, `agent_config`, `run_control`, `run_agent {tasks}`, `list_agents {templates:true}`) et les instances historiques `0.2.x` (`agent_start`/`agent_stop`, `get_agent_configs`/`update_agent_config`, `agent_control`, `run_agents_parallel`, `list_templates`).
+- **Adaptation des actions & détection (`src/swarm/actions.rs`, `src/swarm/detect.rs`, `src/swarm/logos.rs`)** : prise en charge de `agent_resident` (`action: start|stop`), `agent_config` (`action: get|set`, validation `file`+`content`), `run_agent {tasks, waitAll}` (avec `archetype` et `verify` par tâche en `0.3.0`), `run_control`, `list_agents {templates:true}` (sans `details:true`), détection dédiée `0.3.0` / `0.2.x` sans confusion résident, support du drapeau `--workspace`, retrait du repli OverMind, et alignement de `EMBEDDED_SWARM_VERSION` et du catalogue Boutique sur `"0.3.0"`.
+- **Interface & tests (`src/ui/swarm.js`, `src/ui.rs`, `tests/e2e/scenarios_swarm.rs`)** : titres d'onglet *Runs & Parallèle* alignés sur `run_agent {tasks}` et `run_control` (avec repli `0.2.x` selon la version de l'instance), tests unitaires et scénarios E2E `0.3.0` complets garantissant qu'aucun ancien nom d'outil n'est appelé sur une instance `0.3.0`.
+
 ## [0.8.18] — 2026-11-28
 
 ### Essaim Swarm (`swarm-control 0.2.1`) — Protection des secrets, câblage MCP non destructif & UX nominale
