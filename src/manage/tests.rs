@@ -6466,3 +6466,107 @@ fn set_env_boutique_et_migration_obsidian_legacy() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn obsidian_decouverte_coffre_activation_plugin_et_isolation_secrets() {
+    let base = std::env::temp_dir().join(format!(
+        "mcc-obs-vault-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let vault = base.join("MonCoffre");
+    let plugin_dir = vault
+        .join(".obsidian")
+        .join("plugins")
+        .join("obsidian-local-rest-api");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        vault.join(".obsidian").join("community-plugins.json"),
+        r#"["dataview"]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_dir.join("manifest.json"),
+        r#"{"id":"obsidian-local-rest-api","name":"Local REST API with MCP","version":"5.6.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(plugin_dir.join("main.js"), "// plugin").unwrap();
+
+    // 1. finalize_obsidian_vault_config active le plugin sans écraser "dataview" et génère un apiKey
+    let inst = super::obsidian::finalize_obsidian_vault_config(&vault, None, false)
+        .expect("finalisation coffre");
+    assert_eq!(inst.version, "5.6.0");
+    assert_eq!(inst.port, 27124);
+    assert!(inst.tls);
+    assert!(inst.freshly_seeded_key);
+    assert_eq!(inst.api_key.len(), 64);
+
+    let comm: Value = serde_json::from_str(
+        &std::fs::read_to_string(vault.join(".obsidian").join("community-plugins.json")).unwrap(),
+    )
+    .unwrap();
+    let comm_arr = comm.as_array().unwrap();
+    assert!(comm_arr.iter().any(|x| x == "dataview"));
+    assert!(comm_arr.iter().any(|x| x == "obsidian-local-rest-api"));
+
+    // 2. Relancer finalize sans override PRÉSERVE la clé existante
+    let inst2 = super::obsidian::finalize_obsidian_vault_config(&vault, None, false)
+        .expect("finalisation idempotente");
+    assert!(!inst2.freshly_seeded_key);
+    assert_eq!(inst2.api_key, inst.api_key);
+
+    // 3. Découverte via obsidian.json : clé présente en interne, JAMAIS exposée dans le JSON public
+    let obs_json_path = base.join("obsidian.json");
+    std::fs::write(
+        &obs_json_path,
+        json!({
+            "vaults": {
+                "v1": {
+                    "path": vault.to_string_lossy(),
+                    "open": true,
+                    "ts": 1_700_000_000_000i64
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (found, vaults) = super::obsidian::discover_vaults_from_json_file(&obs_json_path, false);
+    assert!(found);
+    assert_eq!(vaults.len(), 1);
+    assert!(vaults[0].plugin_installed);
+    assert!(vaults[0].plugin_enabled);
+    assert!(vaults[0].has_api_key);
+    assert_eq!(vaults[0].api_key(), Some(inst.api_key.as_str()));
+
+    let pub_json = super::obsidian::obsidian_status_json(found, &vaults);
+    assert_eq!(pub_json["ok"], json!(true));
+    assert_eq!(pub_json["vaults"][0]["has_api_key"], json!(true));
+    assert!(
+        !pub_json.to_string().contains(&inst.api_key),
+        "apiKey ne doit JAMAIS sortir dans obsidian_status_json"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn boutique_choix_machine_distante_inconnue_est_refuse() {
+    let path = tmp_config("cfg_store_remote_unknown.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+    let rep = handle_action(
+        &state,
+        r#"{"action":"install_store","id":"memory","host":"192.0.2.99"}"#,
+    );
+    assert_eq!(rep["ok"], json!(false), "{rep}");
+    assert!(
+        rep["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("machine SSH inconnue"),
+        "{rep}"
+    );
+    let _ = std::fs::remove_file(&path);
+}

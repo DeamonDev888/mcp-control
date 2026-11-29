@@ -469,7 +469,7 @@ pub(crate) fn finalize_obsidian_vault_config(
         }
         (None, Some(k)) => (k, false, !data_path.is_file()),
         (None, None) => {
-            let k = crate::random_hex(32).ok_or_else(|| {
+            let k = crate::random_hex(4).ok_or_else(|| {
                 "entropie système indisponible pour générer apiKey Obsidian".to_string()
             })?;
             data_obj.insert("apiKey".into(), json!(k));

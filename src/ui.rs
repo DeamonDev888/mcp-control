@@ -2541,24 +2541,32 @@ mod tests {
     #[test]
     fn boutique_connecteur_https_et_champs_tls_sont_cables() {
         assert!(
-            INDEX_HTML.contains(r#"id="fTls""#) && INDEX_HTML.contains(r#"id="fHttpHeaders""#),
-            "le dialogue Ajouter doit exposer les champs HTTPS et en-têtes HTTP"
+            INDEX_HTML.contains(r#"id="fTls""#)
+                && INDEX_HTML.contains(r#"id="fHttpHeaders""#)
+                && INDEX_HTML.contains(r#"id="storeMachine""#)
+                && INDEX_HTML.contains(r#"data-act="store-machine""#),
+            "le dialogue Ajouter et la Boutique doivent exposer HTTPS, en-têtes HTTP et le sélecteur de machine"
         );
         let install = fn_body(APP_JS, "installStore");
         assert!(
-            install.contains("http_connector") && install.contains("promptHttpConnectorConfig"),
-            "installStore() doit guider les connecteurs HTTP/HTTPS (Obsidian)"
+            install.contains("http_connector")
+                && install.contains("promptHttpConnectorConfig")
+                && install.contains("promptObsidianAssistant"),
+            "installStore() doit guider les connecteurs HTTP/HTTPS et l'assistant Obsidian"
         );
         assert!(
             APP_JS.contains("async function configureStore(")
                 && APP_JS.contains("async function configureHttpServer(")
                 && APP_JS.contains("async function configureEnvServer(")
                 && APP_JS.contains("async function configureServerCredentials(")
+                && APP_JS.contains("async function promptObsidianAssistant(")
                 && APP_JS.contains("action: 'set_http_config'")
                 && APP_JS.contains("action: 'set_env'")
+                && APP_JS.contains("action: 'obsidian_status'")
+                && APP_JS.contains("action: 'obsidian_install_plugin'")
                 && APP_JS.contains("d-err-btn")
                 && APP_JS.contains("configure-credentials"),
-            "configureStore() / configureServerCredentials() avec set_http_config, set_env et d-err-btn requis"
+            "configureStore(), promptObsidianAssistant() et les actions set_http_config/set_env/obsidian_* sont requis"
         );
     }
 }

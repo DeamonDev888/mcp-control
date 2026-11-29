@@ -1372,4 +1372,13 @@ mod tests {
         assert!(out.get("settings").is_none());
         assert!(out.get("log").is_none());
     }
+
+    #[test]
+    fn parse_action_json_valide_et_rejets() {
+        let ok = parse_action_json(r#"{"action":"obsidian_status"}"#).expect("valide");
+        assert_eq!(ok["action"], json!("obsidian_status"));
+        assert!(parse_action_json(r#"{"action":""}"#).is_err());
+        assert!(parse_action_json(r#"{}"#).is_err());
+        assert!(parse_action_json("pas du json").is_err());
+    }
 }

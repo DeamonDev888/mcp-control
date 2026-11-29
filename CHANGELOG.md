@@ -15,8 +15,8 @@
 
 ### Boutique, connecteurs HTTPS & Obsidian natif (refonte)
 - **Connecteurs MCP HTTPS et en-têtes HTTP (`src/probe.rs`, `src/gateway.rs`, `src/types.rs`)** : `Transport::Http` porte désormais `tls` et `headers` (ex. `Authorization: Bearer …`) ; sondes, appels d'outils et passerelle les utilisent. Les **valeurs** d'en-têtes ne sont jamais exposées par `/api/state`, `/api/detail`, la passerelle ni le journal (seuls les noms le sont). Le dialogue *Ajouter* expose les champs HTTPS et en-têtes ; `set_http_config` et `set_env` configurent un serveur après coup.
-- **Obsidian natif (`src/manage/obsidian.rs`)** : découverte des coffres et installation / activation du plugin `obsidian-local-rest-api` (actions `obsidian_status`, `obsidian_install_plugin`). La clé `apiKey` du plugin reste strictement interne au moteur : jamais renvoyée à l'UI, ni dans l'état, ni dans le détail, ni dans les journaux.
-- **Boutique** : sélecteur de **machine cible** (locale ou hôte SSH) pour l'installation ; l'action `store-machine` était déclarée dans la page sans entrée dans la table `ACT` (sélecteur sans effet), elle est câblée.
+- **Obsidian natif (`src/manage/obsidian.rs`, `src/ui/app.js`)** : découverte des coffres et installation / activation en 1 clic du plugin `obsidian-local-rest-api` (actions `obsidian_status`, `obsidian_install_plugin`, assistant guidé `promptObsidianAssistant` avec détection auto de la clé 64 hex et repli manuel JSON/URL). La clé `apiKey` du plugin reste strictement interne au moteur : jamais renvoyée à l'UI, ni dans l'état, ni dans le détail, ni dans les journaux.
+- **Boutique** : sélecteur de **machine cible** (`#storeMachine`, locale ou hôte SSH via `auth action --stdin`) pour installer, configurer, mettre à jour et supprimer des serveurs MCP sur la machine choisie.
 - **Studio de création d'agent Swarm (`src/ui/swarm.js`, `src/ui/swarm.css`)** : cartes de modèles et de runners, préréglages de modèle IA et de clonage ; la création reste limitée aux 3 runners natifs, et le studio le dit.
 
 ### Correctifs, sécurité & robustesse

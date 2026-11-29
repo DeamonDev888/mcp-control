@@ -5275,11 +5275,234 @@ function detectErrorEnvVars(errStr) {
   const ignore = new Set(['PORT_ONLY', 'LOCAL_REST', 'STDIO_LINE', 'JSON_RPC', 'MCP_CONTROL', 'HTTP_STATUS']);
   return [...new Set(matches.filter(k => k.includes('_') && !ignore.has(k)))];
 }
-async function configureHttpServer(sid) {
-  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+function obsidianVaultLabel(v) {
+  if (!v) return '';
+  const openTag = v.open ? ' (ouvert)' : '';
+  if (!v.plugin_installed) return v.name + openTag + ' \u2014 Plugin absent';
+  const ver = v.plugin_version ? ('v' + v.plugin_version) : 'install\u00e9';
+  if (!v.plugin_enabled) return v.name + openTag + ' \u2014 Plugin ' + ver + ' d\u00e9sactiv\u00e9';
+  if (v.has_api_key) {
+    const keyTxt = v.key_hint ? ('cl\u00e9 ' + v.key_hint) : 'cl\u00e9 d\u00e9tect\u00e9e';
+    const portTxt = v.port_listening ? ('port ' + v.port + ' pr\u00eat') : ('port ' + v.port + ' ferm\u00e9');
+    return v.name + openTag + ' \u2014 Plugin ' + ver + ' actif \u00b7 ' + keyTxt + ' \u00b7 ' + portTxt;
+  }
+  return v.name + openTag + ' \u2014 Plugin ' + ver + ' sans cl\u00e9 API';
+}
+async function promptObsidianAssistant(opts) {
+  const o = opts || {};
+  let currentHost = o.host || storeTargetHost || 'local';
+  const sshHosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts)) ? state.settings.ssh_hosts : [];
+  const fetchObsStatus = async (h) => {
+    const req = {action: 'obsidian_status'};
+    if (h && h !== 'local') req.host = h;
+    const r = await postAction(req, {quiet: true});
+    return (r && r.ok && Array.isArray(r.vaults)) ? r : {ok: false, vaults: [], error: (r && r.error) || ''};
+  };
+  let status = await fetchObsStatus(currentHost);
+  let vaults = status.vaults || [];
+  const buildVaultOpts = (vs) => [
+    ...vs.map(v => ({value: v.path, label: obsidianVaultLabel(v)})),
+    {value: '__manual__', label: 'Autre dossier de coffre ou saisie manuelle\u2026'},
+  ];
+  const pickDefaultVault = (vs) => (vs.length ? vs[0].path : '__manual__');
+  const pickDefaultMode = (v) => {
+    if (v && v.has_api_key && v.plugin_enabled) return 'auto';
+    if (v) return 'install_plugin';
+    return 'manual';
+  };
+  const buildDetail = (vs, vPath, mode, err) => {
+    if (err) return 'Note : ' + err + '\nVous pouvez quand m\u00eame coller votre bloc JSON mcpServers ou votre URL + cl\u00e9 ci-dessous.';
+    const v = vs.find(x => x.path === vPath) || null;
+    if (mode === 'auto' && v) {
+      return 'Coffre « ' + v.name + ' » pr\u00eat : le plugin officiel « Local REST API with MCP » '
+        + (v.plugin_version ? ('v' + v.plugin_version + ' ') : '')
+        + 'sert directement le serveur MCP sur ' + (v.default_url || 'https://127.0.0.1:27124/mcp/')
+        + '. Aucune cl\u00e9 \u00e0 copier-coller !';
+    }
+    if (mode === 'install_plugin') {
+      return 'MCP Control t\u00e9l\u00e9charge la derni\u00e8re release officielle (coddingtonbear/obsidian-local-rest-api) dans .obsidian/plugins/, active le module dans community-plugins.json, configure la cl\u00e9 API dans data.json et relie automatiquement le serveur Boutique « Obsidian ».';
+    }
+    return o.setupSteps || 'Collez le bloc JSON mcpServers copi\u00e9 depuis Obsidian (Param\u00e8tres \u2192 Local REST API with MCP) ou renseignez URL + cl\u00e9 API.';
+  };
+  const defVaultPath = pickDefaultVault(vaults);
+  const defVault = vaults.find(x => x.path === defVaultPath) || null;
+  const defMode = pickDefaultMode(defVault);
+  const defUrl = (defVault && defVault.default_url) || o.defaultUrl || 'https://127.0.0.1:27124/mcp/';
+  const inputs = [];
+  if (sshHosts.length > 0) {
+    inputs.push({
+      id: 'host',
+      label: 'Machine cible',
+      type: 'select',
+      value: currentHost,
+      options: storeMachineOptions(),
+    });
+  }
+  inputs.push({
+    id: 'vault_path',
+    label: 'Coffre Obsidian d\u00e9tect\u00e9',
+    type: 'select',
+    value: defVaultPath,
+    options: buildVaultOpts(vaults),
+  });
+  inputs.push({
+    id: 'mode',
+    label: 'Mode d\u2019installation / connexion',
+    type: 'select',
+    value: defMode,
+    options: [
+      {value: 'auto', label: 'Connecter automatiquement (cl\u00e9 API du coffre d\u00e9tect\u00e9e)'},
+      {value: 'install_plugin', label: 'Installer / activer le plugin dans le coffre et connecter'},
+      {value: 'manual', label: 'Saisie manuelle (bloc JSON mcpServers ou URL + cl\u00e9 API)'},
+    ],
+  });
+  inputs.push({
+    id: 'manual_vault',
+    label: 'Dossier du coffre Obsidian (chemin complet)',
+    type: 'text',
+    placeholder: 'Ex. C:\\Users\\Nom\\Documents\\MonCoffre',
+    hidden: !(defVaultPath === '__manual__' && defMode === 'install_plugin'),
+  });
+  inputs.push({
+    id: 'config',
+    label: 'Bloc JSON mcpServers (collez tel quel)',
+    type: 'textarea',
+    rows: 4,
+    placeholder: '{"mcpServers": {"obsidian": {"type": "http", "url": "https://127.0.0.1:27124/mcp/", "headers": {"Authorization": "Bearer ..."}}}}',
+    hidden: defMode !== 'manual',
+  });
+  inputs.push({
+    id: 'url',
+    label: 'Ou URL du serveur MCP',
+    type: 'text',
+    value: defUrl,
+    placeholder: defUrl,
+    hidden: defMode !== 'manual',
+  });
+  inputs.push({
+    id: 'api_key',
+    label: 'Cl\u00e9 API (optionnel en mode plugin/auto)',
+    type: 'password',
+    placeholder: o.keyPlaceholder || 'Collez votre cl\u00e9 API Obsidian',
+    hidden: defMode !== 'manual',
+  });
+  const okLabelForMode = m => m === 'install_plugin' ? 'Installer le plugin & connecter' : (o.okLabel || 'Connecter');
+  const syncDialogFields = (dlg) => {
+    const vSel = dlg.querySelector('#cdlg_vault_path');
+    const mSel = dlg.querySelector('#cdlg_mode');
+    const det = dlg.querySelector('#confirmDlgDetail');
+    const okBtn = dlg.querySelector('#confirmDlgOk');
+    const vp = vSel ? vSel.value : '__manual__';
+    const mode = mSel ? mSel.value : 'manual';
+    const setVis = (fid, show) => {
+      const w = dlg.querySelector('.confirm-field[data-field="' + fid + '"]');
+      if (w) w.hidden = !show;
+    };
+    setVis('manual_vault', vp === '__manual__' && mode === 'install_plugin');
+    setVis('config', mode === 'manual');
+    setVis('url', mode === 'manual');
+    setVis('api_key', mode === 'manual');
+    if (det) {
+      det.textContent = buildDetail(vaults, vp, mode, status.error);
+      det.hidden = !det.textContent;
+    }
+    if (okBtn) okBtn.textContent = okLabelForMode(mode);
+  };
+  const res = await askConfirm({
+    title: o.title || 'Obsidian MCP',
+    msg: o.msg || 'Choisissez votre coffre Obsidian pour connecter ou installer automatiquement le plugin « Local REST API with MCP » :',
+    detail: buildDetail(vaults, defVaultPath, defMode, status.error),
+    inputs,
+    okLabel: okLabelForMode(defMode),
+    onChange: async (ev, dlg) => {
+      const tid = ev.target && ev.target.id;
+      if (tid === 'cdlg_host') {
+        currentHost = ev.target.value || 'local';
+        const det = dlg.querySelector('#confirmDlgDetail');
+        if (det) { det.textContent = 'Inspection des coffres Obsidian sur ' + currentHost + '\u2026'; det.hidden = false; }
+        status = await fetchObsStatus(currentHost);
+        vaults = status.vaults || [];
+        const vSel = dlg.querySelector('#cdlg_vault_path');
+        const mSel = dlg.querySelector('#cdlg_mode');
+        const nv = pickDefaultVault(vaults);
+        if (vSel) {
+          vSel.innerHTML = buildVaultOpts(vaults).map(opt => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('');
+          vSel.value = nv;
+        }
+        const found = vaults.find(x => x.path === nv) || null;
+        if (mSel) mSel.value = pickDefaultMode(found);
+        syncDialogFields(dlg);
+      } else if (tid === 'cdlg_vault_path') {
+        const vp = ev.target.value;
+        const found = vaults.find(x => x.path === vp) || null;
+        const mSel = dlg.querySelector('#cdlg_mode');
+        if (mSel) mSel.value = pickDefaultMode(found);
+        syncDialogFields(dlg);
+      } else if (tid === 'cdlg_mode') {
+        syncDialogFields(dlg);
+      }
+    },
+  });
+  if (!res || typeof res !== 'object') return null;
+  const chosenHost = res.host || currentHost || 'local';
+  const chosenVault = res.vault_path === '__manual__' ? (res.manual_vault || '').trim() : (res.vault_path || '').trim();
+  return {
+    host: chosenHost,
+    mode: res.mode || 'manual',
+    vault_path: chosenVault,
+    config: (res.config || '').trim(),
+    url: (res.url || '').trim(),
+    api_key: (res.api_key || '').trim(),
+  };
+}
+async function configureHttpServer(sid, targetHost) {
+  const host = targetHost || 'local';
+  const srv = host === 'local'
+    ? (state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null)
+    : storeInstalledMap(host).get(sid) || null;
   const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
   const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
   const httpConn = (srv && srv.store_http_connector) || (item && item.http_connector) || null;
+  if (storeId === 'obsidian' || sid === 'store-obsidian') {
+    const cfg = await promptObsidianAssistant({
+      title: 'Configurer \u2014 Obsidian MCP',
+      msg: 'Reconnectez depuis votre coffre, installez/mettez \u00e0 jour le plugin ou saisissez vos identifiants manuellement :',
+      setupSteps: (httpConn && httpConn.setup_steps) || '',
+      defaultUrl: (srv && srv.transport === 'http') ? srvUrl(srv) : ((httpConn && httpConn.default_url) || 'https://127.0.0.1:27124/mcp/'),
+      host,
+      okLabel: 'Enregistrer',
+    });
+    if (!cfg) return;
+    let body;
+    if (cfg.mode === 'install_plugin') {
+      body = {action: 'obsidian_install_plugin', auto_connect: true};
+      if (cfg.vault_path) body.vault_path = cfg.vault_path;
+      if (cfg.api_key) body.api_key = cfg.api_key;
+    } else if (cfg.mode === 'auto') {
+      body = {action: 'install_store', id: 'obsidian', reconfigure: true};
+      if (cfg.vault_path) body.vault_path = cfg.vault_path;
+    } else {
+      body = {action: 'set_http_config', id: sid};
+      if (cfg.config) body.config = cfg.config;
+      if (cfg.url) body.url = cfg.url;
+      if (cfg.api_key) body.api_key = cfg.api_key;
+    }
+    if (cfg.host && cfg.host !== 'local') body.host = cfg.host;
+    const j = await postAction(body, {quiet: true});
+    if (j.ok) {
+      if (j.needs_obsidian_reload) {
+        toast('Plugin Obsidian install\u00e9/activ\u00e9 ! Rechargez ou activez « Local REST API with MCP » dans Obsidian pour d\u00e9marrer le port MCP.', 'warn', 6000);
+      } else {
+        toast('Configuration Obsidian enregistr\u00e9e \u2014 sonde en cours\u2026', 'ok');
+      }
+      await load();
+      if (cfg.host === 'local' && selectedId === sid) await select(sid);
+      renderStoreItems();
+    } else {
+      toast(j.error || 'erreur', 'err', 4000);
+    }
+    return;
+  }
   const hasHdrs = !!(srv && srv.transport_info && Array.isArray(srv.transport_info.headers) && srv.transport_info.headers.length);
   const cfg = await promptHttpConnectorConfig({
     title: 'Configurer \u2014 ' + ((srv && srv.label) || sid),
@@ -5291,6 +5514,7 @@ async function configureHttpServer(sid) {
   });
   if (!cfg) return;
   const body = {action: 'set_http_config', id: sid};
+  if (host !== 'local') body.host = host;
   if (cfg.config) body.config = cfg.config;
   if (cfg.url) body.url = cfg.url;
   if (cfg.api_key) body.api_key = cfg.api_key;
@@ -5298,14 +5522,17 @@ async function configureHttpServer(sid) {
   if (j.ok) {
     toast('Configuration enregistr\u00e9e \u2014 sonde en cours\u2026', 'ok');
     await load();
-    if (selectedId === sid) await select(sid);
+    if (host === 'local' && selectedId === sid) await select(sid);
     renderStoreItems();
   } else {
     toast(j.error || 'erreur', 'err', 4000);
   }
 }
-async function configureEnvServer(sid) {
-  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+async function configureEnvServer(sid, targetHost) {
+  const host = targetHost || 'local';
+  const srv = host === 'local'
+    ? (state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null)
+    : storeInstalledMap(host).get(sid) || null;
   const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
   const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
   const existingEnv = new Set([
@@ -5332,7 +5559,7 @@ async function configureEnvServer(sid) {
     placeholder: 'MA_CLE=ma_valeur',
   });
   const res = await askConfirm({
-    title: 'Identifiants \u2014 ' + ((srv && srv.label) || sid),
+    title: 'Identifiants \u2014 ' + ((srv && srv.label) || sid) + (host !== 'local' ? (' (' + host + ')') : ''),
     msg: 'Renseignez les variables d\u2019environnement requises pour ce serveur (les champs laiss\u00e9s vides conservent leur valeur actuelle) :',
     detail: (srv && srv.last_error) ? ('Dernier message : ' + srv.last_error) : ((item && item.desc) || ''),
     inputs,
@@ -5346,37 +5573,93 @@ async function configureEnvServer(sid) {
   });
   const raw = (res.extra_env || '').trim();
   const body = {action: 'set_env', id: sid, env};
+  if (host !== 'local') body.host = host;
   if (raw) body.raw = raw;
   const j = await postAction(body, {quiet: true});
   if (j.ok) {
     toast('Identifiants enregistr\u00e9s \u2014 red\u00e9marrage en cours\u2026', 'ok');
     await load();
-    if (selectedId === sid) await select(sid);
+    if (host === 'local' && selectedId === sid) await select(sid);
     renderStoreItems();
   } else {
     toast(j.error || 'erreur', 'err', 4000);
   }
 }
-async function configureServerCredentials(sid) {
-  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+async function configureServerCredentials(sid, targetHost) {
+  const host = targetHost || 'local';
+  const srv = host === 'local'
+    ? (state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null)
+    : storeInstalledMap(host).get(sid) || null;
   const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
   const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
   const isHttp = Boolean((srv && srv.store_http_connector) || (item && item.http_connector) || (srv && srv.transport === 'http'));
-  if (isHttp) return configureHttpServer(sid);
-  return configureEnvServer(sid);
+  if (isHttp) return configureHttpServer(sid, host);
+  return configureEnvServer(sid, host);
 }
 async function configureStore(id, btn) {
   const sid = 'store-' + id;
   if (btn) btn.disabled = true;
   try {
-    await configureServerCredentials(sid);
+    await configureServerCredentials(sid, storeTargetHost);
   } finally {
     if (btn) btn.disabled = false;
   }
 }
 async function installStore(id, btn) {
   const item = storeItems && storeItems.find(x => x.id === id);
+  let targetHost = storeTargetHost || 'local';
+  const sshHosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts)) ? state.settings.ssh_hosts : [];
   if (item && item.http_connector) {
+    if (id === 'obsidian') {
+      const cfg = await promptObsidianAssistant({
+        title: 'Connexion \u2014 ' + item.name,
+        msg: 'S\u00e9lectionnez votre coffre Obsidian (d\u00e9tection automatique ou installation 1 clic du plugin) :',
+        setupSteps: item.http_connector.setup_steps || '',
+        defaultUrl: item.http_connector.default_url || 'https://127.0.0.1:27124/mcp/',
+        host: targetHost,
+        okLabel: 'Connecter',
+      });
+      if (!cfg) return;
+      targetHost = cfg.host || targetHost;
+      if (targetHost !== storeTargetHost) {
+        storeTargetHost = targetHost;
+        renderStoreMachineSelect();
+      }
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> ' + (cfg.mode === 'install_plugin' ? 'Installation\u2026' : 'Connexion\u2026');
+      let body;
+      if (cfg.mode === 'install_plugin') {
+        body = {action: 'obsidian_install_plugin', auto_connect: true};
+        if (cfg.vault_path) body.vault_path = cfg.vault_path;
+        if (cfg.api_key) body.api_key = cfg.api_key;
+      } else if (cfg.mode === 'auto') {
+        body = {action: 'install_store', id, reconfigure: true};
+        if (cfg.vault_path) body.vault_path = cfg.vault_path;
+      } else {
+        body = {action: 'install_store', id, reconfigure: true};
+        if (cfg.config) body.config = cfg.config;
+        if (cfg.url) body.url = cfg.url;
+        if (cfg.api_key) body.api_key = cfg.api_key;
+      }
+      if (targetHost !== 'local') body.host = targetHost;
+      const j = await postAction(body, {quiet: true});
+      if (j.ok) {
+        const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
+        if (j.needs_obsidian_reload) {
+          toast('Plugin Obsidian install\u00e9' + where + ' ! Rechargez ou activez « Local REST API with MCP » dans Obsidian pour d\u00e9marrer le serveur MCP.', 'warn', 6500);
+        } else {
+          toast(item.name + ' connect\u00e9' + where + ' \u2014 v\u00e9rification des outils en cours\u2026', 'ok');
+        }
+        await load();
+        renderStoreItems();
+        if (targetHost === 'local' && j.id) await select(j.id);
+      } else {
+        btn.disabled = false;
+        btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
+        toast(j.error || 'erreur', 'err', 4000);
+      }
+      return;
+    }
     const cfg = await promptHttpConnectorConfig({
       title: 'Connexion \u2014 ' + item.name,
       msg: 'Collez la configuration copi\u00e9e depuis ' + item.name + ' (ou remplissez URL + cl\u00e9 API) :',
@@ -5389,15 +5672,16 @@ async function installStore(id, btn) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Connexion\u2026';
     const body = {action: 'install_store', id};
+    if (targetHost !== 'local') body.host = targetHost;
     if (cfg.config) body.config = cfg.config;
     if (cfg.url) body.url = cfg.url;
     if (cfg.api_key) body.api_key = cfg.api_key;
     const j = await postAction(body, {quiet: true});
     if (j.ok) {
-      toast(item.name + ' connect\u00e9 \u2014 v\u00e9rification des outils en cours\u2026', 'ok');
+      toast(item.name + ' connect\u00e9' + (targetHost !== 'local' ? (' sur ' + targetHost) : '') + ' \u2014 v\u00e9rification des outils en cours\u2026', 'ok');
       await load();
       renderStoreItems();
-      if (j.id) await select(j.id);
+      if (targetHost === 'local' && j.id) await select(j.id);
     } else {
       btn.disabled = false;
       btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
@@ -5416,33 +5700,62 @@ async function installStore(id, btn) {
     if (k && v) { envMap[k] = v; hasEnv = true; }
   });
   if (envKeys.length > 2) {
+    const inputs = [];
+    if (sshHosts.length > 0) {
+      inputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()});
+    }
+    envKeys.forEach(k => inputs.push({id: k, label: k, type: 'password', placeholder: k}));
     const res = await askConfirm({
       title: 'Configuration \u2014 ' + ((item && item.name) || id),
       msg: 'Renseignez les variables d\u2019environnement requises pour ce serveur (les champs laiss\u00e9s vides seront ignor\u00e9s) :',
-      inputs: envKeys.map(k => ({id: k, label: k, type: 'password', placeholder: k})),
+      inputs,
       okLabel: 'Installer',
     });
     if (!res || typeof res !== 'object') return;
+    if (res.host) targetHost = res.host;
     envKeys.forEach(k => {
       const v = (res[k] || '').trim();
       if (v) { envMap[k] = v; hasEnv = true; }
     });
+  } else if (id !== 'postgres' && sshHosts.length > 0) {
+    const res = await askConfirm({
+      title: 'Installer \u00ab ' + ((item && item.name) || id) + ' \u00bb',
+      msg: 'Choisissez la machine sur laquelle installer ce serveur MCP :',
+      inputs: [{id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()}],
+      okLabel: 'Installer',
+    });
+    if (!res || typeof res !== 'object') return;
+    if (res.host) targetHost = res.host;
+  }
+  if (targetHost !== storeTargetHost) {
+    storeTargetHost = targetHost;
+    renderStoreMachineSelect();
   }
   btn.disabled = true;
   btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Installation\u2026';
   const body = {action: 'install_store', id};
+  if (targetHost !== 'local') body.host = targetHost;
   if (hasEnv) body.env = envMap;
   if (id === 'postgres') {
+    const pgInputs = [];
+    if (sshHosts.length > 0) {
+      pgInputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()});
+    }
+    pgInputs.push({id: 'url', label: 'URL PostgreSQL', placeholder: 'postgresql://user:pass@localhost:5432/mydb'});
     const res = await askConfirm({
       title: 'URL PostgreSQL',
       msg: 'Indiquez l\u2019URL de connexion PostgreSQL (\u00e0 passer en argument, acc\u00e8s lecture seule) :',
-      inputs: [{id: 'url', label: 'URL PostgreSQL', placeholder: 'postgresql://user:pass@localhost:5432/mydb'}],
+      inputs: pgInputs,
       okLabel: 'Installer',
     });
     const url = res && typeof res === 'object' ? res.url : '';
     if (!url || !url.trim()) {
       btn.disabled = false; btn.innerHTML = ic('download') + ' Installer';
       return;
+    }
+    if (res && res.host) {
+      targetHost = res.host;
+      if (targetHost !== 'local') body.host = targetHost; else delete body.host;
     }
     // BT-C01 : le backend concatène déjà `it.args` (`-y`, `@modelcontextprotocol/server-postgres`).
     body.args = [url.trim()];
@@ -5455,7 +5768,8 @@ async function installStore(id, btn) {
       storeVersions[id] = j.version;
     }
     const nm = (storeItems && storeItems.find(x => x.id === id) || {}).name || id;
-    toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9 avec succ\u00e8s', 'ok');
+    const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
+    toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9' + where + ' avec succ\u00e8s', 'ok');
     await load();
     renderStoreItems();
   } else {
@@ -5492,17 +5806,20 @@ async function openStoreToUpdate(storeId) {
 }
 async function updateStore(id, btn) {
   const nm = (storeItems && storeItems.find(x => x.id === id) || {}).name || id;
+  const host = storeTargetHost || 'local';
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Mise \u00e0 jour\u2026';
   }
-  const j = await postAction({action: 'update_store', id}, {quiet: true});
+  const body = {action: 'update_store', id};
+  if (host !== 'local') body.host = host;
+  const j = await postAction(body, {quiet: true});
   if (j.ok) {
     if (j.version) {
       if (!storeVersions) storeVersions = {};
       storeVersions[id] = j.version;
     }
-    toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' mis \u00e0 jour', 'ok');
+    toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' mis \u00e0 jour' + (host !== 'local' ? (' sur ' + host) : ''), 'ok');
     await load();
     renderStoreItems();
   } else {
@@ -5516,9 +5833,11 @@ async function updateStore(id, btn) {
 async function uninstallStore(id, btn) {
   const nm = (storeItems && storeItems.find(x => x.id === id) || {}).name || id;
   const sid = 'store-' + id;
+  const host = storeTargetHost || 'local';
+  const where = host !== 'local' ? (' sur ' + host) : '';
   const ok = await askConfirm({
-    title: 'Supprimer \u00ab ' + nm + ' \u00bb',
-    msg: 'Supprimer d\u00e9finitivement \u00ab ' + nm + ' \u00bb et tous ses fichiers ?',
+    title: 'Supprimer \u00ab ' + nm + ' \u00bb' + where,
+    msg: 'Supprimer d\u00e9finitivement \u00ab ' + nm + ' \u00bb' + where + ' et tous ses fichiers ?',
     detail: 'Le processus sera arr\u00eat\u00e9, le serveur sera retir\u00e9 de la configuration et du cache d\u2019\u00e9tat, et les fichiers t\u00e9l\u00e9charg\u00e9s du paquet (npx/uvx) seront supprim\u00e9s du disque.',
     okLabel: 'Supprimer',
     danger: true,
@@ -5528,15 +5847,17 @@ async function uninstallStore(id, btn) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Suppression\u2026';
   }
-  const j = await postAction({action: 'uninstall_store', id}, {quiet: true});
+  const body = {action: 'uninstall_store', id};
+  if (host !== 'local') body.host = host;
+  const j = await postAction(body, {quiet: true});
   if (j.ok) {
-    if (selectedId === sid) {
+    if (host === 'local' && selectedId === sid) {
       selectedId = null; detailCache = null; _sigOverview = ''; _sigDetail = ''; _lastSelectedSrvSig = '';
     }
     if (Array.isArray(j.warnings) && j.warnings.length) {
-      toast(nm + ' supprim\u00e9 (avertissement nettoyage : ' + j.warnings[0] + ')', 'warn', 5000);
+      toast(nm + ' supprim\u00e9' + where + ' (avertissement nettoyage : ' + j.warnings[0] + ')', 'warn', 5000);
     } else {
-      toast(nm + ' supprim\u00e9 (configuration et fichiers nettoy\u00e9s)', 'ok');
+      toast(nm + ' supprim\u00e9' + where + ' (configuration et fichiers nettoy\u00e9s)', 'ok');
     }
     await load();
     renderStoreItems();
