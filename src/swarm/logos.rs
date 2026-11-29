@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Version embarquée à la compilation (utilisée comme base avant la 1re sync).
-pub const EMBEDDED_SWARM_VERSION: &str = "0.2.1";
+pub const EMBEDDED_SWARM_VERSION: &str = "0.3.0";
 
 /// Taille maximale acceptée pour un SVG téléchargé (600 Kio).
 const MAX_SVG_BYTES: usize = 600 * 1024;
@@ -262,7 +262,7 @@ fn fetch_svg_with_etag(
     Ok(Some((bytes, new_etag)))
 }
 
-/// Synchronise immédiatement les 12 logos depuis GitHub (avec ETag pour ne
+/// Synchronise immédiatement les 13 logos depuis GitHub (avec ETag pour ne
 /// télécharger que les fichiers modifiés). Protégé contre les appels concurrents.
 pub fn sync_now(state: &Arc<AppState>, target_version: Option<&str>) -> SyncReport {
     if SYNC_RUNNING

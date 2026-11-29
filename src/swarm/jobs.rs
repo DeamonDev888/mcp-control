@@ -1,5 +1,5 @@
 //! Suivi borné des tâches longues Swarm-control lancées depuis l'UI (`ask`,
-//! `run_agents_parallel`, `run_agent` synchrone).
+//! `run_agent {tasks}`, `run_agent` synchrone).
 //!
 //! Clé scopée par `Arc::as_ptr(state) as usize` (même pattern que
 //! `manage/litemcp.rs` et `manage/scans.rs`) pour isoler les instances de test

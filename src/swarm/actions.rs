@@ -4,6 +4,7 @@
 use super::detect::{detect_server, SwarmKind};
 use super::jobs;
 use super::rpc::{call_bridge_loopback, call_server_mcp, unwrap_tool_json};
+use super::tools::{self, Tool};
 use crate::manage;
 use crate::types::{lockv, AppState, SState, Server, Transport};
 use serde_json::{json, Map, Value};
@@ -139,7 +140,13 @@ fn cached_list_templates(
             }
         }
     }
-    let (data, elapsed_ms) = call_and_unwrap(state, inst_id, "list_templates", json!({}), 8_000)?;
+    let tpl_tool = tools::name(state, inst_id, Tool::Templates);
+    let tpl_args = if tpl_tool == tools::LIST_AGENTS {
+        json!({"templates": true})
+    } else {
+        json!({})
+    };
+    let (data, elapsed_ms) = call_and_unwrap(state, inst_id, tpl_tool, tpl_args, 8_000)?;
     let arr = data
         .get("templates")
         .and_then(Value::as_array)
@@ -367,20 +374,6 @@ fn parse_http_url_parts(url: &str) -> Option<(Option<String>, u16, String)> {
     Some((h, port, path.to_string()))
 }
 
-fn resolve_control_tool(state: &Arc<AppState>, server_id: &str) -> &'static str {
-    let servers = lockv(&state.servers);
-    let Some(s) = servers.iter().find(|s| s.id == server_id) else {
-        return "agent_control";
-    };
-    if s.tools.iter().any(|t| t.name == "agent_control") {
-        "agent_control"
-    } else if s.tools.iter().any(|t| t.name == "run_control") {
-        "run_control"
-    } else {
-        "agent_control"
-    }
-}
-
 fn call_and_unwrap(
     state: &Arc<AppState>,
     server_id: &str,
@@ -404,7 +397,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         workspace: Option<String>,
         locked: bool,
         paired: bool,
-        has_list_templates: bool,
+        supports_templates: bool,
     }
     struct ResidentSnap {
         id: String,
@@ -462,7 +455,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         workspace: m.workspace,
                         locked: auth.locked,
                         paired: auth.paired,
-                        has_list_templates: s.tools.iter().any(|t| t.name == "list_templates"),
+                        supports_templates: tools::supports_templates(s),
                     }),
                     SwarmKind::Resident => ress.push(ResidentSnap {
                         id: s.id.clone(),
@@ -474,8 +467,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         bridge_port: m.bridge_port,
                         locked: auth.locked,
                         paired: auth.paired,
-                        has_memory: s.tools.iter().any(|t| t.name == "memory_search"),
-                        has_reload: s.tools.iter().any(|t| t.name == "reload"),
+                        has_memory: tools::has_tool(s, tools::RES_MEMORY_SEARCH),
+                        has_reload: tools::has_tool(s, tools::RES_RELOAD),
                     }),
                 }
             }
@@ -500,10 +493,11 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                             let st1 = Arc::clone(&st);
                             let id1 = inst.id.clone();
                             let h_ag = inner.spawn(move || {
+                                let list_tool = tools::name(&st1, &id1, Tool::ListAgents);
                                 call_and_unwrap(
                                     &st1,
                                     &id1,
-                                    "list_agents",
+                                    list_tool,
                                     json!({"details": true}),
                                     12_000,
                                 )
@@ -511,7 +505,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                             let st2 = Arc::clone(&st);
                             let id2 = inst.id.clone();
                             let h_runs = inner.spawn(move || {
-                                let ctrl_tool = resolve_control_tool(&st2, &id2);
+                                let ctrl_tool = tools::name(&st2, &id2, Tool::Control);
                                 call_and_unwrap(
                                     &st2,
                                     &id2,
@@ -520,7 +514,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                                     8_000,
                                 )
                             });
-                            let h_tpl = if inst.has_list_templates {
+                            let h_tpl = if inst.supports_templates {
                                 let st3 = Arc::clone(&st);
                                 let id3 = inst.id.clone();
                                 let ver3 = inst.version.clone();
@@ -599,7 +593,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                     let mut status_val = Value::Null;
                     let mut error: Option<String> = None;
                     let swarm_class = if r.state == SState::Up {
-                        match call_and_unwrap(&st, &r.id, "status", json!({}), 8_000) {
+                        match call_and_unwrap(&st, &r.id, tools::RES_STATUS, json!({}), 8_000) {
                             Ok((v, _)) => {
                                 let cls = match extract_swarm_class(&v) {
                                     Some(c) => {
@@ -754,18 +748,19 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(b));
                 }
             }
+            let create_tool = tools::name(state, inst, Tool::CreateAgent);
             // Envoyer `class` uniquement si l'instance cible l'accepte dans son schéma `.strict()`.
             if let Some(ref cls) = wanted_class {
-                if server_tool_accepts_prop(state, inst, "create_agent", "class") {
+                if server_tool_accepts_prop(state, inst, create_tool, "class") {
                     args.insert("class".into(), json!(cls));
                 }
             }
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] create_agent '{name}' sur {inst}"),
+                &format!("[swarm] {create_tool} '{name}' sur {inst}"),
             );
-            match call_and_unwrap(state, inst, "create_agent", Value::Object(args), 25_000) {
+            match call_and_unwrap(state, inst, create_tool, Value::Object(args), 25_000) {
                 Ok((data, elapsed_ms)) => {
                     invalidate_templates_cache(inst);
                     let effective_cls = wanted_class.or_else(|| {
@@ -808,28 +803,27 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(v));
                 }
             }
+            let del_tool = tools::name(state, inst, Tool::DeleteAgent);
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] delete_agent '{name}' sur {inst}"),
+                &format!("[swarm] {del_tool} '{name}' sur {inst}"),
             );
-            let first = call_and_unwrap(
-                state,
-                inst,
-                "delete_agent",
-                Value::Object(args.clone()),
-                15_000,
-            );
+            let first = call_and_unwrap(state, inst, del_tool, Value::Object(args.clone()), 15_000);
             let outcome = match first {
-                Err(ref e) if e.contains("résident") || e.contains("agent_stop") => {
-                    let _ = call_and_unwrap(
-                        state,
-                        inst,
-                        "agent_stop",
-                        Value::Object(args.clone()),
-                        15_000,
-                    );
-                    call_and_unwrap(state, inst, "delete_agent", Value::Object(args), 15_000)
+                Err(ref e)
+                    if e.contains("résident")
+                        || e.contains(tools::AGENT_RESIDENT)
+                        || e.contains(tools::AGENT_STOP) =>
+                {
+                    let stop_tool = tools::name(state, inst, Tool::ResidentStop);
+                    let mut stop_args = args.clone();
+                    if stop_tool == tools::AGENT_RESIDENT {
+                        stop_args.insert("action".into(), json!("stop"));
+                    }
+                    let _ =
+                        call_and_unwrap(state, inst, stop_tool, Value::Object(stop_args), 15_000);
+                    call_and_unwrap(state, inst, del_tool, Value::Object(args), 15_000)
                 }
                 other => other,
             };
@@ -879,20 +873,18 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(name) = req_str(req, "name") else {
                 return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
             };
+            let cfg_tool = tools::name(state, inst, Tool::ConfigGet);
             let mut args = Map::new();
+            if cfg_tool == tools::AGENT_CONFIG {
+                args.insert("action".into(), json!("get"));
+            }
             args.insert("name".into(), json!(name));
             for k in ["runner", "config"] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
             }
-            match call_and_unwrap(
-                state,
-                inst,
-                "get_agent_configs",
-                Value::Object(args),
-                10_000,
-            ) {
+            match call_and_unwrap(state, inst, cfg_tool, Value::Object(args), 10_000) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -907,16 +899,29 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(name) = req_str(req, "name") else {
                 return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
             };
+            let cfg_tool = tools::name(state, inst, Tool::ConfigSet);
             let mut args = Map::new();
+            if cfg_tool == tools::AGENT_CONFIG {
+                args.insert("action".into(), json!("set"));
+            }
             args.insert("name".into(), json!(name));
-            for k in ["runner", "model", "prompt", "file", "content", "config"] {
-                if let Some(v) = req.get(k).and_then(Value::as_str) {
+            for k in ["runner", "model", "prompt", "file", "config"] {
+                if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
             }
+            if let Some(v) = req.get("content").and_then(Value::as_str) {
+                args.insert("content".into(), json!(v));
+            }
+            if args.contains_key("file") != args.contains_key("content") {
+                return Some(json!({
+                    "ok": false,
+                    "error": "file et content doivent être fournis ensemble"
+                }));
+            }
             let class_arg = req.get("class").and_then(Value::as_str);
             if let Some(cls) = class_arg {
-                if server_tool_accepts_prop(state, inst, "update_agent_config", "class") {
+                if server_tool_accepts_prop(state, inst, cfg_tool, "class") {
                     args.insert("class".into(), json!(cls));
                 }
             }
@@ -929,15 +934,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] update_agent_config '{name}' sur {inst}"),
+                &format!("[swarm] {cfg_tool} '{name}' sur {inst}"),
             );
-            match call_and_unwrap(
-                state,
-                inst,
-                "update_agent_config",
-                Value::Object(args),
-                15_000,
-            ) {
+            match call_and_unwrap(state, inst, cfg_tool, Value::Object(args), 15_000) {
                 Ok((data, elapsed_ms)) => {
                     if let Some(cls) = class_arg {
                         let trimmed = cls.trim();
@@ -960,7 +959,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(name) = req_str(req, "name") else {
                 return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
             };
+            let res_tool = tools::name(state, inst, Tool::ResidentStart);
             let mut args = Map::new();
+            if res_tool == tools::AGENT_RESIDENT {
+                args.insert("action".into(), json!("start"));
+            }
             args.insert("name".into(), json!(name));
             for k in ["runner", "config"] {
                 if let Some(v) = req_str(req, k) {
@@ -970,9 +973,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] agent_start '{name}' sur {inst}"),
+                &format!("[swarm] {res_tool} start '{name}' sur {inst}"),
             );
-            match call_and_unwrap(state, inst, "agent_start", Value::Object(args), 20_000) {
+            match call_and_unwrap(state, inst, res_tool, Value::Object(args), 20_000) {
                 Ok((data, elapsed_ms)) => {
                     let saved_cls = snapshot_swarm_classes(state)
                         .get(&agent_class_key(name))
@@ -1009,7 +1012,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(name) = req_str(req, "name") else {
                 return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
             };
+            let res_tool = tools::name(state, inst, Tool::ResidentStop);
             let mut args = Map::new();
+            if res_tool == tools::AGENT_RESIDENT {
+                args.insert("action".into(), json!("stop"));
+            }
             args.insert("name".into(), json!(name));
             for k in ["runner", "config"] {
                 if let Some(v) = req_str(req, k) {
@@ -1019,9 +1026,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] agent_stop '{name}' sur {inst}"),
+                &format!("[swarm] {res_tool} stop '{name}' sur {inst}"),
             );
-            match call_and_unwrap(state, inst, "agent_stop", Value::Object(args), 15_000) {
+            match call_and_unwrap(state, inst, res_tool, Value::Object(args), 15_000) {
                 Ok((data, elapsed_ms)) => {
                     let matching_ids: Vec<String> = {
                         let servers = lockv(&state.servers);
@@ -1057,7 +1064,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(sid) = req_str(req, "server_id") else {
                 return Some(json!({"ok": false, "error": "server_id manquant"}));
             };
-            match call_and_unwrap(state, sid, "status", json!({}), 5_000) {
+            match call_and_unwrap(state, sid, tools::RES_STATUS, json!({}), 5_000) {
                 Ok((data, elapsed_ms)) => {
                     let swarm_class = extract_swarm_class(&data);
                     set_swarm_class(state, sid, swarm_class.as_deref());
@@ -1085,7 +1092,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 "info",
                 &format!("[swarm] resident stop sur {sid} (clearQueue={clear})"),
             );
-            match call_and_unwrap(state, sid, "stop", json!({"clearQueue": clear}), 10_000) {
+            match call_and_unwrap(
+                state,
+                sid,
+                tools::RES_STOP,
+                json!({"clearQueue": clear}),
+                10_000,
+            ) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1137,8 +1150,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let http_timeout = req_timeout.saturating_add(15_000).clamp(30_000, 615_000);
             std::thread::spawn(move || {
                 let t0 = Instant::now();
-                let res = call_and_unwrap(&st, &sid, "ask", Value::Object(args), http_timeout)
-                    .map(|(v, _)| v);
+                let res =
+                    call_and_unwrap(&st, &sid, tools::RES_ASK, Value::Object(args), http_timeout)
+                        .map(|(v, _)| v);
                 jobs::finish_job(&st, &jid, t0.elapsed().as_millis() as u64, res);
             });
             json!({"ok": true, "job_id": job_id})
@@ -1194,13 +1208,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 .unwrap_or(180_000)
                 .clamp(5_000, 600_000);
 
+            let run_tool = tools::name(state, &inst, Tool::RunAgent);
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] run_agent ({runner}, bg={background}) sur {inst}"),
+                &format!("[swarm] {run_tool} ({runner}, bg={background}) sur {inst}"),
             );
             if background {
-                match call_and_unwrap(state, &inst, "run_agent", Value::Object(args), 20_000) {
+                match call_and_unwrap(state, &inst, run_tool, Value::Object(args), 20_000) {
                     Ok((data, elapsed_ms)) => {
                         json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                     }
@@ -1215,7 +1230,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 std::thread::spawn(move || {
                     let t0 = Instant::now();
                     let res =
-                        call_and_unwrap(&st, &inst, "run_agent", Value::Object(args), http_timeout)
+                        call_and_unwrap(&st, &inst, run_tool, Value::Object(args), http_timeout)
                             .map(|(v, _)| v);
                     jobs::finish_job(&st, &jid, t0.elapsed().as_millis() as u64, res);
                 });
@@ -1227,24 +1242,38 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(inst) = req_str(req, "instance_id").map(ToOwned::to_owned) else {
                 return Some(json!({"ok": false, "error": "instance_id manquant"}));
             };
-            let Some(agents) = req.get("agents").and_then(Value::as_array).cloned() else {
-                return Some(json!({"ok": false, "error": "agents (tableau) manquant"}));
+            let Some(raw_tasks) = req
+                .get("tasks")
+                .or_else(|| req.get("agents"))
+                .and_then(Value::as_array)
+                .cloned()
+            else {
+                return Some(json!({"ok": false, "error": "tasks (tableau) manquant"}));
             };
-            if agents.is_empty() || agents.len() > 10 {
+            if raw_tasks.is_empty() || raw_tasks.len() > 10 {
                 return Some(
-                    json!({"ok": false, "error": "agents doit contenir entre 1 et 10 tâches"}),
+                    json!({"ok": false, "error": "tasks doit contenir entre 1 et 10 tâches"}),
                 );
             }
-            let clean_agents = match sanitize_parallel_agents(&agents) {
+            let par_tool = tools::name(state, &inst, Tool::RunParallel);
+            let is_v030 = par_tool == tools::RUN_AGENT;
+            let clean_tasks = match sanitize_parallel_tasks(&raw_tasks, is_v030) {
                 Ok(v) => v,
                 Err(e) => return Some(json!({"ok": false, "error": e})),
             };
             let wait_all = req.get("waitAll").and_then(Value::as_bool).unwrap_or(true);
-            let count = clean_agents.len();
-            let args = json!({
-                "agents": clean_agents,
-                "waitAll": wait_all,
-            });
+            let count = clean_tasks.len();
+            let args = if is_v030 {
+                json!({
+                    "tasks": clean_tasks,
+                    "waitAll": wait_all,
+                })
+            } else {
+                json!({
+                    "agents": clean_tasks,
+                    "waitAll": wait_all,
+                })
+            };
             let job_id = jobs::start_job(
                 state,
                 "run_parallel",
@@ -1255,14 +1284,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             manage::add_log(
                 state,
                 "info",
-                &format!("[swarm] run_agents_parallel ({count}) sur {inst} ({job_id})"),
+                &format!("[swarm] {par_tool} ({count}) sur {inst} ({job_id})"),
             );
             let st = Arc::clone(state);
             let jid = job_id.clone();
             std::thread::spawn(move || {
                 let t0 = Instant::now();
-                let res = call_and_unwrap(&st, &inst, "run_agents_parallel", args, 300_000)
-                    .map(|(v, _)| v);
+                let res = call_and_unwrap(&st, &inst, par_tool, args, 300_000).map(|(v, _)| v);
                 jobs::finish_job(&st, &jid, t0.elapsed().as_millis() as u64, res);
             });
             json!({"ok": true, "job_id": job_id})
@@ -1304,7 +1332,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             } else {
                 15_000
             };
-            let ctrl_tool = resolve_control_tool(state, inst);
+            let ctrl_tool = tools::name(state, inst, Tool::Control);
             match call_and_unwrap(state, inst, ctrl_tool, Value::Object(args), rpc_timeout) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
@@ -1406,7 +1434,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if let Some(before) = req.get("before").and_then(Value::as_u64) {
                 args.insert("before".into(), json!(before));
             }
-            match call_and_unwrap(state, sid, "history", Value::Object(args), 8_000) {
+            match call_and_unwrap(state, sid, tools::RES_HISTORY, Value::Object(args), 8_000) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1422,7 +1450,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if let Some(tail) = req.get("tail").and_then(Value::as_u64) {
                 args.insert("tail".into(), json!(tail.clamp(1, 65_536)));
             }
-            match call_and_unwrap(state, sid, "logs", Value::Object(args), 8_000) {
+            match call_and_unwrap(state, sid, tools::RES_LOGS, Value::Object(args), 8_000) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1453,7 +1481,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 "info",
                 &format!("[swarm] resident session '{op}' sur {sid}"),
             );
-            match call_and_unwrap(state, sid, "session", Value::Object(args), 8_000) {
+            match call_and_unwrap(state, sid, tools::RES_SESSION, Value::Object(args), 8_000) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1465,10 +1493,10 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(sid) = req_str(req, "server_id") else {
                 return Some(json!({"ok": false, "error": "server_id manquant"}));
             };
-            match call_and_unwrap(state, sid, "config", json!({}), 8_000) {
+            match call_and_unwrap(state, sid, tools::RES_CONFIG, json!({}), 8_000) {
                 Ok((data, elapsed_ms)) => {
                     // Normalise `files: [{name, content}]` (outil résident `config`)
-                    // au même format `{ name, runner, files: { ... } }` que `get_agent_configs`.
+                    // au même format `{ name, runner, files: { ... } }` que la config d'instance.
                     let mut files_map = Map::new();
                     if let Some(arr) = data.get("files").and_then(Value::as_array) {
                         for item in arr {
@@ -1555,17 +1583,16 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         })
                     });
                 if let Some(ref iid) = inst_id {
-                    if server_tool_accepts_prop(state, iid, "update_agent_config", "class") {
-                        let _ = call_and_unwrap(
-                            state,
-                            iid,
-                            "update_agent_config",
-                            json!({
-                                "name": ag_name,
-                                "class": valid.as_deref().unwrap_or("auto"),
-                            }),
-                            8_000,
-                        );
+                    let cfg_tool = tools::name(state, iid, Tool::ConfigSet);
+                    if server_tool_accepts_prop(state, iid, cfg_tool, "class") {
+                        let mut cfg_args = json!({
+                            "name": ag_name,
+                            "class": valid.as_deref().unwrap_or("auto"),
+                        });
+                        if cfg_tool == tools::AGENT_CONFIG {
+                            cfg_args["action"] = json!("set");
+                        }
+                        let _ = call_and_unwrap(state, iid, cfg_tool, cfg_args, 8_000);
                     }
                 }
             }
@@ -1577,13 +1604,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 return Some(json!({"ok": false, "error": "instance_id manquant"}));
             };
             if let Some(cfg) = req_str(req, "config") {
-                match call_and_unwrap(
-                    state,
-                    inst,
-                    "list_templates",
-                    json!({"config": cfg}),
-                    10_000,
-                ) {
+                let tpl_tool = tools::name(state, inst, Tool::Templates);
+                let tpl_args = if tpl_tool == tools::LIST_AGENTS {
+                    json!({"templates": true, "config": cfg})
+                } else {
+                    json!({"config": cfg})
+                };
+                match call_and_unwrap(state, inst, tpl_tool, tpl_args, 10_000) {
                     Ok((data, elapsed_ms)) => {
                         json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                     }
@@ -1624,7 +1651,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 }
                 args.insert("scope".into(), json!(scope));
             }
-            match call_and_unwrap(state, sid, "memory_search", Value::Object(args), 8_000) {
+            match call_and_unwrap(
+                state,
+                sid,
+                tools::RES_MEMORY_SEARCH,
+                Value::Object(args),
+                8_000,
+            ) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1655,7 +1688,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 }
             }
             manage::add_log(state, "info", &format!("[swarm] memory_store sur {sid}"));
-            match call_and_unwrap(state, sid, "memory_store", Value::Object(args), 8_000) {
+            match call_and_unwrap(
+                state,
+                sid,
+                tools::RES_MEMORY_STORE,
+                Value::Object(args),
+                8_000,
+            ) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1671,7 +1710,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 return Some(json!({"ok": false, "error": "id du souvenir manquant"}));
             };
             manage::add_log(state, "info", &format!("[swarm] memory_forget sur {sid}"));
-            match call_and_unwrap(state, sid, "memory_forget", json!({"id": id}), 8_000) {
+            match call_and_unwrap(
+                state,
+                sid,
+                tools::RES_MEMORY_FORGET,
+                json!({"id": id}),
+                8_000,
+            ) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1688,7 +1733,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 "info",
                 &format!("[swarm] resident reload (.env) sur {sid}"),
             );
-            match call_and_unwrap(state, sid, "reload", json!({}), 8_000) {
+            match call_and_unwrap(state, sid, tools::RES_RELOAD, json!({}), 8_000) {
                 Ok((data, elapsed_ms)) => {
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
                 }
@@ -1701,8 +1746,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
     Some(out)
 }
 
-fn sanitize_parallel_agents(raw: &[Value]) -> Result<Vec<Value>, String> {
-    const ALLOWED: &[&str] = &[
+fn sanitize_parallel_tasks(
+    raw: &[Value],
+    allow_archetype_verify: bool,
+) -> Result<Vec<Value>, String> {
+    const COMMON_ALLOWED: &[&str] = &[
         "agentName",
         "autoResume",
         "config",
@@ -1732,7 +1780,7 @@ fn sanitize_parallel_agents(raw: &[Value]) -> Result<Vec<Value>, String> {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| format!("tâche #{}: prompt manquant", idx + 1))?;
         let mut clean = Map::new();
-        for &k in ALLOWED {
+        for &k in COMMON_ALLOWED {
             if let Some(v) = obj.get(k) {
                 if !v.is_null() {
                     if let Some(s) = v.as_str() {
@@ -1744,6 +1792,19 @@ fn sanitize_parallel_agents(raw: &[Value]) -> Result<Vec<Value>, String> {
                         clean.insert(k.to_string(), v.clone());
                     }
                 }
+            }
+        }
+        if allow_archetype_verify {
+            if let Some(arch) = obj
+                .get("archetype")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                clean.insert("archetype".into(), json!(arch));
+            }
+            if let Some(ver) = obj.get("verify").and_then(Value::as_bool) {
+                clean.insert("verify".into(), json!(ver));
             }
         }
         clean.insert("runner".into(), json!(runner));
@@ -1928,23 +1989,63 @@ mod tests {
         let snap2 = snapshot_swarm_classes(&state);
         assert_eq!(resolve_server_swarm_class(&res, &snap2), Some("verifier"));
 
-        assert_eq!(resolve_control_tool(&state, "inst-1"), "agent_control");
+        assert_eq!(
+            tools::name(&state, "inst-1", Tool::Control),
+            tools::AGENT_CONTROL
+        );
         let mut inst2 = mk_server(
             "inst-merged",
-            "Swarm Control Merged",
+            "Swarm Control 0.3.0",
             Transport::Http {
                 host: None,
                 port: 23082,
                 path: "/mcp".into(),
             },
         );
-        inst2.tools.push(ToolInfo {
-            name: "run_control".into(),
-            desc: String::new(),
-            input_schema: None,
-        });
+        for t in [
+            tools::CREATE_AGENT,
+            tools::DELETE_AGENT,
+            tools::LIST_AGENTS,
+            tools::RUN_AGENT,
+            tools::AGENT_RESIDENT,
+            tools::AGENT_CONFIG,
+            tools::RUN_CONTROL,
+        ] {
+            inst2.tools.push(ToolInfo {
+                name: t.into(),
+                desc: String::new(),
+                input_schema: None,
+            });
+        }
         lockv(&state.servers).push(inst2);
-        assert_eq!(resolve_control_tool(&state, "inst-merged"), "run_control");
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::Control),
+            tools::RUN_CONTROL
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::ResidentStart),
+            tools::AGENT_RESIDENT
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::ResidentStop),
+            tools::AGENT_RESIDENT
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::ConfigGet),
+            tools::AGENT_CONFIG
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::ConfigSet),
+            tools::AGENT_CONFIG
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::Templates),
+            tools::LIST_AGENTS
+        );
+        assert_eq!(
+            tools::name(&state, "inst-merged", Tool::RunParallel),
+            tools::RUN_AGENT
+        );
     }
 
     #[test]
@@ -2028,6 +2129,14 @@ mod tests {
                 json!({"instance_id": "x", "runner": "claude"}),
             ),
             ("swarm_run_parallel", json!({"instance_id": "x"})),
+            (
+                "swarm_update_config",
+                json!({"instance_id": "x", "name": "alice", "file": "prompt.md"}),
+            ),
+            (
+                "swarm_update_config",
+                json!({"instance_id": "x", "name": "alice", "content": "bonjour"}),
+            ),
             ("swarm_resident_memory_store", json!({"server_id": "x"})),
         ] {
             let res = handle_swarm_action(&state, action, &payload).expect("action gérée");
@@ -2036,27 +2145,39 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_parallel_agents_filtre_cles_et_valide_requis() {
-        let cleaned = sanitize_parallel_agents(&[json!({
+    fn sanitize_parallel_tasks_filtre_cles_et_gere_v02_vs_v03() {
+        let raw = [json!({
             "runner": "hermes",
             "prompt": "  analyse BTC  ",
             "agentName": "trader",
             "model": "glm-5.3",
             "taskId": "t-1",
             "archetype": "trading",
+            "verify": true,
             "unknownExtra": 123
-        })])
-        .expect("tâche parallèle valide");
-        assert_eq!(cleaned.len(), 1);
-        assert_eq!(cleaned[0]["runner"], "hermes");
-        assert_eq!(cleaned[0]["prompt"], "analyse BTC");
-        assert_eq!(cleaned[0]["agentName"], "trader");
-        assert_eq!(cleaned[0]["model"], "glm-5.3");
-        assert_eq!(cleaned[0]["taskId"], "t-1");
-        assert!(cleaned[0].get("archetype").is_none());
-        assert!(cleaned[0].get("unknownExtra").is_none());
+        })];
 
-        assert!(sanitize_parallel_agents(&[json!({"runner": "claude", "prompt": "   "})]).is_err());
-        assert!(sanitize_parallel_agents(&[json!({"prompt": "ok"})]).is_err());
+        // Mode 0.2.x (run_agents_parallel) : archetype et verify filtrés
+        let cleaned_legacy = sanitize_parallel_tasks(&raw, false).expect("tâche 0.2.x valide");
+        assert_eq!(cleaned_legacy.len(), 1);
+        assert_eq!(cleaned_legacy[0]["runner"], "hermes");
+        assert_eq!(cleaned_legacy[0]["prompt"], "analyse BTC");
+        assert_eq!(cleaned_legacy[0]["agentName"], "trader");
+        assert_eq!(cleaned_legacy[0]["model"], "glm-5.3");
+        assert_eq!(cleaned_legacy[0]["taskId"], "t-1");
+        assert!(cleaned_legacy[0].get("archetype").is_none());
+        assert!(cleaned_legacy[0].get("verify").is_none());
+        assert!(cleaned_legacy[0].get("unknownExtra").is_none());
+
+        // Mode 0.3.0 (run_agent {tasks}) : archetype et verify conservés
+        let cleaned_v030 = sanitize_parallel_tasks(&raw, true).expect("tâche 0.3.0 valide");
+        assert_eq!(cleaned_v030[0]["archetype"], "trading");
+        assert_eq!(cleaned_v030[0]["verify"], true);
+        assert!(cleaned_v030[0].get("unknownExtra").is_none());
+
+        assert!(
+            sanitize_parallel_tasks(&[json!({"runner": "claude", "prompt": "   "})], true).is_err()
+        );
+        assert!(sanitize_parallel_tasks(&[json!({"prompt": "ok"})], true).is_err());
     }
 }
