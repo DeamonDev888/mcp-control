@@ -1199,9 +1199,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
         Some("state") => cmd_state(),
-        Some("action") if args.get(1).map(String::as_str) == Some("--stdin") => {
-            cmd_action_stdin()
-        }
+        Some("action") if args.get(1).map(String::as_str) == Some("--stdin") => cmd_action_stdin(),
         Some("action") => {
             eprintln!("auth action : --stdin requis");
             2

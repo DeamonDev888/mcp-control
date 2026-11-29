@@ -2645,7 +2645,10 @@ pub fn probe_mcp_any_path(port: u16, timeout_ms: u64) -> Option<(&'static str, M
 /// Variante de `probe_mcp_any_path` qui sonde aussi HTTPS (TLS 1.3) sur `/mcp/` et
 /// `/mcp` lorsque le port est ouvert mais qu'aucun serveur HTTP en clair n'a répondu
 /// (ex. Obsidian « Local REST API with MCP » sur 27124). Retourne `(path, tls, probe)`.
-pub fn probe_mcp_any_path_tls(port: u16, timeout_ms: u64) -> Option<(&'static str, bool, McpProbe)> {
+pub fn probe_mcp_any_path_tls(
+    port: u16,
+    timeout_ms: u64,
+) -> Option<(&'static str, bool, McpProbe)> {
     if let Some((path, p)) = probe_mcp_any_path(port, timeout_ms) {
         return Some((path, false, p));
     }
@@ -3123,10 +3126,7 @@ fn ssh_custom_header_flags(headers: &[(String, String)]) -> String {
     for (k, v) in headers {
         let kn = k.trim();
         let vn = v.trim();
-        if kn.is_empty()
-            || kn.contains(['\r', '\n', '\0'])
-            || vn.contains(['\r', '\n', '\0'])
-        {
+        if kn.is_empty() || kn.contains(['\r', '\n', '\0']) || vn.contains(['\r', '\n', '\0']) {
             continue;
         }
         if let Ok(q) = posix_shell_quote(&format!("{kn}: {vn}")) {

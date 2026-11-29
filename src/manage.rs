@@ -24,7 +24,6 @@ pub(crate) use store::*;
 
 // obsidian : découverte native des coffres & gestion du plugin MCP officiel.
 mod obsidian;
-pub(crate) use obsidian::*;
 
 /// Porté de mcp-doc.ts : accepte {"mcpServers": {...}}, {"mcp_servers": {...}}
 /// ou une map brute name → entry. Retourne (nom, entry).

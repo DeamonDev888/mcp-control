@@ -1691,7 +1691,9 @@ pub fn scan_listening(state: &Arc<AppState>) {
     // au lieu d'un thread par port en écoute). Chaque port est sondé sur les
     // chemins MCP usuels (/mcp, /, /api/mcp).
     const SCAN_LISTENING_WORKERS: usize = 16;
-    let results: Vec<(u16, Option<(&'static str, bool, probe::McpProbe)>)> = if candidates.is_empty() {
+    /// Résultat de sonde d'un port en écoute : chemin MCP trouvé, TLS ou non, détail de la sonde.
+    type ListeningProbe = (&'static str, bool, probe::McpProbe);
+    let results: Vec<(u16, Option<ListeningProbe>)> = if candidates.is_empty() {
         Vec::new()
     } else {
         probe::begin_port_owner_cycle();

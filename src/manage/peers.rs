@@ -799,7 +799,10 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
     };
 
     let mut st = get_ssh_status(state, ip_trim);
-    if !st.as_ref().is_some_and(|s| s.cli_running && s.cli_path.is_some()) {
+    if !st
+        .as_ref()
+        .is_some_and(|s| s.cli_running && s.cli_path.is_some())
+    {
         let boot = ssh_bootstrap(state, &host_cfg, true);
         if boot.get("ok").and_then(Value::as_bool) != Some(true) {
             return boot;
@@ -823,7 +826,8 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
     }
     let payload = forwarded.to_string();
     let target = probe::SshTarget::from_host(&host_cfg);
-    let mut rep = match probe::ssh_run_remote_cli_action(&target, os, cli_path, payload.as_bytes()) {
+    let mut rep = match probe::ssh_run_remote_cli_action(&target, os, cli_path, payload.as_bytes())
+    {
         Ok(v) => v,
         Err(e) => return json!({"ok": false, "error": e}),
     };
@@ -835,7 +839,10 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
         }
     }
 
-    let action_name = forwarded.get("action").and_then(Value::as_str).unwrap_or("");
+    let action_name = forwarded
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let is_mutating = matches!(
         action_name,
         "install_store"

@@ -587,16 +587,28 @@ fn remote_target_host(req: &Value) -> Option<String> {
     }
 }
 
-fn upsert_obsidian_store_server(
-    state: &Arc<AppState>,
-    label: &str,
+/// Point de terminaison HTTP(S) du serveur MCP du plugin Obsidian.
+struct ObsidianEndpoint {
     host: String,
     port: u16,
     path: String,
     tls: bool,
     headers: Vec<(String, String)>,
+}
+
+fn upsert_obsidian_store_server(
+    state: &Arc<AppState>,
+    label: &str,
+    endpoint: ObsidianEndpoint,
     version: Option<String>,
 ) -> Result<(bool, String), String> {
+    let ObsidianEndpoint {
+        host,
+        port,
+        path,
+        tls,
+        headers,
+    } = endpoint;
     let id = "store-obsidian".to_string();
     let (updated, prev_server) = {
         let mut servers = lockv(&state.servers);
@@ -715,11 +727,13 @@ fn install_obsidian_plugin_action(state: &Arc<AppState>, req: &Value, label: &st
         match upsert_obsidian_store_server(
             state,
             label,
-            "127.0.0.1".to_string(),
-            installed.port,
-            super::obsidian::OBSIDIAN_MCP_PATH.to_string(),
-            installed.tls,
-            headers,
+            ObsidianEndpoint {
+                host: "127.0.0.1".to_string(),
+                port: installed.port,
+                path: super::obsidian::OBSIDIAN_MCP_PATH.to_string(),
+                tls: installed.tls,
+                headers,
+            },
             Some(installed.version.clone()),
         ) {
             Ok(v) => v,
@@ -3184,11 +3198,13 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         let (updated, st) = match upsert_obsidian_store_server(
                             state,
                             it.name,
-                            host,
-                            port,
-                            path,
-                            tls,
-                            headers,
+                            ObsidianEndpoint {
+                                host,
+                                port,
+                                path,
+                                tls,
+                                headers,
+                            },
                             initial_version.clone(),
                         ) {
                             Ok(v) => v,
@@ -3532,10 +3548,9 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                 if it.id == "obsidian" {
                     let (_, vaults) = super::obsidian::discover_local_vaults(true);
                     if let Some(v) = vaults.iter().find(|v| v.plugin_installed) {
-                        if let Ok(inst) = super::obsidian::install_obsidian_plugin_in_vault(
-                            &v.path,
-                            None,
-                        ) {
+                        if let Ok(inst) =
+                            super::obsidian::install_obsidian_plugin_in_vault(&v.path, None)
+                        {
                             target_ver = Some(inst.version);
                         }
                     }

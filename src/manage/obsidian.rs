@@ -100,7 +100,11 @@ fn obsidian_json_candidates() -> Vec<PathBuf> {
         #[cfg(windows)]
         {
             if let Ok(appdata) = std::env::var("APPDATA") {
-                out.push(PathBuf::from(appdata).join("obsidian").join("obsidian.json"));
+                out.push(
+                    PathBuf::from(appdata)
+                        .join("obsidian")
+                        .join("obsidian.json"),
+                );
             }
         }
         #[cfg(target_os = "macos")]
@@ -125,9 +129,7 @@ fn obsidian_json_candidates() -> Vec<PathBuf> {
             if let Ok(home) = std::env::var("HOME") {
                 let h = PathBuf::from(home);
                 out.push(h.join(".config").join("obsidian").join("obsidian.json"));
-                out.push(
-                    h.join(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"),
-                );
+                out.push(h.join(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"));
             }
         }
         out
@@ -173,10 +175,7 @@ pub(crate) fn inspect_vault_dir(
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.as_array().cloned())
-        .map(|arr| {
-            arr.iter()
-                .any(|x| x.as_str() == Some(OBSIDIAN_PLUGIN_ID))
-        })
+        .map(|arr| arr.iter().any(|x| x.as_str() == Some(OBSIDIAN_PLUGIN_ID)))
         .unwrap_or(false);
 
     let data_json: Option<Value> = std::fs::read_to_string(&data_path)
@@ -375,8 +374,8 @@ pub(crate) fn finalize_obsidian_vault_config(
     let plugin_dir = obs_dir.join("plugins").join(OBSIDIAN_PLUGIN_ID);
     let manifest_raw = std::fs::read_to_string(plugin_dir.join("manifest.json"))
         .map_err(|e| format!("manifest.json introuvable après installation : {e}"))?;
-    let manifest_val: Value = serde_json::from_str(&manifest_raw)
-        .map_err(|e| format!("manifest.json invalide : {e}"))?;
+    let manifest_val: Value =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("manifest.json invalide : {e}"))?;
     if manifest_val.get("id").and_then(Value::as_str) != Some(OBSIDIAN_PLUGIN_ID) {
         return Err("manifest.json ne correspond pas à obsidian-local-rest-api".to_string());
     }
@@ -482,7 +481,8 @@ pub(crate) fn finalize_obsidian_vault_config(
         let content = serde_json::to_string_pretty(&Value::Object(data_obj))
             .map_err(|e| format!("sérialisation data.json : {e}"))?;
         write_atomic_bytes(&data_path, content.as_bytes())?;
-        super::config::restrict_permissions(&data_path.to_string_lossy());
+        // Meilleur effort, comme config.rs / cache.rs / log.rs : l'écriture a déjà réussi.
+        let _ = super::config::restrict_permissions(&data_path.to_string_lossy());
     }
 
     let (eff_port, tls) = if enable_insecure && insecure_port > 0 {
@@ -536,9 +536,7 @@ pub(crate) fn install_obsidian_plugin_in_vault(
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(required))
             .ok_or_else(|| {
-                format!(
-                    "actif « {required} » absent de la release {tag} de {OBSIDIAN_PLUGIN_REPO}"
-                )
+                format!("actif « {required} » absent de la release {tag} de {OBSIDIAN_PLUGIN_REPO}")
             })?;
         super::store::download_release_asset_verified(
             asset,
@@ -575,7 +573,10 @@ pub(crate) fn sync_native_obsidian(state: &Arc<AppState>) -> bool {
         return false;
     }
     let (_, vaults) = discover_local_vaults(true);
-    let Some(vault) = vaults.into_iter().find(|v| v.has_api_key && v.port_listening) else {
+    let Some(vault) = vaults
+        .into_iter()
+        .find(|v| v.has_api_key && v.port_listening)
+    else {
         return false;
     };
     let Some(api_key) = vault.api_key().map(str::to_string) else {

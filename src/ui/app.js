@@ -6462,6 +6462,7 @@ const ACT = {
   'store-reset-filters': () => resetStoreFilters(),
   'store-sort': () => renderStoreItems(),
   'store-hide-inst': () => toggleHideInst(),
+  'store-machine': () => setStoreTargetHost(),
   'store-check-versions': el => checkStoreVersions(el),
   'open-store-update': (el, ev) => { if (ev) ev.stopPropagation(); openStoreToUpdate(el.dataset.storeId); },
   'update-store': el => updateStore(el.dataset.id, el),
