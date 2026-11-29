@@ -2429,4 +2429,60 @@ mod tests {
             "renderSwarmDetailChat() doit cibler explicitement `res:<id>` sans écraser swarmSelectedInst"
         );
     }
+
+    /// swarm-control 0.4.0 : `runner` de `run_agent` est une chaîne libre (natifs,
+    /// 7 génériques intégrés, `runners/<nom>.json`). Champs libres avec suggestions
+    /// pour run_agent et les tâches du lot ; création d'agent limitée aux natifs.
+    #[test]
+    fn swarm_ui_runner_generique_champ_libre_et_creation_native() {
+        // Suggestions : 3 natifs + 7 intégrés, rien d'autre (aucune requête inventée).
+        let natifs = "['claude', 'hermes', 'antigravity']";
+        let generiques = "['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot']";
+        assert!(SWARM_JS.contains(natifs) && SWARM_JS.contains(generiques));
+        assert!(SWARM_JS.contains("const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;"));
+        let dl = fn_body(SWARM_JS, "swarmRunnerDatalist");
+        assert!(dl.contains("<datalist id=\"swRunnerList\">"));
+        assert!(fn_body(SWARM_JS, "swarmRunnerInput").contains("list=\"swRunnerList\""));
+
+        // Plus aucune liste figée claude · hermes · antigravity pour run_agent / lot.
+        let runs = fn_body(SWARM_JS, "renderSwarmRunsTab");
+        let console = fn_body(SWARM_JS, "renderSwarmConsoleTab");
+        for (nom, body) in [
+            ("renderSwarmRunsTab", &runs),
+            ("renderSwarmConsoleTab", &console),
+        ] {
+            assert!(
+                !body.contains("<option value=\"antigravity\""),
+                "{nom}() ne doit plus figer la liste des runners"
+            );
+        }
+        assert!(runs.contains("swarmRunnerDatalist()"));
+        assert!(runs.contains("swarmRunnerInput(`class=\"sw-par-runner\""));
+        assert!(runs.contains("swarmRunnerInput('id=\"swBgRunner\""));
+        assert!(console.contains("swarmRunnerInput('id=\"swAskRunner\""));
+        assert!(console.contains("swarmRunnerDatalist()"));
+
+        // Validation côté client avant tout envoi (lot, arrière-plan, archétype).
+        for fname in ["swarmParRun", "swarmBgRun", "swarmSendAsk"] {
+            assert!(
+                fn_body(SWARM_JS, fname).contains("swarmRunnerError("),
+                "{fname}() doit valider le nom du runner"
+            );
+        }
+        // Le runner saisi n'est plus remplacé en silence par claude.
+        assert!(!fn_body(SWARM_JS, "swarmParRun").contains("t.runner || 'claude'"));
+
+        // Libellés 0.2.x derrière la famille retenue par le résolveur (repli version).
+        let legacy = fn_body(SWARM_JS, "swarmIsLegacyInstance");
+        assert!(
+            legacy.contains("if (inst && inst.tools_family) return inst.tools_family === '0.2.x';")
+        );
+        assert!(legacy.contains("/^0\\.[012](\\.|$)/"));
+
+        // Création d'agent : 3 natifs seulement, et l'UI le dit.
+        let agents_tab = fn_body(SWARM_JS, "renderSwarmAgentsTab");
+        assert!(agents_tab.contains("<select id=\"swNewRunner\">"));
+        assert!(!agents_tab.contains("swRunnerList"));
+        assert!(agents_tab.contains("Cr&eacute;ation limit&eacute;e aux runners natifs"));
+    }
 }

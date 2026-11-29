@@ -37,6 +37,30 @@ let swarmParallelDraft = [
   {runner: 'claude', agentName: '', model: '', prompt: ''},
 ];
 
+// Runners de `run_agent` (swarm-control 0.4.0) : les 3 natifs ont un profil d'agent ;
+// les 7 génériques intégrés et tout `<workspace>/runners/<nom>.json` n'en ont pas.
+// Ces listes ne sont que des suggestions : swarm-control ne publie pas encore les
+// runners qu'il connaît, c'est l'instance qui accepte ou refuse le nom saisi.
+const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity'];
+const SWARM_GENERIC_RUNNERS = ['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot'];
+const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+function swarmRunnerDatalist() {
+  const opts = SWARM_NATIVE_RUNNERS.map(r => `<option value="${esc(r)}">natif</option>`)
+    .concat(SWARM_GENERIC_RUNNERS.map(r => `<option value="${esc(r)}">g&eacute;n&eacute;rique</option>`));
+  return `<datalist id="swRunnerList">${opts.join('')}</datalist>`;
+}
+
+// Même règle que le moteur (`validate_runner_name`) : refuse vide, majuscule, `/`, `..`.
+function swarmRunnerError(runner, where) {
+  if (SWARM_RUNNER_RE.test(runner || '')) return '';
+  return `${where ? where + ' : ' : ''}runner invalide « ${runner || ''} » (attendu [a-z0-9][a-z0-9_-]*, ex. claude, gemini, faux)`;
+}
+
+function swarmRunnerInput(attrs, value) {
+  return `<input ${attrs} list="swRunnerList" value="${esc(value || '')}" placeholder="runner" autocomplete="off" spellcheck="false" title="Natif (claude, hermes, antigravity), g&eacute;n&eacute;rique int&eacute;gr&eacute; ou runners/&lt;nom&gt;.json du workspace">`;
+}
+
 const SWARM_CLASSES = [
   ['coder', 'Coder (d\u00e9veloppement)'],
   ['coordinator', 'Coordinator (orchestration)'],
@@ -1260,6 +1284,7 @@ function renderSwarmAgentsTab(insts, agents) {
         <div class="sw-field"><label for="swNewModel">Mod&egrave;le IA (optionnel)</label><input id="swNewModel" placeholder="ex. sonnet, opus, gemini-2.5-pro"></div>
         <div class="sw-field"><label for="swNewClone">Cloner / Copier env (opt.)</label><input id="swNewClone" placeholder="profil Hermes ou settings.json"></div>
       </div>
+      <div class="sw-tpl-hint"><span>Cr&eacute;ation limit&eacute;e aux runners natifs. Un runner g&eacute;n&eacute;rique (gemini, opencode&hellip; ou <code>runners/&lt;nom&gt;.json</code>) n'a ni profil, ni r&eacute;sidence, ni pairs : lancez-le depuis Console ou Runs.</span></div>
       ${tplHintHtml}
       <div class="sw-field"><label for="swNewPrompt">Prompt syst&egrave;me (<code>prompt.md</code> / <code>SOUL.md</code>)${selTpl ? ' <span class="d-meta-pill">optionnel avec mod&egrave;le</span>' : ''}</label><textarea id="swNewPrompt" placeholder="${selTpl ? 'Laissez vide pour utiliser la persona du mod\u00e8le\u2026' : 'D\u00e9crivez la mission, les outils et les consignes de cet agent\u2026'}"></textarea></div>
       <div class="sw-toolbar">
@@ -1616,7 +1641,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
         <textarea id="swAskPrompt" placeholder="Votre message pour l'agent&hellip;" ${targetOpts.length ? '' : 'disabled'}></textarea>
       </div>
       <div class="sw-toolbar">
-        ${isArchMode ? `<select id="swAskRunner" aria-label="Runner arch&eacute;type"><option value="claude">claude</option><option value="hermes">hermes</option><option value="antigravity">antigravity</option></select><select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
+        ${isArchMode ? `${swarmRunnerDatalist()}${swarmRunnerInput('id="swAskRunner" aria-label="Runner arch&eacute;type"', 'claude')}<select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
         <input id="swAskModel" placeholder="mod&egrave;le (opt.)" ${targetOpts.length ? '' : 'disabled'}>
         ${(isInstMode || isArchMode) ? `<input id="swAskPath" placeholder="workdir path (opt.)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Relire (verifier)</label>` : ''}
         <button type="button" class="primary" data-act="swarm-send-ask" data-target="${esc(swarmConsoleTarget)}" ${targetOpts.length ? '' : 'disabled'}>Envoyer</button>
@@ -1650,7 +1675,10 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
   </div>`;
 }
 
+// Libellés 0.2.x seulement si le moteur a retenu cette famille d'outils (même
+// détection que le résolveur Rust) ; repli sur la version annoncée sinon.
 function swarmIsLegacyInstance(inst) {
+  if (inst && inst.tools_family) return inst.tools_family === '0.2.x';
   const v = inst && inst.version ? String(inst.version).trim() : '';
   return /^0\.[012](\.|$)/.test(v);
 }
@@ -1668,11 +1696,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
   const agentListHtml = `<datalist id="swKnownAgentsList">${agents.map(a => `<option value="${esc(a.name)}"></option>`).join('')}</datalist>`;
 
   const parRows = swarmParallelDraft.map((row, idx) => `<div class="sw-par-row">
-    <select class="sw-par-runner" data-idx="${idx}" aria-label="Runner t&acirc;che ${idx + 1}">
-      <option value="claude"${row.runner==='claude'?' selected':''}>claude</option>
-      <option value="hermes"${row.runner==='hermes'?' selected':''}>hermes</option>
-      <option value="antigravity"${row.runner==='antigravity'?' selected':''}>antigravity</option>
-    </select>
+    ${swarmRunnerInput(`class="sw-par-runner" data-idx="${idx}" aria-label="Runner t&acirc;che ${idx + 1}"`, row.runner)}
     <input class="sw-par-agent" data-idx="${idx}" list="swKnownAgentsList" placeholder="agent (opt.)" value="${esc(row.agentName || '')}">
     <input class="sw-par-model" data-idx="${idx}" placeholder="mod&egrave;le (opt.)" value="${esc(row.model || '')}">
     <input class="sw-par-prompt" data-idx="${idx}" placeholder="Prompt pour la t&acirc;che #${idx + 1}&hellip;" value="${esc(row.prompt || '')}">
@@ -1721,17 +1745,13 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       }).join('')
     : '<div class="sw-empty">Aucune t&acirc;che lanc&eacute;e pendant cette session.</div>';
 
-  return `${agentListHtml}<div class="sw-form">
+  return `${agentListHtml}${swarmRunnerDatalist()}<div class="sw-form">
       <div class="sw-sec-head">
         <h2>Run unitaire en arri&egrave;re-plan (<code>run_agent {background: true}</code>)</h2>
         ${insts.length > 1 ? `<select id="swBgInst" aria-label="Instance run">${instOpts}</select>` : ''}
       </div>
       <div class="sw-par-row">
-        <select id="swBgRunner" aria-label="Runner arri&egrave;re-plan">
-          <option value="claude">claude</option>
-          <option value="hermes">hermes</option>
-          <option value="antigravity">antigravity</option>
-        </select>
+        ${swarmRunnerInput('id="swBgRunner" aria-label="Runner arri&egrave;re-plan"', 'claude')}
         <input id="swBgAgent" list="swKnownAgentsList" placeholder="agent (opt.)">
         <select id="swBgArch" aria-label="Arch&eacute;type arri&egrave;re-plan">
           <option value="">sans arch&eacute;type</option>
@@ -2231,7 +2251,9 @@ async function swarmSendAsk(explicitTarget) {
     }
   } else if (target.startsWith('arch:')) {
     const instId = target.slice(5);
-    const runner = document.getElementById('swAskRunner')?.value || 'claude';
+    const runner = (document.getElementById('swAskRunner')?.value || '').trim();
+    const runnerErr = swarmRunnerError(runner);
+    if (runnerErr) { toast(runnerErr, 'err', 3500); return; }
     const archetype = document.getElementById('swAskArch')?.value || 'explorer';
     const payload = {
       action: 'swarm_run_agent',
@@ -2502,7 +2524,7 @@ function swarmSyncParallelDraftFromDom() {
   const prompts = document.querySelectorAll('.sw-par-prompt');
   if (!runners.length) return;
   swarmParallelDraft = [...runners].map((r, i) => ({
-    runner: r.value || 'claude',
+    runner: r.value.trim(),
     agentName: agents[i] ? agents[i].value.trim() : '',
     model: models[i] ? models[i].value.trim() : '',
     prompt: prompts[i] ? prompts[i].value : '',
@@ -2531,12 +2553,14 @@ async function swarmParRun() {
   const tasks = swarmParallelDraft
     .filter(t => t.prompt && t.prompt.trim())
     .map((t, idx) => {
-      const o = {runner: t.runner || 'claude', prompt: t.prompt.trim(), taskId: 't-' + (idx + 1)};
+      const o = {runner: t.runner, prompt: t.prompt.trim(), taskId: 't-' + (idx + 1)};
       if (t.agentName) o.agentName = t.agentName;
       if (t.model) o.model = t.model;
       return o;
     });
   if (!tasks.length) { toast('Saisissez au moins un prompt', 'err', 2500); return; }
+  const badRunner = tasks.map(t => swarmRunnerError(t.runner, 'Tâche ' + t.taskId)).find(Boolean);
+  if (badRunner) { toast(badRunner, 'err', 3500); return; }
   const waitAll = !!document.getElementById('swParWait')?.checked;
   const j = await postAction({action: 'swarm_run_parallel', instance_id: inst, agents: tasks, waitAll});
   if (j && j.ok) {
@@ -2549,12 +2573,14 @@ async function swarmParRun() {
 async function swarmBgRun() {
   const insts = (swarmData && swarmData.instances) || [];
   const inst = document.getElementById('swBgInst')?.value || swarmSelectedInst || (insts.find(i => i.state === 'UP') || insts[0] || {}).id || '';
-  const runner = document.getElementById('swBgRunner')?.value || 'claude';
+  const runner = (document.getElementById('swBgRunner')?.value || '').trim();
   const agentName = (document.getElementById('swBgAgent')?.value || '').trim();
   const archetype = document.getElementById('swBgArch')?.value || '';
   const pEl = document.getElementById('swBgPrompt');
   const prompt = (pEl && pEl.value || '').trim();
   if (!inst) { toast('Aucune instance Swarm disponible', 'err', 3000); return; }
+  const runnerErr = swarmRunnerError(runner);
+  if (runnerErr) { toast(runnerErr, 'err', 3500); return; }
   if (!prompt) { toast('Prompt requis', 'err', 2200); return; }
   const payload = {action: 'swarm_run_agent', instance_id: inst, runner, prompt, background: true};
   if (agentName) payload.agentName = agentName;

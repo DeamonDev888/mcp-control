@@ -96,6 +96,13 @@ pub fn server_is_v030(s: &Server) -> bool {
         || (list_agents_accepts_templates(s) && !has_any_legacy_only_tool(s))
 }
 
+/// Outil qui liste les résidents d'une instance (`agent_resident {action:"list"}`,
+/// swarm-control 0.3.0+), seulement s'il est annoncé. `None` en 0.2.x : les résidents
+/// se recoupent alors par `list_agents {details:true}` et les serveurs détectés.
+pub fn resident_list_tool(s: &Server) -> Option<&'static str> {
+    has_tool(s, AGENT_RESIDENT).then_some(AGENT_RESIDENT)
+}
+
 /// Indique si l'instance expose un catalogue de modèles (`list_templates` en `0.2.x`
 /// ou `list_agents {templates:true}` en `0.3.0`).
 pub fn supports_templates(s: &Server) -> bool {
@@ -299,6 +306,7 @@ mod tests {
         );
         assert_eq!(resolve_for_server(Some(&s), Tool::ConfigGet), AGENT_CONFIG);
         assert_eq!(resolve_for_server(Some(&s), Tool::ConfigSet), AGENT_CONFIG);
+        assert_eq!(resident_list_tool(&s), Some(AGENT_RESIDENT));
     }
 
     #[test]
@@ -341,6 +349,8 @@ mod tests {
             resolve_for_server(Some(&s), Tool::ConfigSet),
             UPDATE_AGENT_CONFIG
         );
+        // 0.2.x : jamais d'appel agent_resident, recoupement par list_agents.
+        assert_eq!(resident_list_tool(&s), None);
     }
 
     #[test]

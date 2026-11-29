@@ -800,6 +800,9 @@ fn swarm_e2e_v020_templates_memory_reload_run_agent_et_trading_logo() {
     let ov = eng.action(&json!({"action": "swarm_overview"}));
     assert_eq!(ov["ok"], true);
     assert_eq!(ov["instances"][0]["templates"][0]["name"], "trading");
+    // 0.2.x : pas d'agent_resident, les résidents se recoupent par list_agents.
+    assert_eq!(ov["instances"][0]["residents_source"], "list_agents");
+    assert_eq!(ov["instances"][0]["tools_family"], "0.2.x");
     assert_eq!(ov["residents"][0]["has_memory"], true);
     assert_eq!(ov["residents"][0]["has_reload"], true);
     assert_eq!(ov["residents"][0]["status"]["rebuildNeeded"], true);
@@ -1496,6 +1499,19 @@ fn run_v030_full_cycle() -> (Vec<String>, Value) {
     assert_eq!(ov["ok"], true);
     assert_eq!(ov["instances"][0]["templates"][0]["name"], "trading");
     assert_eq!(ov["instances"][0]["runs"][0]["runId"], "run-bg-1");
+    // Résidents 0.3.0+ : agent_resident {action:"list"} fait foi.
+    assert_eq!(ov["instances"][0]["residents_source"], "agent_resident");
+    assert_eq!(ov["instances"][0]["tools_family"], "0.3.0");
+    let trader = ov["instances"][0]["agents"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"] == "trader"))
+        .cloned()
+        .expect("agent trader listé");
+    assert_eq!(
+        trader["resident"]["url"],
+        format!("http://127.0.0.1:{}/mcp", mock_res.port)
+    );
+    assert_eq!(trader["resident"]["instance"], "swarm-control-1");
 
     let tpls = eng.action(&json!({
         "action": "swarm_list_templates",
@@ -1608,6 +1624,65 @@ fn run_v030_full_cycle() -> (Vec<String>, Value) {
         }));
         assert_eq!(ctrl["ok"], true, "run_control op={op} doit réussir");
     }
+
+    // 5 bis. Runner générique (swarm-control 0.4.0) : chaîne libre transmise telle
+    // quelle ; nom invalide refusé par MCP Control avant tout appel ; lot mixte.
+    let gen = eng.action(&json!({
+        "action": "swarm_run_agent",
+        "instance_id": id_admin,
+        "runner": "faux",
+        "agentName": "veille",
+        "prompt": "resume",
+        "background": true
+    }));
+    assert_eq!(gen["ok"], true, "{gen}");
+    assert_eq!(gen["data"]["runner"], "faux");
+    assert_eq!(gen["data"]["agentName"], "veille");
+    let avant = st_arc.lock().unwrap().called_tools.len();
+    for bad in ["Faux", "../faux", "a/b", ""] {
+        let r = eng.action(&json!({
+            "action": "swarm_run_agent",
+            "instance_id": id_admin,
+            "runner": bad,
+            "prompt": "x",
+            "background": true
+        }));
+        assert_eq!(r["ok"], false, "runner {bad:?} doit être refusé");
+    }
+    let r = eng.action(&json!({
+        "action": "swarm_create_agent",
+        "instance_id": id_admin,
+        "name": "veille",
+        "prompt": "p",
+        "runner": "gemini"
+    }));
+    assert_eq!(r["ok"], false);
+    assert_eq!(
+        st_arc.lock().unwrap().called_tools.len(),
+        avant,
+        "aucun appel MCP pour un runner refusé ni pour create_agent générique"
+    );
+    let mixte = eng.action(&json!({
+        "action": "swarm_run_parallel",
+        "instance_id": id_admin,
+        "waitAll": true,
+        "tasks": [
+            {"runner": "claude", "prompt": "a", "taskId": "n1"},
+            {"runner": "gemini", "prompt": "b", "agentName": "veille", "taskId": "g1"}
+        ]
+    }));
+    assert_eq!(mixte["ok"], true, "{mixte}");
+    let mjid = mixte["job_id"].as_str().unwrap().to_string();
+    let mut mjob = Value::Null;
+    for _ in 0..40 {
+        let poll = eng.action(&json!({"action": "swarm_job_status", "job_id": mjid}));
+        if poll["job"]["status"] == "done" {
+            mjob = poll["job"].clone();
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(mjob["result"]["results"][1]["runner"], "gemini");
 
     // 6. Création depuis modèle + suppression d'un résident (delete_agent -> agent_resident stop -> delete_agent)
     let cr = eng.action(&json!({

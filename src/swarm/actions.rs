@@ -340,6 +340,31 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+/// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
+/// (`create_agent`, résidence, pairs injectés).
+pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity"];
+
+/// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
+/// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
+/// (le nom d'un runner du workspace devient un nom de fichier `runners/<nom>.json`).
+/// L'existence du runner n'est pas vérifiée ici : c'est l'instance qui tranche, et
+/// son erreur est relayée telle quelle (instance 0.2.x / 0.3.0 comprise).
+pub(crate) fn validate_runner_name(runner: &str) -> Result<(), String> {
+    let mut chars = runner.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let rest_ok =
+        chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if first_ok && rest_ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "runner invalide « {runner} » : attendu [a-z0-9][a-z0-9_-]* (ex. claude, gemini, faux)"
+        ))
+    }
+}
+
 fn server_url_str(transport: &Transport, bound_host: Option<&str>) -> Option<String> {
     match transport {
         Transport::Http { host, port, path } => {
@@ -386,6 +411,51 @@ fn call_and_unwrap(
     Ok((data, elapsed_ms))
 }
 
+/// Applique la réponse de `agent_resident {action:"list"}` (swarm-control 0.3.0+,
+/// `{count, residents:[{name, runner, class, instance, url}]}`) aux agents de
+/// `list_agents {details:true}` : elle fait foi pour le champ `resident`
+/// (`{instance, url}`, même forme que list_agents) d'un agent de même nom et runner.
+/// Un agent absent de la liste n'est plus résident ; `class` ne comble qu'un manque.
+fn merge_resident_list(agents: &mut [Value], list: &Value) {
+    let Some(residents) = list.get("residents").and_then(Value::as_array) else {
+        return;
+    };
+    for agent in agents.iter_mut() {
+        let Some(obj) = agent.as_object_mut() else {
+            continue;
+        };
+        let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
+        let runner = obj.get("runner").and_then(Value::as_str);
+        let hit = residents.iter().find(|r| {
+            r.get("name").and_then(Value::as_str) == Some(name)
+                && (runner.is_none() || r.get("runner").and_then(Value::as_str) == runner)
+        });
+        match hit {
+            Some(r) => {
+                obj.insert(
+                    "resident".into(),
+                    json!({
+                        "instance": r.get("instance").cloned().unwrap_or(Value::Null),
+                        "url": r.get("url").cloned().unwrap_or(Value::Null),
+                    }),
+                );
+                let missing_class = obj
+                    .get("class")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty);
+                if missing_class {
+                    if let Some(c) = r.get("class").and_then(Value::as_str) {
+                        obj.insert("class".into(), json!(c));
+                    }
+                }
+            }
+            None => {
+                obj.remove("resident");
+            }
+        }
+    }
+}
+
 fn build_overview(state: &Arc<AppState>) -> Value {
     struct InstanceSnap {
         id: String,
@@ -398,6 +468,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         locked: bool,
         paired: bool,
         supports_templates: bool,
+        resident_list_tool: Option<&'static str>,
+        tools_v030: bool,
     }
     struct ResidentSnap {
         id: String,
@@ -456,6 +528,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         locked: auth.locked,
                         paired: auth.paired,
                         supports_templates: tools::supports_templates(s),
+                        resident_list_tool: tools::resident_list_tool(s),
+                        tools_v030: tools::server_is_v030(s),
                     }),
                     SwarmKind::Resident => ress.push(ResidentSnap {
                         id: s.id.clone(),
@@ -488,8 +562,9 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                     let mut templates = Value::Array(vec![]);
                     let mut error: Option<String> = None;
                     let mut stale_agents = false;
+                    let mut residents_source = "list_agents";
                     if inst.state == SState::Up {
-                        let (ag_res, runs_res, tpl_res) = std::thread::scope(|inner| {
+                        let (ag_res, runs_res, tpl_res, res_res) = std::thread::scope(|inner| {
                             let st1 = Arc::clone(&st);
                             let id1 = inst.id.clone();
                             let h_ag = inner.spawn(move || {
@@ -524,10 +599,26 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                             } else {
                                 None
                             };
+                            // 0.3.0+ : `agent_resident {action:"list"}` est la source des
+                            // résidents ; 0.2.x : aucun appel (recoupement par list_agents).
+                            let h_res = inst.resident_list_tool.map(|res_tool| {
+                                let st4 = Arc::clone(&st);
+                                let id4 = inst.id.clone();
+                                inner.spawn(move || {
+                                    call_and_unwrap(
+                                        &st4,
+                                        &id4,
+                                        res_tool,
+                                        json!({"action": "list"}),
+                                        8_000,
+                                    )
+                                })
+                            });
                             (
                                 h_ag.join().ok(),
                                 h_runs.join().ok(),
                                 h_tpl.and_then(|h| h.join().ok()),
+                                h_res.and_then(|h| h.join().ok()),
                             )
                         });
                         match ag_res {
@@ -564,6 +655,13 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         if let Some(Ok((arr, _))) = tpl_res {
                             templates = Value::Array(arr);
                         }
+                        // Une erreur d'agent_resident garde la vue list_agents (pas de trou).
+                        if let Some(Ok((list, _))) = res_res {
+                            if let Some(arr) = agents.as_array_mut() {
+                                merge_resident_list(arr, &list);
+                                residents_source = "agent_resident";
+                            }
+                        }
                     }
                     json!({
                         "id": inst.id,
@@ -577,6 +675,9 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         "paired": inst.paired,
                         "agents": agents,
                         "stale_agents": stale_agents,
+                        "residents_source": residents_source,
+                        // Famille d'outils retenue par le résolveur : l'UI en tire ses libellés.
+                        "tools_family": if inst.tools_v030 { "0.3.0" } else { "0.2.x" },
                         "runs": runs,
                         "templates": templates,
                         "error": error,
@@ -728,6 +829,21 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let template = req_str(req, "template");
             if prompt.is_none() && template.is_none() {
                 return Some(json!({"ok": false, "error": "prompt ou template requis"}));
+            }
+            // Un runner générique (gemini, opencode, runners/<nom>.json…) n'a ni profil,
+            // ni résidence, ni pairs : swarm-control refuse d'en créer l'agent. On le dit
+            // ici, avant l'appel, plutôt que de laisser remonter son refus.
+            if let Some(r) = req_str(req, "runner") {
+                if !NATIVE_RUNNERS.contains(&r) {
+                    return Some(json!({
+                        "ok": false,
+                        "error": format!(
+                            "runner « {r} » : create_agent n'accepte que les runners natifs \
+                             (claude, hermes, antigravity) ; un runner générique se lance par \
+                             run_agent, sans profil ni résidence"
+                        )
+                    }));
+                }
             }
             let wanted_class = normalize_swarm_class(req_str(req, "class"));
             let mut args = Map::new();
@@ -1165,6 +1281,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             let Some(runner) = req_str(req, "runner").map(ToOwned::to_owned) else {
                 return Some(json!({"ok": false, "error": "runner manquant"}));
             };
+            if let Err(e) = validate_runner_name(&runner) {
+                return Some(json!({"ok": false, "error": e}));
+            }
             let Some(prompt) = req_str(req, "prompt").map(ToOwned::to_owned) else {
                 return Some(json!({"ok": false, "error": "prompt manquant"}));
             };
@@ -1773,6 +1892,7 @@ fn sanitize_parallel_tasks(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| format!("tâche #{}: runner manquant", idx + 1))?;
+        validate_runner_name(runner).map_err(|e| format!("tâche #{}: {e}", idx + 1))?;
         let prompt = obj
             .get("prompt")
             .and_then(Value::as_str)
@@ -2179,5 +2299,170 @@ mod tests {
             sanitize_parallel_tasks(&[json!({"runner": "claude", "prompt": "   "})], true).is_err()
         );
         assert!(sanitize_parallel_tasks(&[json!({"prompt": "ok"})], true).is_err());
+    }
+
+    #[test]
+    fn agent_resident_list_fait_foi_en_0_3_0_et_repli_list_agents() {
+        // Agents de list_agents {details:true} (alice déclarée résidente à tort,
+        // bob non résident, carol homonyme sur un autre runner).
+        let mut agents = vec![
+            json!({"name": "alice", "runner": "claude", "resident": {"instance": "old", "url": "http://x"}}),
+            json!({"name": "bob", "runner": "hermes", "class": ""}),
+            json!({"name": "carol", "runner": "antigravity"}),
+        ];
+        let list = json!({
+            "count": 2,
+            "residents": [
+                {"name": "bob", "runner": "hermes", "class": "trading",
+                 "instance": "swarm-control-1", "url": "http://127.0.0.1:23081/mcp"},
+                {"name": "carol", "runner": "claude", "class": "coder",
+                 "instance": "swarm-control-1", "url": "http://127.0.0.1:23082/mcp"}
+            ]
+        });
+        merge_resident_list(&mut agents, &list);
+        assert!(
+            agents[0].get("resident").is_none(),
+            "alice absente de la liste"
+        );
+        assert_eq!(agents[1]["resident"]["instance"], "swarm-control-1");
+        assert_eq!(agents[1]["resident"]["url"], "http://127.0.0.1:23081/mcp");
+        assert_eq!(agents[1]["class"], "trading", "classe comblée si vide");
+        assert!(
+            agents[2].get("resident").is_none(),
+            "même nom, autre runner : pas résident"
+        );
+
+        // Réponse sans `residents` (forme inattendue) : la vue list_agents reste intacte.
+        let mut intact =
+            vec![json!({"name": "alice", "runner": "claude", "resident": {"url": "u"}})];
+        merge_resident_list(&mut intact, &json!({"error": "x"}));
+        assert_eq!(intact[0]["resident"]["url"], "u");
+
+        // 0.2.x : aucune instance sans agent_resident ne déclenche l'appel.
+        let mut legacy = mk_server(
+            "inst-legacy",
+            "Swarm 0.2.1",
+            Transport::Http {
+                host: None,
+                port: 23090,
+                path: "/mcp".into(),
+            },
+        );
+        for t in [tools::LIST_AGENTS, tools::AGENT_START, tools::AGENT_STOP] {
+            legacy.tools.push(ToolInfo {
+                name: t.into(),
+                desc: String::new(),
+                input_schema: None,
+            });
+        }
+        assert_eq!(tools::resident_list_tool(&legacy), None);
+    }
+
+    #[test]
+    fn runner_generique_regle_de_nom_0_4_0() {
+        // Natifs, 7 intégrés de swarm-control 0.4.0 et nom de workspace.
+        for ok in [
+            "claude",
+            "hermes",
+            "antigravity",
+            "opencode",
+            "kilo",
+            "gemini",
+            "qwen",
+            "cline",
+            "openclaw",
+            "grokbot",
+            "faux",
+            "mon_cli-2",
+            "0x",
+        ] {
+            assert!(validate_runner_name(ok).is_ok(), "{ok} doit être accepté");
+        }
+        for ko in [
+            "",
+            "Claude",
+            "GEMINI",
+            "a/b",
+            "..",
+            "../faux",
+            "a..b",
+            "faux.json",
+            "-faux",
+            "_faux",
+            "a b",
+            "a\\b",
+            "é",
+        ] {
+            assert!(validate_runner_name(ko).is_err(), "{ko:?} doit être refusé");
+        }
+    }
+
+    #[test]
+    fn runner_generique_valide_avant_tout_appel_et_lot_mixte() {
+        let state = test_state();
+        // run_agent : refus côté serveur avant tout appel réseau.
+        for bad in ["Gemini", "a/b", "..", "../faux"] {
+            let res = handle_swarm_action(
+                &state,
+                "swarm_run_agent",
+                &json!({"instance_id": "x", "runner": bad, "prompt": "salut"}),
+            )
+            .expect("action gérée");
+            assert_eq!(res["ok"], false);
+            assert!(
+                res["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("runner invalide"),
+                "{bad}: {res}"
+            );
+        }
+        // Lot `tasks` : natif + générique acceptés ensemble ; un nom invalide nomme sa tâche.
+        let mixte = sanitize_parallel_tasks(
+            &[
+                json!({"runner": "claude", "prompt": "a"}),
+                json!({"runner": "gemini", "prompt": "b", "agentName": "veille"}),
+                json!({"runner": "faux", "prompt": "c"}),
+            ],
+            true,
+        )
+        .expect("lot mixte valide");
+        assert_eq!(mixte[1]["runner"], "gemini");
+        assert_eq!(mixte[1]["agentName"], "veille");
+        assert_eq!(mixte[2]["runner"], "faux");
+        let err = sanitize_parallel_tasks(
+            &[
+                json!({"runner": "claude", "prompt": "a"}),
+                json!({"runner": "Faux/x", "prompt": "b"}),
+            ],
+            true,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("tâche #2: runner invalide"), "{err}");
+
+        // create_agent : un runner générique est refusé avec un message clair,
+        // les natifs passent la garde (puis échouent ici faute d'instance réelle).
+        let res = handle_swarm_action(
+            &state,
+            "swarm_create_agent",
+            &json!({"instance_id": "x", "name": "veille", "prompt": "p", "runner": "gemini"}),
+        )
+        .expect("action gérée");
+        assert_eq!(res["ok"], false);
+        let msg = res["error"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("runners natifs") && msg.contains("run_agent"),
+            "{msg}"
+        );
+        let res = handle_swarm_action(
+            &state,
+            "swarm_create_agent",
+            &json!({"instance_id": "x", "name": "veille", "prompt": "p", "runner": "hermes"}),
+        )
+        .expect("action gérée");
+        assert!(!res["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("runners natifs"));
     }
 }
