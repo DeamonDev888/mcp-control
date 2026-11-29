@@ -125,6 +125,23 @@ fn invalidate_templates_cache(inst_id: &str) {
     }
 }
 
+/// Délais d'un appel `run_control` : `(timeoutMs envoyé à swarm-control, délai du RPC en ms)`.
+///
+/// Un `wait` envoie **toujours** un `timeoutMs` (15 s par défaut, 1 s à 60 s si demandé) : sans
+/// lui, swarm-control attendrait 15 minutes par défaut alors que ce RPC abandonne après le
+/// délai demandé + 5 s. Les autres actions gardent un RPC de 15 s.
+fn control_timeouts(op: &str, requested: Option<u64>) -> (Option<u64>, u64) {
+    let wait_ms = requested
+        .map(|t| t.clamp(1_000, 60_000))
+        .or((op == "wait").then_some(15_000));
+    let rpc = if op == "wait" {
+        wait_ms.unwrap_or(15_000).saturating_add(5_000)
+    } else {
+        15_000
+    };
+    (wait_ms, rpc)
+}
+
 fn cached_list_templates(
     state: &Arc<AppState>,
     inst_id: &str,
@@ -1443,21 +1460,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(v));
                 }
             }
-            let wait_timeout_ms = req
-                .get("timeoutMs")
-                .and_then(Value::as_u64)
-                .map(|t| t.clamp(1_000, 60_000));
+            let (wait_timeout_ms, rpc_timeout) =
+                control_timeouts(op, req.get("timeoutMs").and_then(Value::as_u64));
             if let Some(t) = wait_timeout_ms {
                 args.insert("timeoutMs".into(), json!(t));
             }
             if let Some(ts) = req.get("sinceTimestamp").and_then(Value::as_u64) {
                 args.insert("sinceTimestamp".into(), json!(ts));
             }
-            let rpc_timeout = if op == "wait" {
-                wait_timeout_ms.unwrap_or(15_000).saturating_add(5_000)
-            } else {
-                15_000
-            };
             let ctrl_tool = tools::name(state, inst, Tool::Control);
             match call_and_unwrap(state, inst, ctrl_tool, Value::Object(args), rpc_timeout) {
                 Ok((data, elapsed_ms)) => {
@@ -2485,5 +2495,58 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("runners natifs"));
+    }
+}
+
+#[cfg(test)]
+mod control_timeouts_tests {
+    use super::control_timeouts;
+
+    #[test]
+    fn un_wait_sans_delai_envoie_quinze_secondes_et_attend_vingt() {
+        assert_eq!(control_timeouts("wait", None), (Some(15_000), 20_000));
+    }
+
+    #[test]
+    fn un_wait_borne_son_delai_entre_une_et_soixante_secondes() {
+        assert_eq!(
+            control_timeouts("wait", Some(30_000)),
+            (Some(30_000), 35_000)
+        );
+        assert_eq!(control_timeouts("wait", Some(100)), (Some(1_000), 6_000));
+        assert_eq!(
+            control_timeouts("wait", Some(999_999)),
+            (Some(60_000), 65_000)
+        );
+    }
+
+    #[test]
+    fn le_rpc_attend_toujours_plus_longtemps_que_swarm_control() {
+        for t in [
+            None,
+            Some(0),
+            Some(1_000),
+            Some(15_000),
+            Some(60_000),
+            Some(u64::MAX),
+        ] {
+            let (wait, rpc) = control_timeouts("wait", t);
+            assert!(
+                rpc > wait.expect("un wait a toujours un délai"),
+                "{t:?} : {rpc}"
+            );
+        }
+    }
+
+    #[test]
+    fn les_autres_actions_gardent_un_rpc_de_quinze_secondes_sans_delai_force() {
+        for op in ["status", "stream", "kill", "list"] {
+            assert_eq!(control_timeouts(op, None), (None, 15_000), "{op}");
+        }
+        // Un délai explicite est transmis tel quel (borné), mais ne change pas le RPC.
+        assert_eq!(
+            control_timeouts("stream", Some(5_000)),
+            (Some(5_000), 15_000)
+        );
     }
 }

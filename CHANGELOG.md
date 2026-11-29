@@ -1,4 +1,4 @@
-## [0.8.19] — 2026-11-28
+## [0.8.19] — 2026-11-29
 
 ### Essaim Swarm — Compatibilité `swarm-control 0.3.0` (7 outils MCP) & rétrocompatibilité `0.2.x`
 - **Résolution centralisée des noms d'outils (`src/swarm/tools.rs`)** : résolution automatique d'après les outils annoncés par l'instance (`tools/list`), basculant sans configuration entre la surface `0.3.0` à 7 outils (`agent_resident`, `agent_config`, `run_control`, `run_agent {tasks}`, `list_agents {templates:true}`) et les instances historiques `0.2.x` (`agent_start`/`agent_stop`, `get_agent_configs`/`update_agent_config`, `agent_control`, `run_agents_parallel`, `list_templates`).
@@ -12,6 +12,18 @@
 - **Libellés `0.2.x` derrière la même détection que le résolveur** : `swarm_overview` expose `tools_family` (`"0.3.0"` / `"0.2.x"`, d'après les outils annoncés) ; l'onglet *Runs & Parallèle* s'en sert, avec repli sur la version annoncée.
 - **Boutique & logos** : catalogue `swarm-control` et `EMBEDDED_SWARM_VERSION` alignés sur `"0.4.0"`.
 - **Tests** : unitaires (règle de nom, lot mixte, garde `create_agent`, fusion des résidents, famille d'outils, UI) et E2E (`scenarios_swarm` : tour générique en arrière-plan, refus sans appel MCP, lot mixte natif + générique, source des résidents `0.3.0` / `0.2.x`).
+
+### Boutique, connecteurs HTTPS & Obsidian natif (refonte)
+- **Connecteurs MCP HTTPS et en-têtes HTTP (`src/probe.rs`, `src/gateway.rs`, `src/types.rs`)** : `Transport::Http` porte désormais `tls` et `headers` (ex. `Authorization: Bearer …`) ; sondes, appels d'outils et passerelle les utilisent. Les **valeurs** d'en-têtes ne sont jamais exposées par `/api/state`, `/api/detail`, la passerelle ni le journal (seuls les noms le sont). Le dialogue *Ajouter* expose les champs HTTPS et en-têtes ; `set_http_config` et `set_env` configurent un serveur après coup.
+- **Obsidian natif (`src/manage/obsidian.rs`)** : découverte des coffres et installation / activation du plugin `obsidian-local-rest-api` (actions `obsidian_status`, `obsidian_install_plugin`). La clé `apiKey` du plugin reste strictement interne au moteur : jamais renvoyée à l'UI, ni dans l'état, ni dans le détail, ni dans les journaux.
+- **Boutique** : sélecteur de **machine cible** (locale ou hôte SSH) pour l'installation ; l'action `store-machine` était déclarée dans la page sans entrée dans la table `ACT` (sélecteur sans effet), elle est câblée.
+- **Studio de création d'agent Swarm (`src/ui/swarm.js`, `src/ui/swarm.css`)** : cartes de modèles et de runners, préréglages de modèle IA et de clonage ; la création reste limitée aux 3 runners natifs, et le studio le dit.
+
+### Correctifs, sécurité & robustesse
+- **Dépendance — `RUSTSEC-2026-0620`** : `curve25519-dalek` 5.0.0 → **5.1.0** (`Cargo.lock` seul ; correctif d'un défaut du backend AVX-512, tiré par `litemcp` → `ed25519-dalek`). `cargo deny check` repasse au vert.
+- **`wait` sans `timeoutMs` (`src/swarm/actions.rs`)** : MCP Control abandonnait à 20 s alors que swarm-control attendait 15 minutes par défaut ; un `wait` envoie maintenant toujours un délai (15 s par défaut, 1 à 60 s si demandé) et le RPC attend ce délai + 5 s (`control_timeouts`, 4 tests).
+- **Lints** : `clippy -D warnings` propre (alias `ListeningProbe`, structure `ObsidianEndpoint` à la place d'une fonction à 8 arguments, résultat de `restrict_permissions` ignoré explicitement) ; `cargo fmt` appliqué.
+- Les replis `0.2.x` de l'essaim sont conservés derrière la détection de version (voir plus haut).
 
 ## [0.8.18] — 2026-11-28
 
