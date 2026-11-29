@@ -2745,6 +2745,12 @@ mod tests {
     use std::collections::{HashMap, HashSet, VecDeque};
 
     fn test_state() -> Arc<AppState> {
+        // `BOOT_TS` est un `OnceLock` initialisé à la première utilisation (en production :
+        // `install()`, avant toute requête). Dans les tests, c'est le premier test qui vérifie une
+        // signature : si la seconde change entre sa signature (`created`, à la seconde) et cette
+        // initialisation, `created < boot_ts` donne un 401 intermittent. Tout test qui prend un
+        // état l'initialise donc AVANT de signer : `boot_ts` ≤ `created` par construction.
+        let _ = boot_ts();
         Arc::new(AppState {
             servers: std::sync::Mutex::new(vec![]),
             log: std::sync::Mutex::new(VecDeque::new()),
@@ -4075,6 +4081,20 @@ mod tests {
         )];
         assert_eq!(signature_created(&invalide), None);
         assert_eq!(signature_created(&[]), None);
+    }
+
+    /// Course corrigée (CI Linux, 401 au lieu de 403) : `BOOT_TS` est initialisé au premier appel ;
+    /// si un test signait avant, la seconde pouvait changer entre sa signature et l'initialisation
+    /// (`created < boot_ts`). `test_state()` initialise donc `BOOT_TS` avant toute signature.
+    #[test]
+    fn test_state_initialise_boot_ts_avant_toute_signature() {
+        let _ = test_state();
+        assert!(
+            BOOT_TS.get().is_some(),
+            "test_state() doit initialiser BOOT_TS"
+        );
+        // Une signature créée après `test_state()` n'est jamais antérieure au démarrage.
+        assert!(crate::types::now_ts() >= boot_ts());
     }
 
     #[test]
