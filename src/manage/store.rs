@@ -469,13 +469,13 @@ pub const STORE: &[StoreItem] = &[
     StoreItem {
         id: "swarm-control",
         name: "Swarm Control",
-        desc: "Orchestrateur multi-agents MCP natif en Rust : pilote Claude Code, Hermes et Antigravity, agents résidents et sessions persistantes (DeamonDev888/swarm-control)",
+        desc: "Orchestrateur multi-agents MCP natif en Rust : pilote Claude Code, Hermes, Antigravity et tout CLI d'IA décrit en JSON (runners génériques), agents résidents et sessions persistantes (DeamonDev888/swarm-control)",
         cat: "Automatisation",
         kind: "rust",
         program: "swarm-control",
         args: &["--port", "23080"],
         env_vars: &[],
-        version: "0.3.0",
+        version: "0.4.0",
     },
 ];
 
