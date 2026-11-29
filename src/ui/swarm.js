@@ -1650,8 +1650,17 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
   </div>`;
 }
 
+function swarmIsLegacyInstance(inst) {
+  const v = inst && inst.version ? String(inst.version).trim() : '';
+  return /^0\.[012](\.|$)/.test(v);
+}
+
 function renderSwarmRunsTab(insts, agents, jobs) {
   const upInsts = insts.filter(i => i.state === 'UP');
+  const activeInst = insts.find(i => i.id === swarmSelectedInst) || upInsts[0] || insts[0] || null;
+  const legacyTools = swarmIsLegacyInstance(activeInst);
+  const parToolLbl = legacyTools ? 'run_agents_parallel' : 'run_agent {tasks}';
+  const ctrlToolLbl = legacyTools ? 'agent_control' : 'run_control';
   const instOpts = insts.map(i =>
     `<option value="${esc(i.id)}"${swarmSelectedInst === i.id ? ' selected' : ''}>${esc(i.label)} (${esc(i.state)})</option>`
   ).join('');
@@ -1735,7 +1744,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
 
     <div class="sw-form">
       <div class="sw-sec-head">
-        <h2>Ex&eacute;cution parall&egrave;le (<code>run_agents_parallel</code>, jusqu'&agrave; 10 t&acirc;ches)</h2>
+        <h2>Ex&eacute;cution parall&egrave;le (<code>${parToolLbl}</code>, jusqu'&agrave; 10 t&acirc;ches)</h2>
         ${insts.length > 1 ? `<select id="swParInst" aria-label="Instance cible">${instOpts}</select>` : ''}
       </div>
       ${parRows}
@@ -1746,7 +1755,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       </div>
     </div>
 
-    <div class="sw-sec-head"><h2>Runs actifs (<code>agent_control</code>)</h2></div>
+    <div class="sw-sec-head"><h2>Runs actifs (<code>${ctrlToolLbl}</code>)</h2></div>
     ${runsHtml}
     ${swarmStreamOut ? `<div class="sw-form">
       <div class="sw-sec-head">

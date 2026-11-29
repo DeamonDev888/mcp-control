@@ -2402,10 +2402,21 @@ mod tests {
             assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
         }
 
+        // `run_agent {tasks}` (0.3.0) autorise `archetype` et `verify` par tâche côté
+        // protocole, mais le formulaire parallèle `swarmParRun()` reste volontairement
+        // épuré sans champ `archetype`.
         let par_run = fn_body(SWARM_JS, "swarmParRun");
         assert!(
             !par_run.contains(".archetype"),
-            "swarmParRun() ne doit jamais envoyer `archetype` (interdit par run_agents_parallel)"
+            "swarmParRun() reste épuré sans champ `archetype`"
+        );
+
+        let runs_tab = fn_body(SWARM_JS, "renderSwarmRunsTab");
+        assert!(
+            runs_tab.contains("swarmIsLegacyInstance")
+                && runs_tab.contains("'run_agent {tasks}'")
+                && runs_tab.contains("'run_control'"),
+            "renderSwarmRunsTab() doit afficher run_agent {{tasks}} et run_control par défaut (et replier sur 0.2.x)"
         );
 
         let det_chat = fn_body(SWARM_JS, "renderSwarmDetailChat");

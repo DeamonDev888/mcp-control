@@ -4,10 +4,11 @@
 
 use crate::harness::{serial_guard, spawn_loopback, wait_until};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -893,4 +894,783 @@ fn swarm_e2e_v020_templates_memory_reload_run_agent_et_trading_logo() {
     }));
     assert_eq!(rld["ok"], true);
     assert_eq!(rld["data"]["reloaded"], true);
+}
+
+#[derive(Default)]
+struct MockV030State {
+    called_tools: Vec<String>,
+    residents: HashSet<String>,
+    deleted: HashSet<String>,
+    model: String,
+    class: String,
+    prompt_md: String,
+    run_killed: bool,
+    resident_url: String,
+}
+
+fn spawn_mock_swarm_v030(
+    server_name: &'static str,
+    state: Arc<Mutex<MockV030State>>,
+) -> MockSwarmServer {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock swarm v0.3.0");
+    let port = listener.local_addr().unwrap().port();
+    let _ = listener.set_nonblocking(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+
+    let tools = json!([
+        {
+            "name": "agent_config",
+            "description": "Configuration d'un agent (get/set)",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["action", "name"],
+                "properties": {
+                    "action": {"type": "string", "enum": ["get", "set"]},
+                    "name": {"type": "string"},
+                    "runner": {"type": "string"},
+                    "model": {"type": "string"},
+                    "class": {"type": "string"},
+                    "mcpServers": {"type": "array"},
+                    "env": {"type": "object"},
+                    "prompt": {"type": "string"},
+                    "file": {"type": "string"},
+                    "content": {"type": "string"},
+                    "config": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "agent_resident",
+            "description": "Résidence des agents (start/stop/list)",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["action"],
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "stop", "list"]},
+                    "name": {"type": "string"},
+                    "runner": {"type": "string"},
+                    "config": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "create_agent",
+            "description": "Crée un agent persistant",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "template": {"type": "string"},
+                    "class": {"type": "string"},
+                    "runner": {"type": "string"},
+                    "model": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "resident": {"type": "boolean"},
+                    "executable": {"type": "boolean"},
+                    "unit": {"type": "boolean"},
+                    "config": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "delete_agent",
+            "description": "Supprime un agent",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "runner": {"type": "string"},
+                    "config": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "list_agents",
+            "description": "Liste les agents ou modèles",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "details": {"type": "boolean"},
+                    "templates": {"type": "boolean"},
+                    "config": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "run_agent",
+            "description": "Lance un agent ou un lot tasks",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "runner": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "agentName": {"type": "string"},
+                    "archetype": {"type": "string"},
+                    "verify": {"type": "boolean"},
+                    "background": {"type": "boolean"},
+                    "tasks": {"type": "array"},
+                    "waitAll": {"type": "boolean"}
+                }
+            }
+        },
+        {
+            "name": "run_control",
+            "description": "Contrôle les runs",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["action"],
+                "properties": {
+                    "action": {"type": "string", "enum": ["status", "stream", "wait", "kill", "list"]},
+                    "agentName": {"type": "string"},
+                    "runId": {"type": "string"},
+                    "runner": {"type": "string"},
+                    "sinceTimestamp": {"type": "integer"},
+                    "timeoutMs": {"type": "integer"},
+                    "config": {"type": "string"}
+                }
+            }
+        }
+    ]);
+
+    thread::spawn(move || {
+        while !stop_bg.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let tools = tools.clone();
+                    let state = Arc::clone(&state);
+                    thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        let mut raw = Vec::new();
+                        let mut tmp = [0u8; 4096];
+                        let mut header_end: Option<usize> = None;
+                        let mut content_len: usize = 0;
+                        loop {
+                            let n = stream.read(&mut tmp).unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            raw.extend_from_slice(&tmp[..n]);
+                            if header_end.is_none() {
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    header_end = Some(pos + 4);
+                                    let h = String::from_utf8_lossy(&raw[..pos]);
+                                    for line in h.lines() {
+                                        if let Some(v) = line
+                                            .to_ascii_lowercase()
+                                            .strip_prefix("content-length:")
+                                        {
+                                            content_len = v.trim().parse().unwrap_or(0);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(he) = header_end {
+                                if raw.len() >= he + content_len {
+                                    break;
+                                }
+                            }
+                        }
+                        if raw.is_empty() {
+                            return;
+                        }
+                        let req = String::from_utf8_lossy(&raw);
+                        if req.starts_with("GET /health") {
+                            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                            let _ = stream.write_all(resp.as_bytes());
+                            return;
+                        }
+                        let body = header_end
+                            .map(|he| String::from_utf8_lossy(&raw[he..]).to_string())
+                            .unwrap_or_default();
+                        let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        let id = v.get("id").cloned().unwrap_or(json!(1));
+                        let method = v.get("method").and_then(Value::as_str).unwrap_or("");
+                        let reply = match method {
+                            "initialize" => json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": "2026-07-28",
+                                    "capabilities": {"tools": {}},
+                                    "serverInfo": {"name": server_name, "version": "0.3.0"}
+                                }
+                            }),
+                            "notifications/initialized" => {
+                                let resp = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                let _ = stream.write_all(resp.as_bytes());
+                                return;
+                            }
+                            "tools/list" => json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {"tools": tools}
+                            }),
+                            "tools/call" => {
+                                let tname = v["params"]["name"].as_str().unwrap_or("");
+                                let targs = &v["params"]["arguments"];
+                                let mut st = state.lock().unwrap();
+                                st.called_tools.push(tname.to_string());
+                                let call_res: Result<Value, (bool, String)> = match tname {
+                                    "list_agents" => {
+                                        if targs.get("templates").and_then(Value::as_bool)
+                                            == Some(true)
+                                        {
+                                            if targs.get("details").and_then(Value::as_bool)
+                                                == Some(true)
+                                            {
+                                                Err((
+                                                    true,
+                                                    "templates et details s'excluent".into(),
+                                                ))
+                                            } else {
+                                                Ok(json!({
+                                                    "count": 1,
+                                                    "templates": [{
+                                                        "name": "trading",
+                                                        "description": "Agent TradingView",
+                                                        "class": "trading",
+                                                        "requiredVars": [],
+                                                        "expectedMcpServers": [],
+                                                        "defaults": {"runner": "claude", "executable": false, "unit": false, "bridgePort": null},
+                                                        "source": "builtin"
+                                                    }]
+                                                }))
+                                            }
+                                        } else {
+                                            let mut list = Vec::new();
+                                            if !st.deleted.contains("trader") {
+                                                let mut item = json!({
+                                                    "name": "trader",
+                                                    "runner": "claude",
+                                                    "class": st.class,
+                                                    "hasSession": false,
+                                                    "running": !st.run_killed,
+                                                    "model": st.model,
+                                                    "mcpServers": [],
+                                                    "promptBytes": st.prompt_md.len()
+                                                });
+                                                if st.residents.contains("trader") {
+                                                    item["resident"] = json!({"instance": server_name, "url": st.resident_url});
+                                                }
+                                                list.push(item);
+                                            }
+                                            Ok(json!({"count": list.len(), "agents": list}))
+                                        }
+                                    }
+                                    "create_agent" => Ok(json!({
+                                        "created": targs["name"],
+                                        "runner": targs.get("runner").cloned().unwrap_or(json!("claude")),
+                                        "class": targs.get("class").cloned().unwrap_or(json!("trading")),
+                                        "template": targs.get("template").map(|t| json!({"name": t, "class": "trading"})).unwrap_or(Value::Null)
+                                    })),
+                                    "delete_agent" => {
+                                        let name = targs["name"].as_str().unwrap_or("");
+                                        if st.residents.contains(name) {
+                                            Err((true, format!("L'agent '{name}' est résident : agent_resident(stop) d'abord.")))
+                                        } else {
+                                            st.deleted.insert(name.to_string());
+                                            Ok(json!({"deleted": name, "files": []}))
+                                        }
+                                    }
+                                    "agent_resident" => {
+                                        let act = targs["action"].as_str().unwrap_or("");
+                                        match act {
+                                            "start" => {
+                                                let name = targs["name"].as_str().unwrap_or("");
+                                                assert!(
+                                                    !name.is_empty(),
+                                                    "agent_resident start exige name"
+                                                );
+                                                st.residents.insert(name.to_string());
+                                                Ok(json!({
+                                                    "agent": name,
+                                                    "runner": "claude",
+                                                    "name": format!("swarm-{name}"),
+                                                    "url": st.resident_url,
+                                                    "instance": server_name
+                                                }))
+                                            }
+                                            "stop" => {
+                                                let name = targs["name"].as_str().unwrap_or("");
+                                                assert!(
+                                                    !name.is_empty(),
+                                                    "agent_resident stop exige name"
+                                                );
+                                                st.residents.remove(name);
+                                                Ok(json!({
+                                                    "stopped": {
+                                                        "agent": name,
+                                                        "runner": "claude",
+                                                        "name": format!("swarm-{name}"),
+                                                        "url": st.resident_url,
+                                                        "instance": server_name
+                                                    }
+                                                }))
+                                            }
+                                            "list" => {
+                                                let res: Vec<Value> = st
+                                                    .residents
+                                                    .iter()
+                                                    .map(|n| {
+                                                        json!({
+                                                            "name": n,
+                                                            "runner": "claude",
+                                                            "class": st.class,
+                                                            "instance": server_name,
+                                                            "url": st.resident_url
+                                                        })
+                                                    })
+                                                    .collect();
+                                                Ok(json!({"count": res.len(), "residents": res}))
+                                            }
+                                            other => {
+                                                Err((true, format!("action inconnue '{other}'")))
+                                            }
+                                        }
+                                    }
+                                    "agent_config" => {
+                                        let act = targs["action"].as_str().unwrap_or("");
+                                        let name = targs["name"].as_str().unwrap_or("");
+                                        match act {
+                                            "get" => {
+                                                for forbidden in [
+                                                    "model",
+                                                    "class",
+                                                    "mcpServers",
+                                                    "env",
+                                                    "prompt",
+                                                    "file",
+                                                    "content",
+                                                ] {
+                                                    assert!(
+                                                        targs.get(forbidden).is_none(),
+                                                        "agent_config get refuse {forbidden}"
+                                                    );
+                                                }
+                                                Ok(json!({
+                                                    "name": name,
+                                                    "files": {
+                                                        "prompt.md": st.prompt_md,
+                                                        "settings.json": format!("{{\"model\":\"{}\",\"class\":\"{}\"}}", st.model, st.class)
+                                                    }
+                                                }))
+                                            }
+                                            "set" => {
+                                                assert_eq!(
+                                                    targs.get("file").is_some(),
+                                                    targs.get("content").is_some(),
+                                                    "file et content vont ensemble"
+                                                );
+                                                let mut changes = Vec::new();
+                                                if let Some(m) =
+                                                    targs.get("model").and_then(Value::as_str)
+                                                {
+                                                    st.model = m.to_string();
+                                                    changes.push(format!("model -> {m}"));
+                                                }
+                                                if let Some(c) =
+                                                    targs.get("class").and_then(Value::as_str)
+                                                {
+                                                    st.class = c.to_string();
+                                                    changes.push(format!("class -> {c}"));
+                                                }
+                                                if let (Some(f), Some(c)) = (
+                                                    targs.get("file").and_then(Value::as_str),
+                                                    targs.get("content").and_then(Value::as_str),
+                                                ) {
+                                                    if f == "prompt.md" {
+                                                        st.prompt_md = c.to_string();
+                                                    }
+                                                    changes.push(format!("file -> {f}"));
+                                                }
+                                                Ok(json!({"agent": name, "changes": changes}))
+                                            }
+                                            other => {
+                                                Err((true, format!("action inconnue '{other}'")))
+                                            }
+                                        }
+                                    }
+                                    "run_agent" => {
+                                        if let Some(tasks) =
+                                            targs.get("tasks").and_then(Value::as_array)
+                                        {
+                                            assert!(
+                                                targs.get("agents").is_none(),
+                                                "tasks remplace agents"
+                                            );
+                                            for forbidden in [
+                                                "runner",
+                                                "prompt",
+                                                "agentName",
+                                                "archetype",
+                                                "verify",
+                                                "background",
+                                                "config",
+                                            ] {
+                                                assert!(
+                                                    targs.get(forbidden).is_none(),
+                                                    "tasks exclut {forbidden} au niveau racine"
+                                                );
+                                            }
+                                            let results: Vec<Value> = tasks.iter().enumerate().map(|(i, t)| {
+                                                assert!(t.get("runner").and_then(Value::as_str).is_some());
+                                                assert!(t.get("prompt").and_then(Value::as_str).is_some());
+                                                json!({
+                                                    "taskId": t.get("taskId").cloned().unwrap_or_else(|| json!(format!("t-{}", i + 1))),
+                                                    "runner": t["runner"],
+                                                    "archetype": t.get("archetype").cloned().unwrap_or(Value::Null),
+                                                    "verified": if t.get("verify") == Some(&json!(true)) { json!("OK") } else { Value::Null },
+                                                    "result": format!("done: {}", t["prompt"].as_str().unwrap_or(""))
+                                                })
+                                            }).collect();
+                                            Ok(json!({
+                                                "total": tasks.len(),
+                                                "completed": tasks.len(),
+                                                "failed": 0,
+                                                "stillRunning": 0,
+                                                "durationMs": 12,
+                                                "results": results
+                                            }))
+                                        } else {
+                                            assert!(
+                                                targs.get("waitAll").is_none(),
+                                                "waitAll sans tasks interdit"
+                                            );
+                                            if targs.get("background").and_then(Value::as_bool)
+                                                == Some(true)
+                                            {
+                                                Ok(json!({
+                                                    "runId": "run-bg-1",
+                                                    "agentName": targs.get("agentName").cloned().unwrap_or(Value::Null),
+                                                    "runner": targs["runner"],
+                                                    "status": "running",
+                                                    "hint": "suivre avec run_control"
+                                                }))
+                                            } else {
+                                                Ok(json!({
+                                                    "agent": targs.get("agentName").cloned().unwrap_or(Value::Null),
+                                                    "runner": targs["runner"],
+                                                    "result": "tour 0.3.0 ok"
+                                                }))
+                                            }
+                                        }
+                                    }
+                                    "run_control" => {
+                                        let act = targs["action"].as_str().unwrap_or("");
+                                        match act {
+                                            "list" => Ok(json!({
+                                                "runs": if st.run_killed {
+                                                    json!([])
+                                                } else {
+                                                    json!([{"runId": "run-bg-1", "agentName": "trader", "runner": "claude", "status": "running"}])
+                                                }
+                                            })),
+                                            "status" => Ok(json!({
+                                                "runId": targs.get("runId").cloned().unwrap_or(json!("run-bg-1")),
+                                                "status": if st.run_killed { "killed" } else { "running" },
+                                                "pid": 4242
+                                            })),
+                                            "stream" => Ok(json!({
+                                                "runId": targs.get("runId").cloned().unwrap_or(json!("run-bg-1")),
+                                                "status": "running",
+                                                "output": "ligne stream\n",
+                                                "isComplete": false,
+                                                "timestamp": 1700000001000u64
+                                            })),
+                                            "wait" => Ok(json!({
+                                                "runId": targs.get("runId").cloned().unwrap_or(json!("run-bg-1")),
+                                                "status": "done",
+                                                "result": "fini"
+                                            })),
+                                            "kill" => {
+                                                st.run_killed = true;
+                                                Ok(json!({"runId": "run-bg-1", "killed": true}))
+                                            }
+                                            other => {
+                                                Err((true, format!("action inconnue '{other}'")))
+                                            }
+                                        }
+                                    }
+                                    other => Err((false, format!("Unknown tool: {other}"))),
+                                };
+                                match call_res {
+                                    Ok(payload) => json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "content": [{"type": "text", "text": payload.to_string()}]
+                                        }
+                                    }),
+                                    Err((true, msg)) => json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "isError": true,
+                                            "content": [{"type": "text", "text": msg}]
+                                        }
+                                    }),
+                                    Err((false, msg)) => json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "error": {"code": -32602, "message": msg}
+                                    }),
+                                }
+                            }
+                            _ => json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": {"code": -32601, "message": "method not found"}
+                            }),
+                        };
+                        let bytes = reply.to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            bytes.len(),
+                            bytes
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    MockSwarmServer { port, stop }
+}
+
+fn run_v030_full_cycle() -> (Vec<String>, Value) {
+    let mock_res = spawn_mock_swarm(
+        "swarm-trader",
+        json!([
+            {"name": "ask", "description": "ask"},
+            {"name": "status", "description": "status"},
+            {"name": "stop", "description": "stop"}
+        ]),
+        v020_resident_responder,
+    );
+    let mut init_state = MockV030State {
+        model: "claude-sonnet-5-5".into(),
+        class: "trading".into(),
+        prompt_md: "Tu es trader.".into(),
+        resident_url: format!("http://127.0.0.1:{}/mcp", mock_res.port),
+        ..Default::default()
+    };
+    init_state.residents.insert("trader".into());
+    let st_arc = Arc::new(Mutex::new(init_state));
+    let mock_admin = spawn_mock_swarm_v030("swarm-control-1", Arc::clone(&st_arc));
+
+    let eng = spawn_loopback();
+    let id_admin = eng.action(&json!({
+        "action": "add",
+        "label": "Swarm Control v0.3.0",
+        "transport": "http",
+        "port": mock_admin.port,
+        "path": "/mcp"
+    }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    eng.action(&json!({"action": "refresh", "id": id_admin}));
+    let ok_up = wait_until(Duration::from_secs(10), || {
+        let st = eng.get("/api/state").json();
+        Some(st["swarm_stats"]["instances"] == 1 && st["swarm_stats"]["up"] == 1)
+    });
+    assert!(ok_up, "instance v0.3.0 (7 outils) doit être UP et détectée");
+
+    // 1. swarm_overview + swarm_list_templates (list_agents {templates:true}, run_control {action:"list"})
+    let ov = eng.action(&json!({"action": "swarm_overview"}));
+    assert_eq!(ov["ok"], true);
+    assert_eq!(ov["instances"][0]["templates"][0]["name"], "trading");
+    assert_eq!(ov["instances"][0]["runs"][0]["runId"], "run-bg-1");
+
+    let tpls = eng.action(&json!({
+        "action": "swarm_list_templates",
+        "instance_id": id_admin,
+        "config": "/tmp/ws-v030"
+    }));
+    assert_eq!(tpls["ok"], true);
+    assert_eq!(tpls["data"]["templates"][0]["name"], "trading");
+
+    // 2. swarm_agent_stop -> agent_resident {action:"stop"} puis swarm_agent_start -> agent_resident {action:"start"}
+    let stp = eng.action(&json!({
+        "action": "swarm_agent_stop",
+        "instance_id": id_admin,
+        "name": "trader"
+    }));
+    assert_eq!(stp["ok"], true);
+
+    let strt = eng.action(&json!({
+        "action": "swarm_agent_start",
+        "instance_id": id_admin,
+        "name": "trader",
+        "follow": true
+    }));
+    assert_eq!(strt["ok"], true);
+    assert!(strt["followed_id"].as_str().is_some());
+
+    // 3. swarm_get_configs -> agent_config {action:"get"} et swarm_update_config / swarm_set_agent_class -> agent_config {action:"set"}
+    let cfg = eng.action(&json!({
+        "action": "swarm_get_configs",
+        "instance_id": id_admin,
+        "name": "trader"
+    }));
+    assert_eq!(cfg["ok"], true);
+    assert_eq!(cfg["data"]["files"]["prompt.md"], "Tu es trader.");
+
+    let upd = eng.action(&json!({
+        "action": "swarm_update_config",
+        "instance_id": id_admin,
+        "name": "trader",
+        "model": "claude-opus-4-6",
+        "class": "verifier",
+        "file": "prompt.md",
+        "content": "Tu es trader verifie."
+    }));
+    assert_eq!(upd["ok"], true);
+
+    let sc = eng.action(&json!({
+        "action": "swarm_set_agent_class",
+        "instance_id": id_admin,
+        "agent": "trader",
+        "class": "trading"
+    }));
+    assert_eq!(sc["ok"], true);
+
+    let cfg2 = eng.action(&json!({
+        "action": "swarm_get_configs",
+        "instance_id": id_admin,
+        "name": "trader"
+    }));
+    assert_eq!(cfg2["data"]["files"]["prompt.md"], "Tu es trader verifie.");
+    assert!(cfg2["data"]["files"]["settings.json"]
+        .as_str()
+        .unwrap()
+        .contains("claude-opus-4-6"));
+
+    // 4. Lot parallèle -> run_agent {tasks:[...], waitAll:true} avec archetype & verify
+    let par = eng.action(&json!({
+        "action": "swarm_run_parallel",
+        "instance_id": id_admin,
+        "waitAll": true,
+        "tasks": [
+            {"runner": "claude", "prompt": "audit", "archetype": "explorer", "verify": true, "taskId": "t1"},
+            {"runner": "hermes", "prompt": "marche", "taskId": "t2"}
+        ]
+    }));
+    assert_eq!(par["ok"], true);
+    let jid = par["job_id"].as_str().unwrap().to_string();
+    let mut par_job = Value::Null;
+    for _ in 0..40 {
+        let poll = eng.action(&json!({"action": "swarm_job_status", "job_id": jid}));
+        if poll["job"]["status"] == "done" {
+            par_job = poll["job"].clone();
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(par_job["status"], "done");
+    assert_eq!(par_job["result"]["total"], 2);
+    assert_eq!(par_job["result"]["results"][0]["archetype"], "explorer");
+    assert_eq!(par_job["result"]["results"][0]["verified"], "OK");
+
+    // 5. Run background + suivi run_control (status, stream, wait, kill)
+    let bg = eng.action(&json!({
+        "action": "swarm_run_agent",
+        "instance_id": id_admin,
+        "runner": "claude",
+        "agentName": "trader",
+        "prompt": "tache fond",
+        "background": true
+    }));
+    assert_eq!(bg["ok"], true);
+    assert_eq!(bg["data"]["runId"], "run-bg-1");
+
+    for op in ["status", "stream", "wait", "kill"] {
+        let ctrl = eng.action(&json!({
+            "action": "swarm_agent_control",
+            "instance_id": id_admin,
+            "op": op,
+            "runId": "run-bg-1"
+        }));
+        assert_eq!(ctrl["ok"], true, "run_control op={op} doit réussir");
+    }
+
+    // 6. Création depuis modèle + suppression d'un résident (delete_agent -> agent_resident stop -> delete_agent)
+    let cr = eng.action(&json!({
+        "action": "swarm_create_agent",
+        "instance_id": id_admin,
+        "name": "trader2",
+        "template": "trading",
+        "class": "trading"
+    }));
+    assert_eq!(cr["ok"], true);
+    assert_eq!(cr["data"]["created"], "trader2");
+
+    let del = eng.action(&json!({
+        "action": "swarm_delete_agent",
+        "instance_id": id_admin,
+        "name": "trader"
+    }));
+    assert_eq!(del["ok"], true);
+    assert_eq!(del["data"]["deleted"], "trader");
+
+    let called = st_arc.lock().unwrap().called_tools.clone();
+    (called, par_job)
+}
+
+#[test]
+fn swarm_e2e_v030_sept_outils_cycle_complet() {
+    let _garde = serial_guard();
+    let (called, par_job) = run_v030_full_cycle();
+    assert_eq!(par_job["result"]["completed"], 2);
+    for expected in [
+        "list_agents",
+        "run_control",
+        "agent_resident",
+        "agent_config",
+        "run_agent",
+        "create_agent",
+        "delete_agent",
+    ] {
+        assert!(
+            called.iter().any(|t| t == expected),
+            "outil 0.3.0 attendu non appelé : {expected} (journal={called:?})"
+        );
+    }
+}
+
+#[test]
+fn swarm_e2e_v030_aucun_ancien_nom_outil_appele() {
+    let _garde = serial_guard();
+    let (called, _) = run_v030_full_cycle();
+    assert!(!called.is_empty());
+    let forbidden = [
+        "list_templates",
+        "agent_start",
+        "agent_stop",
+        "get_agent_configs",
+        "update_agent_config",
+        "run_agents_parallel",
+        "agent_control",
+    ];
+    for tool in &called {
+        assert!(
+            !forbidden.contains(&tool.as_str()),
+            "ancien outil 0.2.x appelé sur instance 0.3.0 : {tool}"
+        );
+    }
 }
