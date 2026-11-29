@@ -14,6 +14,7 @@ let swarmFilterRunner = 'all';
 let swarmFilterState = 'all';
 let swarmSearch = '';
 let swarmCreateOpen = false;
+let swarmCreating = false;
 let swarmNewTemplate = '';
 let swarmNewClass = 'coder';
 let swarmNewRunner = '';
@@ -93,6 +94,51 @@ function swarmRerenderActive(skipIfSame) {
 function swarmIconSvg(cls, name, kind, agentCls) {
   const src = swarmLogoUrl(name || '', kind || 'hive', agentCls);
   return `<img class="${cls || 'ic-hornet'} swarm-img" src="${esc(src)}" alt="" aria-hidden="true">`;
+}
+
+const SWARM_RUNNER_META = {
+  hermes: 'Hermes (Nous Research)',
+  claude: 'Claude Code (Anthropic)',
+  antigravity: 'Google Antigravity',
+  gemini: 'Gemini CLI',
+  codex: 'OpenAI Codex',
+};
+
+const SWARM_RUNNER_ICONS = {
+  hermes: {
+    vb: '0 0 200 200',
+    body: `<rect width="200" height="200" rx="36" fill="#1a1a1a"/><path d="M100 18 L55 52 L68 30 L38 52 L50 34 L20 56 L100 22 L180 56 L150 34 L162 52 L132 30 L145 52 L100 18Z" fill="#F5C542"/><path d="M100 26 L70 45 L78 34 L52 48 L100 28 L148 48 L122 34 L130 45 L100 26Z" fill="#FFF8E1" opacity="0.38"/><path d="M50 60 L50 120 Q50 152 78 152 L122 152 Q150 152 150 120 L150 60" fill="none" stroke="#E5A928" stroke-width="10" stroke-linecap="round"/><line x1="100" y1="52" x2="100" y2="154" stroke="#F5C542" stroke-width="8" stroke-linecap="round"/><circle cx="100" cy="44" r="9" fill="#F5C542"/><circle cx="100" cy="44" r="4" fill="#FFF8E1" opacity="0.65"/>`,
+  },
+  claude: {
+    vb: '0 0 24 24',
+    body: `<path fill="#D97757" d="m4.714 15.956l4.718-2.648l.079-.23l-.08-.128h-.23l-.79-.048l-2.695-.073l-2.337-.097l-2.265-.122l-.57-.121l-.535-.704l.055-.353l.48-.321l.685.06l1.518.104l2.277.157l1.651.098l2.447.255h.389l.054-.158l-.133-.097l-.103-.098l-2.356-1.596l-2.55-1.688l-1.336-.972l-.722-.491L2 6.223l-.158-1.008l.656-.722l.88.06l.224.061l.893.686l1.906 1.476l2.49 1.833l.364.304l.146-.104l.018-.072l-.164-.274l-1.354-2.446l-1.445-2.49l-.644-1.032l-.17-.619a3 3 0 0 1-.103-.729L6.287.133L6.7 0l.995.134l.42.364l.619 1.415L9.735 4.14l1.555 3.03l.455.898l.243.832l.09.255h.159V9.01l.127-1.706l.237-2.095l.23-2.695l.08-.76l.376-.91l.747-.492l.583.28l.48.685l-.067.444l-.286 1.851l-.558 2.903l-.365 1.942h.213l.243-.242l.983-1.306l1.652-2.064l.728-.82l.85-.904l.547-.431h1.032l.759 1.129l-.34 1.166l-1.063 1.347l-.88 1.142l-1.263 1.7l-.79 1.36l.074.11l.188-.02l2.853-.606l1.542-.28l1.84-.315l.832.388l.09.395l-.327.807l-1.967.486l-2.307.462l-3.436.813l-.043.03l.049.061l1.548.146l.662.036h1.62l3.018.225l.79.522l.473.638l-.08.485l-1.213.62l-1.64-.389l-3.825-.91l-1.31-.329h-.183v.11l1.093 1.068l2.003 1.81l2.508 2.33l.127.578l-.321.455l-.34-.049l-2.204-1.657l-.85-.747l-1.925-1.62h-.127v.17l.443.649l2.343 3.521l.122 1.08l-.17.353l-.607.213l-.668-.122l-1.372-1.924l-1.415-2.168l-1.141-1.943l-.14.08l-.674 7.254l-.316.37l-.728.28l-.607-.461l-.322-.747l.322-1.476l.388-1.924l.316-1.53l.285-1.9l.17-.632l-.012-.042l-.14.018l-1.432 1.967l-2.18 2.945l-1.724 1.845l-.413.164l-.716-.37l.066-.662l.401-.589l2.386-3.036l1.439-1.882l.929-1.086l-.006-.158h-.055L4.138 18.56l-1.13.146l-.485-.456l.06-.746l.231-.243l1.907-1.312Z"/>`,
+  },
+  antigravity: {
+    vb: '0 0 24 24',
+    body: `<path fill="#4285F4" d="M12.006 3.02q1.736-.02 2.682 1.303q.945 1.323 1.648 2.985q.612 1.46 1.212 3.288q.6 1.829 1.256 3.683q.65 1.779 1.387 3.342q.736 1.564 1.703 2.643q.123.148.118.323t-.13.284q-.142.129-.31.135t-.31-.117q-1.745-1.627-2.933-3.434q-1.189-1.807-2.296-3.02q-.85-.95-1.823-1.51q-.972-.56-2.204-.54q-1.233-.02-2.205.54t-1.822 1.51q-1.108 1.213-2.296 3.02T2.75 20.889q-.14.123-.31.117t-.311-.135q-.123-.11-.129-.284t.117-.323q.967-1.06 1.704-2.633t1.387-3.352q.655-1.854 1.255-3.683t1.212-3.288q.704-1.662 1.649-2.985t2.682-1.304"/>`,
+  },
+  gemini: {
+    vb: '0 0 24 24',
+    body: `<path fill="#4285F4" d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10Z"/>`,
+  },
+  default: {
+    vb: '0 0 24 24',
+    body: `<rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4"/>`,
+  },
+};
+
+function swarmRunnerIcon(runner, extraCls) {
+  const slug = String(runner || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const spec = SWARM_RUNNER_ICONS[slug] || SWARM_RUNNER_ICONS.default;
+  const cls = 'sw-runner-ico' + (extraCls ? ' ' + extraCls : '');
+  return `<svg class="${esc(cls)}" viewBox="${esc(spec.vb)}" aria-hidden="true">${spec.body}</svg>`;
+}
+
+function swarmRunnerBadge(runner) {
+  const raw = String(runner || '').trim();
+  const slug = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const tip = SWARM_RUNNER_META[slug] || (raw ? 'Harnais : ' + raw : 'Harnais inconnu');
+  return `<span class="tag sw-runner${slug ? ' sw-runner-' + esc(slug) : ''}" title="${esc(tip)}">${swarmRunnerIcon(slug)}<span>${esc(raw || '?')}</span></span>`;
 }
 
 function swarmStopPoll() {
@@ -600,6 +646,8 @@ function swarmQuickCreate() {
   swarmTab = 'agents';
   swarmCreateOpen = true;
   renderSwarmView();
+  const st = document.getElementById('swCreateStudio');
+  if (st && st.scrollIntoView) st.scrollIntoView({block: 'nearest'});
   const inp = document.getElementById('swNewName');
   if (inp) inp.focus();
 }
@@ -735,8 +783,10 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     swarmFilterState,
     swarmSearch,
     swarmCreateOpen,
+    swarmCreating,
     swarmNewTemplate,
     swarmNewClass,
+    swarmNewRunner,
     swarmConsoleTarget,
     feedKey,
     feedsLen,
@@ -839,16 +889,17 @@ function renderSwarmView(skipIfSame) {
     <div class="sw-head">
       <div class="sw-head-l">
         <div class="sw-head-ico">${swarmIconSvg('ic-hornet')}</div>
-        <div>
+        <div class="sw-head-txt">
           <h1 class="sw-head-title">Essaim Swarm <span class="tag swarm">LiteMCP</span><span class="tag sw-a2a">A2A</span>${primaryInst && primaryInst.version ? `<span class="d-meta-pill">v${esc(primaryInst.version)}</span>` : ''}</h1>
           <div class="sw-head-sub">Orchestration multi-agents, sessions MCP r&eacute;sidentes et communications A2A</div>
         </div>
       </div>
       <div class="sw-head-acts">
-        <button type="button" data-act="swarm-live-toggle" title="Rafra&icirc;chissement automatique toutes les 5 s">${swarmLive ? '<span class="tag sw-live">LIVE</span> Pause' : 'Reprendre Live'}</button>
+        <button type="button" data-act="swarm-live-toggle" title="Rafra&icirc;chissement automatique toutes les 5 s">${swarmLive ? '<span class="tag sw-live">LIVE</span>' : 'Live OFF'}</button>
         <button type="button" data-act="swarm-refresh" title="Rafra&icirc;chir maintenant">${ic('refresh')} Actualiser</button>
         <button type="button" data-act="scan" title="Scanner les ports locaux (23080&ndash;23099)">${ic('search')} Scanner</button>
-        <button type="button" data-act="swarm-sync-logos" title="Synchroniser les logos SVG officiels depuis GitHub">Sync logos</button>
+        <button type="button" data-act="swarm-sync-logos" title="Synchroniser les logos SVG officiels depuis GitHub">Logos</button>
+        <span class="sw-act-sep" aria-hidden="true"></span>
         ${primaryCta}
       </div>
     </div>
@@ -857,30 +908,30 @@ function renderSwarmView(skipIfSame) {
 
     <div class="sw-kpis">
       <div class="sw-kpi ${instKpiCls}">
-        <span class="k-lbl">Orchestrateur</span>
+        <div class="k-head"><span class="k-lbl">Orchestrateur</span><span class="dot ${upInsts.length > 0 ? 'UP' : 'DOWN'}"></span></div>
         <span class="k-val">${esc(instKpiVal)}</span>
         <span class="k-sub" title="${esc(instKpiSub)}">${esc(instKpiSub)}</span>
       </div>
       <div class="sw-kpi accent-cyan">
-        <span class="k-lbl">Agents r&eacute;sidents</span>
+        <div class="k-head"><span class="k-lbl">R&eacute;sidents MCP</span><span class="dot ${resUp > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(resUp))}/${esc(String(ress.length))}</span>
-        <span class="k-sub">${ress.length ? 'MCP actifs (outils r\u00e9sidents)' : 'aucun r\u00e9sident d\u00e9marr\u00e9'}</span>
+        <span class="k-sub">${ress.length ? 'serveurs r\u00e9sidents suivis' : 'aucun r\u00e9sident d\u00e9marr\u00e9'}</span>
       </div>
       <div class="sw-kpi accent-orange">
-        <span class="k-lbl">Agents configur&eacute;s</span>
+        <div class="k-head"><span class="k-lbl">Configur&eacute;s</span><span class="dot ${agents.length > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(agents.length))}</span>
         <span class="k-sub">${esc(runnerSub)}</span>
       </div>
       <div class="sw-kpi">
-        <span class="k-lbl">Activit&eacute; &amp; Flux</span>
+        <div class="k-head"><span class="k-lbl">Activit&eacute; A2A</span><span class="dot ${(runningJobs + activeRuns) > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(runningJobs + activeRuns))} <span class="k-sub">en cours</span></span>
-        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) non suivie(s)' : esc(String(totalTurns)) + ' tour(s) A2A termin\u00e9(s)'}</span>
+        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) non suivie(s)' : esc(String(totalTurns)) + ' tour(s) termin\u00e9(s)'}</span>
       </div>
     </div>
 
     <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
-      <button type="button" class="sw-tab ${swarmTab==='hive'?'sel':''}" role="tab" aria-selected="${swarmTab==='hive'?'true':'false'}" data-act="swarm-tab" data-tab="hive">Vue d'ensemble &amp; A2A <span class="sw-tab-badge">${esc(String(ress.length))}</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents">Agents persistants <span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
+      <button type="button" class="sw-tab ${swarmTab==='hive'?'sel':''}" role="tab" aria-selected="${swarmTab==='hive'?'true':'false'}" data-act="swarm-tab" data-tab="hive">Vue d'ensemble <span class="sw-tab-badge">${esc(String(ress.length))}</span></button>
+      <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents">Agents <span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
       <button type="button" class="sw-tab ${swarmTab==='console'?'sel':''}" role="tab" aria-selected="${swarmTab==='console'?'true':'false'}" data-act="swarm-tab" data-tab="console">Console &amp; Config</button>
       <button type="button" class="sw-tab ${swarmTab==='runs'?'sel':''}" role="tab" aria-selected="${swarmTab==='runs'?'true':'false'}" data-act="swarm-tab" data-tab="runs">Runs &amp; Parall&egrave;le${(runningJobs + activeRuns) ? ` <span class="sw-tab-badge">${esc(String(runningJobs + activeRuns))}</span>` : ''}</button>
     </div>
@@ -1117,7 +1168,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
       </div>
       <div class="sw-node-meta">
         ${agCls ? `<span class="tag swarm-res">${esc(agCls)}</span>` : '<span class="tag swarm-res">r&eacute;sident</span>'}
-        ${st.runner ? `<span class="tag sw-runner">${esc(st.runner)}</span>` : ''}
+        ${st.runner ? swarmRunnerBadge(st.runner) : ''}
         ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
@@ -1233,6 +1284,190 @@ function renderClassSelect(agentName, serverId, curCls) {
   return `<select class="sw-cls-sel" aria-label="Classe de ${esc(agentName || serverId)}" data-act="swarm-set-cls" data-agent="${esc(agentName || '')}" data-id="${esc(serverId || '')}" title="Changer la classe / le logo officiel de cet agent">${opts}</select>`;
 }
 
+function swarmDefaultNewRunner(agents) {
+  if (swarmNewRunner) return swarmNewRunner;
+  if (agents.length && !agents.some(a => a.runner === 'claude')) {
+    return agents[0].runner || 'hermes';
+  }
+  return 'claude';
+}
+
+function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
+  const defNewRunner = swarmDefaultNewRunner(agents);
+  const templates = (activeUpInst && activeUpInst.templates) || [];
+  const selTpl = swarmNewTemplate ? templates.find(t => t.name === swarmNewTemplate) : null;
+  const clsOpts = SWARM_CLASSES.map(([id, lbl]) =>
+    `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
+  ).join('');
+
+  const runnerCounts = {hermes: 0, antigravity: 0, claude: 0};
+  agents.forEach(a => {
+    const r = a.runner || 'claude';
+    runnerCounts[r] = (runnerCounts[r] || 0) + 1;
+  });
+
+  const hermesProfiles = agents.filter(a => a.runner === 'hermes').map(a => a.name);
+  const otherProfiles = agents.filter(a => a.runner !== 'hermes').map(a => a.name);
+  const cloneCandidates = defNewRunner === 'hermes' ? hermesProfiles : otherProfiles;
+
+  const modelPresets = defNewRunner === 'hermes'
+    ? ['glm-5.3', 'deepseek-chat', 'deepseek-reasoner', 'claude-sonnet-4-5']
+    : (defNewRunner === 'antigravity'
+        ? ['gemini-2.5-pro', 'gemini-2.5-flash']
+        : ['sonnet', 'opus', 'haiku']);
+  const modelDatalist = `<datalist id="swModelPresets">${modelPresets.map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist>`;
+  const cloneDatalist = `<datalist id="swClonePresets">${cloneCandidates.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>`;
+
+  const tplCards = [`<button type="button" class="sw-tpl-card ${!swarmNewTemplate ? 'is-sel' : ''}" data-act="swarm-pick-tpl" data-tpl="" aria-pressed="${!swarmNewTemplate ? 'true' : 'false'}">
+      <span class="sw-tpl-ico">${swarmIconSvg('ic-hornet', swarmNewClass || 'custom', 'resident', swarmNewClass || 'custom')}</span>
+      <span class="sw-tpl-txt">
+        <span class="sw-tpl-nm">Sur mesure</span>
+        <span class="sw-tpl-desc">Prompt syst&egrave;me libre et configuration personnalis&eacute;e</span>
+      </span>
+    </button>`].concat(templates.map(t => {
+      const isSel = swarmNewTemplate === t.name;
+      const tCls = t.class || t.name;
+      return `<button type="button" class="sw-tpl-card ${isSel ? 'is-sel' : ''}" data-act="swarm-pick-tpl" data-tpl="${esc(t.name)}" aria-pressed="${isSel ? 'true' : 'false'}">
+        <span class="sw-tpl-ico">${swarmIconSvg('ic-hornet', tCls, 'resident', t.class || '')}</span>
+        <span class="sw-tpl-txt">
+          <span class="sw-tpl-nm">${esc(t.name)}${t.source === 'workspace' ? ' <span class="d-meta-pill">ws</span>' : ''}</span>
+          <span class="sw-tpl-desc">${esc(t.description || 'Mod\u00e8le officiel Swarm-control')}</span>
+        </span>
+      </button>`;
+    })).join('');
+
+  const tplHintHtml = selTpl ? `<div class="sw-tpl-hint">
+    <span><b>${esc(selTpl.name)}</b> &mdash; ${esc(selTpl.description || '')}</span>
+    ${(selTpl.requiredVars && selTpl.requiredVars.length) ? `<span class="d-meta-pill">Variables requises : ${esc(selTpl.requiredVars.join(', '))}</span>` : ''}
+    ${(selTpl.expectedMcpServers && selTpl.expectedMcpServers.length) ? `<span class="d-meta-pill">MCP attendus : ${esc(selTpl.expectedMcpServers.join(', '))}</span>` : ''}
+    ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))}</span>` : ''}
+  </div>` : '';
+
+  const runnerDefs = [
+    {
+      id: 'hermes',
+      title: 'Hermes',
+      badge: runnerCounts.hermes ? `<span class="tag sw-idle">${esc(String(runnerCounts.hermes))} configur&eacute;${runnerCounts.hermes > 1 ? 's' : ''}</span>` : '<span class="d-meta-pill">profil YAML</span>',
+      sub: 'Profil isol\u00e9 ~/.hermes (SOUL.md, config.yaml, clonage 1-clic)',
+    },
+    {
+      id: 'antigravity',
+      title: 'Antigravity',
+      badge: runnerCounts.antigravity ? `<span class="tag sw-idle">${esc(String(runnerCounts.antigravity))} configur&eacute;${runnerCounts.antigravity > 1 ? 's' : ''}</span>` : '<span class="tag swarm-res">CLI pr&ecirc;t</span>',
+      sub: 'Ex\u00e9cution locale directe via agy CLI (Gemini 2.5 Pro / Flash)',
+    },
+    {
+      id: 'claude',
+      title: 'Claude Code',
+      badge: runnerCounts.claude ? `<span class="tag sw-idle">${esc(String(runnerCounts.claude))} configur&eacute;${runnerCounts.claude > 1 ? 's' : ''}</span>` : '<span class="d-meta-pill">cl&eacute; API</span>',
+      sub: 'Claude CLI avec settings.json, .mcp.json et ANTHROPIC_AUTH_TOKEN',
+    },
+  ];
+  const runnerCards = runnerDefs.map(r => {
+    const isSel = defNewRunner === r.id;
+    return `<button type="button" class="sw-runner-card ${isSel ? 'is-sel' : ''}" data-act="swarm-pick-runner" data-runner="${esc(r.id)}" aria-pressed="${isSel ? 'true' : 'false'}">
+      <span class="sw-runner-top"><span class="sw-runner-nm">${swarmRunnerIcon(r.id, 'lg')}<span>${esc(r.title)}</span></span>${r.badge}</span>
+      <span class="sw-runner-sub">${esc(r.sub)}</span>
+    </button>`;
+  }).join('');
+
+  const cloneLabel = defNewRunner === 'hermes' ? 'Cloner un profil Hermes' : 'Copier env (copyEnvFrom)';
+  const cloneHint = defNewRunner === 'hermes'
+    ? (hermesProfiles.length ? `${hermesProfiles.length} profil(s)` : 'optionnel')
+    : 'optionnel';
+  const clonePlaceholder = defNewRunner === 'hermes'
+    ? (hermesProfiles[0] ? `ex. ${hermesProfiles[0]} (copie cl\u00e9s & config)` : 'ex. explorateur (profil existant)')
+    : 'Agent source ou chemin settings.json';
+
+  return `<div class="sw-studio" id="swCreateStudio">
+    ${modelDatalist}${cloneDatalist}
+    <input type="hidden" id="swNewRunner" value="${esc(defNewRunner)}">
+    <div class="sw-studio-head">
+      <div class="sw-studio-id">
+        <div id="swNewClsPrev" class="sw-studio-avatar">${swarmIconSvg('ic-hornet', swarmNewClass, 'resident', swarmNewClass)}</div>
+        <div>
+          <h2 class="sw-studio-title">Studio de cr&eacute;ation d'agent <span class="tag swarm">${esc(selTpl ? selTpl.name : 'sur mesure')}</span> ${swarmRunnerBadge(defNewRunner)}</h2>
+          <div class="sw-studio-sub">Orchestrateur cible : ${esc(activeUpInst ? activeUpInst.label : 'aucune instance UP')} &middot; Configuration persist&eacute;e et pr&ecirc;te pour LiteMCP / A2A</div>
+        </div>
+      </div>
+      ${agents.length > 0 ? `<button type="button" data-act="swarm-toggle-create">Fermer</button>` : ''}
+    </div>
+
+    <div class="sw-studio-body">
+      <div class="sw-studio-sec">
+        <div class="sw-step-lbl">
+          <span class="sw-step-l"><span class="sw-step-num">01</span> Arch&eacute;type &amp; Mod&egrave;le m&eacute;tier</span>
+          <span class="sw-lbl-hint">${esc(String(templates.length))} mod&egrave;le(s) Swarm-control</span>
+        </div>
+        <div class="sw-tpl-grid" role="group" aria-label="Choisir un mod&egrave;le d'agent">${tplCards}</div>
+        ${tplHintHtml}
+      </div>
+
+      <div class="sw-studio-sec">
+        <div class="sw-step-lbl">
+          <span class="sw-step-l"><span class="sw-step-num">02</span> Moteur d'ex&eacute;cution &amp; Identit&eacute;</span>
+          <span class="sw-lbl-hint">Alignement et pr&eacute;r&eacute;glages adapt&eacute;s au runner</span>
+        </div>
+        <div class="sw-runner-grid" role="group" aria-label="Choisir le runner">${runnerCards}</div>
+        <div class="sw-tpl-hint"><span>Cr&eacute;ation limit&eacute;e aux runners natifs. Un runner g&eacute;n&eacute;rique (gemini, opencode&hellip; ou <code>runners/&lt;nom&gt;.json</code>) n'a ni profil, ni r&eacute;sidence, ni pairs : lancez-le depuis Console ou Runs.</span></div>
+        <div class="sw-studio-grid">
+          <div class="sw-field">
+            <label for="swNewName"><span>Identifiant de l'agent</span><span class="sw-lbl-hint">${defNewRunner === 'hermes' ? '[a-z0-9_-]' : '[A-Za-z0-9_-]'}</span></label>
+            <input id="swNewName" placeholder="${defNewRunner === 'hermes' ? 'ex. analyste_ia, ops_bot' : 'ex. reviewer, architecte, ops'}" autocomplete="off">
+          </div>
+          <div class="sw-field">
+            <label for="swNewClass"><span>Classe &amp; Embl&egrave;me SVG</span><span class="sw-lbl-hint">ic&ocirc;ne anim&eacute;e</span></label>
+            <select id="swNewClass" data-act="swarm-new-cls">${clsOpts}</select>
+          </div>
+          <div class="sw-field">
+            <label for="swNewModel"><span>Mod&egrave;le IA</span><span class="sw-lbl-hint">optionnel</span></label>
+            <input id="swNewModel" list="swModelPresets" placeholder="ex. ${esc(modelPresets.slice(0, 2).join(', '))}">
+          </div>
+          <div class="sw-field">
+            <label for="swNewClone"><span>${esc(cloneLabel)}</span><span class="sw-lbl-hint">${esc(cloneHint)}</span></label>
+            <input id="swNewClone" list="swClonePresets" placeholder="${esc(clonePlaceholder)}">
+          </div>
+        </div>
+      </div>
+
+      <div class="sw-studio-sec">
+        <div class="sw-step-lbl">
+          <span class="sw-step-l"><span class="sw-step-num">03</span> Persona syst&egrave;me &amp; D&eacute;ploiement</span>
+          <span class="sw-lbl-hint">${defNewRunner === 'hermes' ? 'SOUL.md' : 'prompt.md'}</span>
+        </div>
+        <div class="sw-field">
+          <label for="swNewPrompt"><span>Instructions syst&egrave;me</span><span class="sw-lbl-hint">${selTpl ? 'optionnel (mod\u00e8le ' + esc(selTpl.name) + ' actif)' : 'requis sans mod\u00e8le'}</span></label>
+          <textarea id="swNewPrompt" placeholder="${selTpl ? 'Laissez vide pour utiliser la persona officielle du mod\u00e8le \u00ab ' + esc(selTpl.name) + ' \u00bb, ou ajoutez vos consignes sp\u00e9cifiques\u2026' : 'D\u00e9crivez la mission, les outils autoris\u00e9s et le format de r\u00e9ponse attendu de cet agent\u2026'}"></textarea>
+        </div>
+        <div class="sw-opt-grid">
+          <label class="sw-opt-card" for="swNewResident">
+            <input type="checkbox" id="swNewResident" checked>
+            <span class="sw-opt-txt">
+              <span class="sw-opt-t">D&eacute;marrer imm&eacute;diatement en agent r&eacute;sident MCP</span>
+              <span class="sw-opt-d">Lance un serveur LiteMCP d&eacute;di&eacute; sur port local et l'épingle dans l'Explorateur</span>
+            </span>
+          </label>
+          <label class="sw-opt-card" for="swNewExe">
+            <input type="checkbox" id="swNewExe">
+            <span class="sw-opt-txt">
+              <span class="sw-opt-t">Compiler un binaire autonome (<code>bin/&lt;nom&gt;</code>)</span>
+              <span class="sw-opt-d">G&eacute;n&egrave;re aussi un ex&eacute;cutable autonome pr&ecirc;t pour un lancement externe</span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="sw-studio-foot">
+      <div class="sw-studio-foot-meta">Cible : <b>${esc(activeUpInst ? activeUpInst.label : 'indisponible')}</b> &middot; Runner : <b>${esc(defNewRunner)}</b>${selTpl ? ` &middot; Mod&egrave;le : <b>${esc(selTpl.name)}</b>` : ''}</div>
+      <div class="sw-studio-foot-acts">
+        ${agents.length > 0 ? `<button type="button" data-act="swarm-toggle-create">Annuler</button>` : ''}
+        <button type="button" class="primary" data-act="swarm-create-submit" ${(!upInsts.length || swarmCreating) ? 'disabled' : ''}>${swarmCreating ? 'Cr\u00e9ation en cours\u2026' : 'Cr\u00e9er l\'agent'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderSwarmAgentsTab(insts, agents) {
   const upInsts = insts.filter(i => i.state === 'UP');
   const instOpts = insts.map(i =>
@@ -1252,48 +1487,9 @@ function renderSwarmAgentsTab(insts, agents) {
     return true;
   });
 
-  const clsOpts = SWARM_CLASSES.map(([id, lbl]) =>
-    `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
-  ).join('');
   const activeUpInst = upInsts.find(i => i.id === swarmSelectedInst) || upInsts[0] || null;
-  const templates = (activeUpInst && activeUpInst.templates) || [];
-  const tplOpts = ['<option value="">Prompt libre (sans mod\u00e8le)</option>'].concat(templates.map(t =>
-    `<option value="${esc(t.name)}"${swarmNewTemplate === t.name ? ' selected' : ''}>${esc(t.name)}${t.source === 'workspace' ? ' [ws]' : ''}</option>`
-  )).join('');
-  const selTpl = swarmNewTemplate ? templates.find(t => t.name === swarmNewTemplate) : null;
-  const tplHintHtml = selTpl ? `<div class="sw-tpl-hint">
-    <span><b>${esc(selTpl.name)}</b> : ${esc(selTpl.description || '')}</span>
-    ${(selTpl.requiredVars && selTpl.requiredVars.length) ? `<span class="d-meta-pill">Variables requises : ${esc(selTpl.requiredVars.join(', '))}</span>` : ''}
-    ${(selTpl.expectedMcpServers && selTpl.expectedMcpServers.length) ? `<span class="d-meta-pill">MCP attendus : ${esc(selTpl.expectedMcpServers.join(', '))}</span>` : ''}
-    ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))}</span>` : ''}
-  </div>` : '';
-
-  let createHtml = '';
-  if (swarmCreateOpen || (upInsts.length > 0 && agents.length === 0)) {
-    const defNewRunner = swarmNewRunner || ((agents.length && !agents.some(a => a.runner === 'claude')) ? (agents[0].runner || 'claude') : 'claude');
-    createHtml = `<div class="sw-form">
-      <div class="sw-sec-head">
-        <h2><span id="swNewClsPrev" class="sw-cls-prev">${swarmIconSvg('ic-hornet', swarmNewClass, 'resident', swarmNewClass)}</span> Cr&eacute;er un agent Swarm-control</h2>
-        ${agents.length > 0 ? `<button type="button" data-act="swarm-toggle-create">Fermer</button>` : ''}
-      </div>
-      <div class="sw-form-row">
-        <div class="sw-field"><label for="swNewName">Nom de l'agent</label><input id="swNewName" placeholder="ex. alice, reviewer, ops"></div>
-        ${templates.length ? `<div class="sw-field"><label for="swNewTemplate">Mod&egrave;le (<code>template</code>)</label><select id="swNewTemplate" data-act="swarm-new-tpl">${tplOpts}</select></div>` : ''}
-        <div class="sw-field"><label for="swNewClass">Classe / Logo</label><select id="swNewClass" data-act="swarm-new-cls">${clsOpts}</select></div>
-        <div class="sw-field"><label for="swNewRunner">Runner</label><select id="swNewRunner"><option value="claude"${defNewRunner==='claude'?' selected':''}>claude</option><option value="hermes"${defNewRunner==='hermes'?' selected':''}>hermes</option><option value="antigravity"${defNewRunner==='antigravity'?' selected':''}>antigravity</option></select></div>
-        <div class="sw-field"><label for="swNewModel">Mod&egrave;le IA (optionnel)</label><input id="swNewModel" placeholder="ex. sonnet, opus, gemini-2.5-pro"></div>
-        <div class="sw-field"><label for="swNewClone">Cloner / Copier env (opt.)</label><input id="swNewClone" placeholder="profil Hermes ou settings.json"></div>
-      </div>
-      <div class="sw-tpl-hint"><span>Cr&eacute;ation limit&eacute;e aux runners natifs. Un runner g&eacute;n&eacute;rique (gemini, opencode&hellip; ou <code>runners/&lt;nom&gt;.json</code>) n'a ni profil, ni r&eacute;sidence, ni pairs : lancez-le depuis Console ou Runs.</span></div>
-      ${tplHintHtml}
-      <div class="sw-field"><label for="swNewPrompt">Prompt syst&egrave;me (<code>prompt.md</code> / <code>SOUL.md</code>)${selTpl ? ' <span class="d-meta-pill">optionnel avec mod&egrave;le</span>' : ''}</label><textarea id="swNewPrompt" placeholder="${selTpl ? 'Laissez vide pour utiliser la persona du mod\u00e8le\u2026' : 'D\u00e9crivez la mission, les outils et les consignes de cet agent\u2026'}"></textarea></div>
-      <div class="sw-toolbar">
-        <label class="sw-check"><input type="checkbox" id="swNewResident" checked> D&eacute;marrer imm&eacute;diatement en agent r&eacute;sident MCP</label>
-        <label class="sw-check"><input type="checkbox" id="swNewExe"> Cr&eacute;er aussi un binaire autonome (<code>bin/&lt;nom&gt;</code>)</label>
-        <button type="button" class="primary" data-act="swarm-create-submit" ${upInsts.length ? '' : 'disabled'}>Cr&eacute;er l'agent</button>
-      </div>
-    </div>`;
-  }
+  const studioOpen = swarmCreateOpen || (upInsts.length > 0 && agents.length === 0);
+  const createHtml = studioOpen ? renderSwarmCreateStudio(activeUpInst, upInsts, agents) : '';
 
   let cardsHtml = '';
   if (!upInsts.length) {
@@ -1324,7 +1520,7 @@ function renderSwarmAgentsTab(insts, agents) {
           </div>
         </div>
         <div class="sw-card-meta">
-          <span class="tag sw-runner">${esc(a.runner || '?')}</span>
+          ${swarmRunnerBadge(a.runner)}
           ${a.model ? `<span class="d-meta-pill">${esc(a.model)}</span>` : ''}
           ${promptKb ? `<span class="d-meta-pill" title="Taille du prompt">${esc(promptKb)}</span>` : ''}
           ${mcpCount ? `<span class="d-meta-pill" title="${esc(a.mcpServers.join(', '))}">${esc(String(mcpCount))} MCP</span>` : ''}
@@ -1347,7 +1543,8 @@ function renderSwarmAgentsTab(insts, agents) {
     cardsHtml += '</div>';
   }
 
-  return `<div class="sw-sec-head">
+  return `${createHtml}
+    <div class="sw-filter-bar">
       <div class="sw-toolbar">
         ${insts.length > 1 ? `<select id="swInstSel" aria-label="Instance Swarm" data-act="swarm-inst-change">${instOpts}</select>` : ''}
         <select id="swRunFilter" aria-label="Filtrer par runner" data-act="swarm-filter-change">
@@ -1362,11 +1559,10 @@ function renderSwarmAgentsTab(insts, agents) {
           <option value="running"${swarmFilterState==='running'?' selected':''}>En cours</option>
           <option value="session"${swarmFilterState==='session'?' selected':''}>Avec session</option>
         </select>
-        <input id="swAgentSearch" placeholder="Rechercher un agent&hellip;" value="${esc(swarmSearch)}" data-act="swarm-filter-change">
+        <input id="swAgentSearch" placeholder="Rechercher un agent (nom, runner, mod&egrave;le)&hellip;" value="${esc(swarmSearch)}" data-act="swarm-filter-change">
       </div>
-      ${agents.length > 0 ? `<button type="button" class="primary" data-act="swarm-toggle-create">${swarmCreateOpen ? 'Fermer formulaire' : '+ Nouvel agent'}</button>` : ''}
+      ${agents.length > 0 ? `<button type="button" class="primary" data-act="swarm-toggle-create">${swarmCreateOpen ? 'Fermer le studio' : '+ Nouvel agent'}</button>` : ''}
     </div>
-    ${createHtml}
     ${cardsHtml}`;
 }
 
@@ -1575,6 +1771,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
     }
     statusBar = `<div class="sw-status-bar">
       <span class="tag ${stName === 'busy' ? 'sw-busy' : (selectedRes.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
+      ${st.runner ? swarmRunnerBadge(st.runner) : ''}
       ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
       <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
       <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
@@ -1651,7 +1848,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
 
     <div class="sw-console-box">
       <div class="sw-sec-head">
-        <h2>Configuration${swarmCfgAgent ? ' : ' + esc(swarmCfgAgent) : ''}${isGlobalRo ? ' <span class="d-meta-pill">lecture seule</span>' : ''}</h2>
+        <h2>Configuration${swarmCfgAgent ? ' : ' + esc(swarmCfgAgent) + ' ' + swarmRunnerBadge(activeRunner) : ''}${isGlobalRo ? ' <span class="d-meta-pill">lecture seule</span>' : ''}</h2>
         <div class="sw-toolbar">
           <select id="swCfgAgentSel" aria-label="Agent &agrave; configurer" data-act="swarm-cfg-pick">
             <option value="">Choisir un agent&hellip;</option>
@@ -1860,7 +2057,7 @@ function renderSwarmDetailChat(s) {
   const stName = st.state || (s.state === 'UP' ? 'idle' : 'offline');
   const barHtml = `<div class="sw-status-bar">
     <span class="tag ${stName === 'busy' ? 'sw-busy' : (s.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
-    ${st.runner ? `<span class="tag sw-runner">${esc(st.runner)}</span>` : ''}
+    ${st.runner ? swarmRunnerBadge(st.runner) : ''}
     ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
     <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
     <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
@@ -1985,12 +2182,16 @@ function swarmFilterChange() {
 function swarmToggleCreate() {
   swarmCreateOpen = !swarmCreateOpen;
   renderSwarmView();
+  if (swarmCreateOpen) {
+    const inp = document.getElementById('swNewName');
+    if (inp) inp.focus();
+  }
 }
 
-function swarmNewTemplateChange(el) {
+function swarmPickTemplate(tplName) {
   const prevRun = document.getElementById('swNewRunner')?.value || '';
   if (prevRun) swarmNewRunner = prevRun;
-  swarmNewTemplate = (el && el.value) || '';
+  swarmNewTemplate = tplName || '';
   const allTpls = ((swarmData && swarmData.instances) || []).flatMap(i => i.templates || []);
   const tpl = allTpls.find(t => t.name === swarmNewTemplate);
   if (tpl && tpl.class) swarmNewClass = tpl.class;
@@ -2005,21 +2206,36 @@ function swarmNewTemplateChange(el) {
   }
 }
 
+function swarmPickRunner(runner) {
+  if (!runner) return;
+  swarmNewRunner = runner;
+  renderSwarmView();
+}
+
 async function swarmCreateSubmit() {
+  if (swarmCreating) return;
   const insts = (swarmData && swarmData.instances) || [];
   const upInst = insts.find(i => i.id === swarmSelectedInst && i.state === 'UP') || insts.find(i => i.state === 'UP') || insts[0];
   const inst = upInst ? upInst.id : '';
   const name = (document.getElementById('swNewName')?.value || '').trim();
-  const template = (document.getElementById('swNewTemplate')?.value || swarmNewTemplate || '').trim();
+  const template = (swarmNewTemplate || '').trim();
   const agentCls = document.getElementById('swNewClass')?.value || swarmNewClass || 'coder';
-  const runner = document.getElementById('swNewRunner')?.value || swarmNewRunner || 'claude';
+  const runner = document.getElementById('swNewRunner')?.value || swarmDefaultNewRunner(swarmAllAgents());
   const model = (document.getElementById('swNewModel')?.value || '').trim();
   const cloneVal = (document.getElementById('swNewClone')?.value || '').trim();
   const prompt = (document.getElementById('swNewPrompt')?.value || '').trim();
   const resident = !!document.getElementById('swNewResident')?.checked;
   const executable = !!document.getElementById('swNewExe')?.checked;
   if (!inst) { toast('Aucune instance Swarm UP disponible', 'err', 3000); return; }
-  if (!name || (!prompt && !template)) { toast('Nom et prompt (ou mod\u00e8le) requis', 'err', 3000); return; }
+  if (!name || (!prompt && !template)) { toast('Identifiant et instructions (ou mod\u00e8le) requis', 'err', 3000); return; }
+  if (runner === 'hermes' && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) {
+    toast('Hermes exige un identifiant en minuscules [a-z0-9_-] (ex. analyste_ia)', 'err', 3500);
+    return;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+    toast('Identifiant invalide : lettres, chiffres, _ ou - uniquement', 'err', 3500);
+    return;
+  }
   const payload = {action: 'swarm_create_agent', instance_id: inst, name, runner, resident, executable, class: agentCls};
   if (template) payload.template = template;
   if (prompt) payload.prompt = prompt;
@@ -2028,18 +2244,25 @@ async function swarmCreateSubmit() {
     if (runner === 'hermes') payload.cloneFrom = cloneVal;
     else payload.copyEnvFrom = cloneVal;
   }
-  const j = await postAction(payload);
-  if (j && j.ok) {
-    const d = j.data || {};
-    const buildHint = (d.build && d.build.status === 'building') ? ' (compilation lanc\u00e9e)' : '';
-    toast(`Agent \u00ab ${name} \u00bb cr\u00e9\u00e9${j.followed_id ? ' et suivi en r\u00e9sident' : ''}${buildHint}`, 'ok', 3000);
-    const partialErr = d.executableError || d.residentError || d.templateError || d.classError;
-    if (partialErr) toast(String(partialErr), 'err', 4500);
-    swarmCreateOpen = false;
-    swarmNewTemplate = '';
-    swarmNewRunner = '';
-    await load();
-    await swarmRefresh(false);
+  swarmCreating = true;
+  renderSwarmView();
+  try {
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      const d = j.data || {};
+      const buildHint = (d.build && d.build.status === 'building') ? ' (compilation lanc\u00e9e)' : '';
+      toast(`Agent \u00ab ${name} \u00bb cr\u00e9\u00e9${j.followed_id ? ' et suivi en r\u00e9sident' : ''}${buildHint}`, 'ok', 3000);
+      const partialErr = d.executableError || d.residentError || d.templateError || d.classError;
+      if (partialErr) toast(String(partialErr), 'err', 4500);
+      swarmCreateOpen = false;
+      swarmNewTemplate = '';
+      swarmNewRunner = '';
+      await load();
+      await swarmRefresh(false);
+    }
+  } finally {
+    swarmCreating = false;
+    renderSwarmView();
   }
 }
 

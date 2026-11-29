@@ -128,6 +128,7 @@ function restoreFocus() {
     }
   }
 }
+let _confirmOnChange = null;
 function askConfirm(opts) {
   const o = typeof opts === 'string' ? {msg: opts} : (opts || {});
   const dlg = document.getElementById('confirmDlg');
@@ -137,6 +138,7 @@ function askConfirm(opts) {
     _confirmResolve = null;
     old.resolve(false);
   }
+  _confirmOnChange = typeof o.onChange === 'function' ? o.onChange : null;
   if (!dlg.open) rememberFocus();
   document.getElementById('confirmDlgTitle').textContent = o.title || 'Confirmation';
   document.getElementById('confirmDlgMsg').textContent = o.msg || '';
@@ -146,9 +148,23 @@ function askConfirm(opts) {
   const inpBox = document.getElementById('confirmDlgInputs');
   if (Array.isArray(o.inputs) && o.inputs.length) {
     inpBox.hidden = false;
-    inpBox.innerHTML = o.inputs.map(f =>
-      `<div><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><input id="cdlg_${esc(f.id)}" type="${esc(f.type || 'text')}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}"></div>`
-    ).join('');
+    inpBox.innerHTML = o.inputs.map(f => {
+      const hid = f.hidden ? ' hidden' : '';
+      const hint = f.hint ? `<div class="confirm-field-hint">${esc(f.hint)}</div>` : '';
+      if (f.type === 'select') {
+        const optsHtml = (f.options || []).map(opt => {
+          const val = typeof opt === 'object' ? opt.value : opt;
+          const lbl = typeof opt === 'object' ? opt.label : opt;
+          const sel = String(val) === String(f.value ?? '') ? ' selected' : '';
+          return `<option value="${esc(val)}"${sel}>${esc(lbl)}</option>`;
+        }).join('');
+        return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><select id="cdlg_${esc(f.id)}">${optsHtml}</select>${hint}</div>`;
+      }
+      if (f.type === 'textarea') {
+        return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><textarea id="cdlg_${esc(f.id)}" rows="${esc(f.rows || 5)}" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>${hint}</div>`;
+      }
+      return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><input id="cdlg_${esc(f.id)}" type="${esc(f.type || 'text')}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">${hint}</div>`;
+    }).join('');
   } else {
     inpBox.hidden = true;
     inpBox.innerHTML = '';
@@ -172,6 +188,7 @@ function finishConfirmDlg(accepted) {
   const dlg = document.getElementById('confirmDlg');
   const pending = _confirmResolve;
   _confirmResolve = null;
+  _confirmOnChange = null;
   let val = accepted;
   if (accepted && pending && pending.inputs) {
     val = {};
@@ -376,6 +393,7 @@ let _sshDiscoverIv = null;
     cd.addEventListener('cancel', e => { e.preventDefault(); confirmDlgCancel(); });
     cd.addEventListener('click', e => { if (e.target === cd) confirmDlgCancel(); });
     cd.addEventListener('close', () => { if (_confirmResolve) finishConfirmDlg(false); });
+    cd.addEventListener('change', e => { if (_confirmOnChange) _confirmOnChange(e, cd); });
     cd.addEventListener('keydown', e => {
       if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && e.target.closest('#confirmDlgInputs')) {
         e.preventDefault();
@@ -1584,8 +1602,9 @@ function typeBadge(s) {
   const via = s.via_ssh ? '\u00b7SSH' : '';
   const viaTip = s.via_ssh ? ' — sondé via SSH depuis la machine (interne)' : '';
   const suffix = (lan ? ' — serveur distant (LAN)' : '') + viaTip;
+  const tls = !!(s.transport_info && s.transport_info.tls);
   if (s.ws) return `<span class="tag ws" title="WebSocket — le serveur accepte une upgrade WS (101)${suffix}">WS${lan}${via}</span>`;
-  return `<span class="tag http" title="HTTP streamable${suffix}">HTTP${lan}${via}</span>`;
+  return `<span class="tag ${tls ? 'https' : 'http'}" title="${tls ? 'HTTPS (TLS) streamable' : 'HTTP streamable'}${suffix}">${tls ? 'HTTPS' : 'HTTP'}${lan}${via}</span>`;
 }
 
 // Badge du framework détecté par fingerprint :
@@ -2166,8 +2185,9 @@ const srvName = s => (s.label || s.id || 'serveur').toLowerCase().replace(/[^a-z
    ambigu). Un seul helper pour tous les blocs d'URL (audit 04 #5). */
 const hostForUrl = h => { const s = String(h || ''); return s.includes(':') ? '[' + s + ']' : s; };
 const srvUrl = s => {
-  const h = s.transport_info.host || '127.0.0.1';
-  return 'http://' + hostForUrl(h) + ':' + s.transport_info.port + (s.transport_info.path || '/mcp');
+  const h = (s.transport_info && s.transport_info.host) || '127.0.0.1';
+  const scheme = (s.transport_info && s.transport_info.tls) ? 'https://' : 'http://';
+  return scheme + hostForUrl(h) + ':' + s.transport_info.port + (s.transport_info.path || '/mcp');
 };
 function hermesYaml(s) {
   const hUrl = hybridUrl(s);
@@ -2641,8 +2661,9 @@ function renderDetail() {
     });
   }
   const focusSpec = captureFocusIn(contentEl);
+  const isHttps = !!(s.transport === 'http' && s.transport_info && s.transport_info.tls);
   const ti = s.transport === 'http'
-    ? `HTTP ${s.transport_info.host ? s.transport_info.host + ':' : ''}${s.transport_info.port}${s.transport_info.path || '/mcp'}`
+    ? `${isHttps ? 'HTTPS' : 'HTTP'} ${s.transport_info.host ? s.transport_info.host + ':' : ''}${s.transport_info.port}${s.transport_info.path || '/mcp'}`
     : `stdio \u00b7 ${s.transport_info.program} ${(s.transport_info.args || []).join(' ')}`;
   const kvRow = (k, v) => {
     const cpy = v && v !== '—';
@@ -2651,6 +2672,8 @@ function renderDetail() {
   };
   const kv = [
     ['id', s.id], ['transport', ti],
+    ...(s.transport === 'http' && Array.isArray(s.transport_info.headers) && s.transport_info.headers.length
+      ? [['en-t\u00eates', s.transport_info.headers.join(', ') + ' (masqu\u00e9s)']] : []),
     ['origine', s.origin],
     ['bind', s.bound_host ?? '—'], ['serveur MCP', s.server_name ?? '—'],
     ['version', s.version ?? '—'], ['protocole', s.protocol ?? '—'],
@@ -2708,7 +2731,7 @@ function renderDetail() {
     <div id="toolsBulkBar" class="bulk-bar tools-bulk-bar" hidden role="region" aria-label="Actions de groupe sur les outils s&eacute;lectionn&eacute;s"></div>
     <div id="toolsRowsBox">${renderToolsRowsHtml(s)}</div>`;
   const endpointLabel = s.transport === 'http'
-    ? ((s.transport_info.host || '127.0.0.1') + ':' + s.transport_info.port + (s.transport_info.path || '/mcp'))
+    ? (isHttps ? srvUrl(s) : ((s.transport_info.host || '127.0.0.1') + ':' + s.transport_info.port + (s.transport_info.path || '/mcp')))
     : (hybridUrl(s) || ('stdio · ' + (s.transport_info.program || '')));
   const showErrBanner = !!(s.last_error && !(needsPair && /401|server_pair|signature|verrouill/i.test(s.last_error)));
   contentEl.dataset.srvId = s.id;
@@ -2729,6 +2752,7 @@ function renderDetail() {
         ${frameworkBadge(s)}
         ${lockBadge(s, true)}
         ${s.transport === 'stdio' ? '<span class="tag hybrid" title="Pont hybride natif MCP Control : Streamable HTTP POST ' + esc(s.hybrid_path || '') + ' prot&eacute;g&eacute; par signature Ed25519 LiteMCP">HYBRIDE &middot; HTTP + AUTH</span>' : ''}
+        ${s.transport === 'http' && !s.via_ssh && s.hybrid_path ? '<span class="tag hybrid" title="Pont hybride natif MCP Control : Streamable HTTP POST ' + esc(s.hybrid_path || '') + ' prot&eacute;g&eacute; par signature Ed25519 LiteMCP">HYBRIDE &middot; ' + (isHttps ? 'HTTPS' : 'HTTP') + ' + AUTH</span>' : ''}
         ${s.via_ssh ? '<span class="tag hybrid" title="Pont hybride natif MCP Control : Streamable HTTP POST ' + esc(s.hybrid_path || '') + ' prot&eacute;g&eacute; par signature Ed25519 LiteMCP via SSH">HYBRIDE &middot; SSH + AUTH</span>' : ''}
         ${s.protocol ? `<span class="d-meta-pill">MCP ${esc(s.protocol)}</span>` : ''}
         ${s.server_name ? `<span class="d-meta-pill">${esc(s.server_name)}${s.version ? ' v' + esc(s.version) : ''}</span>` : ''}
@@ -2740,6 +2764,7 @@ function renderDetail() {
           ${s.can_start && s.state !== 'UP' ? `<button type="button" class="primary" data-act="row-act" data-op="start" data-id="${esc(s.id)}">${ic('play')} D&eacute;marrer</button>` : ''}
           ${(s.can_start || s.via_ssh) && s.state === 'UP' ? `<button type="button" class="danger" data-act="row-act" data-op="kill" data-id="${esc(s.id)}">${ic('stop')} Arr&ecirc;ter</button>` : ''}
           <button type="button" data-act="row-act" data-op="refresh" data-id="${esc(s.id)}">${ic('activity')} Sonder</button>
+          ${s.origin !== 'seed' && ((s.transport === 'http' && !s.via_ssh) || s.transport === 'stdio') ? `<button type="button" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('gear')} Configurer</button>` : ''}
         </div>
         <span class="d-act-sep" aria-hidden="true"></span>
         <div class="d-act-grp">
@@ -2761,7 +2786,7 @@ function renderDetail() {
     </div>
     ${needsPair ? `<div class="d-lock-banner"><div>${ic('lock')} <b>Serveur verrouill&eacute; par signature Ed25519 (RFC 9421)</b> &mdash; associez l'identit&eacute; locale <code>mcc-server</code> pour autoriser la sonde et le proxy.</div><button type="button" class="primary" data-act="server-pair" data-id="${esc(s.id)}">${ic('lock')} Appairer ce serveur</button></div>` : ''}
     ${s.origin === 'seed' ? '<div class="seed-note">Serveur seed : <b>Supprimer</b> l&rsquo;efface m&ecirc;me apr&egrave;s red&eacute;marrage (consign&eacute; dans config.json) ; <b>Pause</b> l&rsquo;&eacute;teint sans le supprimer.</div>' : ''}
-    ${showErrBanner ? `<div class="d-err">${ic('warn')} ${esc(s.last_error)}</div>` : ''}
+    ${showErrBanner ? `<div class="d-err"><span class="d-err-msg">${ic('warn')}<span>${esc(s.last_error)}</span></span>${s.origin !== 'seed' && (s.transport === 'stdio' || !s.via_ssh) ? `<button type="button" class="primary d-err-btn" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('lock')} Configurer les identifiants</button>` : ''}</div>` : ''}
     ${fold('demarrage', 'D&eacute;marrage', `<div class="kv">${kvd}</div>${startCmdForm(s)}`)}
     ${fold('infos', 'Informations', `<div class="kv">${kv}</div>`)}
     <div class="tabs" role="tablist" aria-label="Vues du serveur">
@@ -4754,12 +4779,14 @@ async function toggleTool(id, name) {
 }
 
 function resetAddForm() {
-  ['fLabel', 'fPort', 'fHttpHost', 'fHttpProgram', 'fHttpWorkdir', 'fHttpArgs', 'fProgram', 'fWorkdir', 'fArgs', 'fImport'].forEach(id => {
+  ['fLabel', 'fPort', 'fHttpHost', 'fHttpHeaders', 'fHttpProgram', 'fHttpWorkdir', 'fHttpArgs', 'fProgram', 'fWorkdir', 'fArgs', 'fImport'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
   const sshEl = document.getElementById('fViaSsh');
   if (sshEl) sshEl.checked = false;
+  const tlsEl = document.getElementById('fTls');
+  if (tlsEl) tlsEl.checked = false;
   const pathEl = document.getElementById('fPath');
   if (pathEl) pathEl.value = '/mcp';
   const trEl = document.getElementById('fTransport');
@@ -4791,7 +4818,7 @@ async function importMcp() {
   const msg = document.getElementById('importMsg');
   const btn = document.querySelector('#dlg [data-act="import-mcp"]');
   const text = (ta.value || '').trim();
-  if (!text) { msg.textContent = '\u2717 colle un bloc mcpServers, une URL http:// ou une commande (npx, claude mcp add\u2026)'; return; }
+  if (!text) { msg.textContent = '\u2717 colle un bloc mcpServers, une URL http:// ou https://, ou une commande (npx, claude mcp add\u2026)'; return; }
   msg.textContent = 'Import en cours\u2026';
   if (btn) btn.disabled = true;
   try {
@@ -4843,6 +4870,9 @@ async function addServer(ev) {
     const httpHost = (document.getElementById('fHttpHost')?.value || '').trim();
     if (httpHost) body.host = httpHost;
     if (document.getElementById('fViaSsh')?.checked) body.via_ssh = true;
+    if (document.getElementById('fTls')?.checked) body.tls = true;
+    const httpHdrs = (document.getElementById('fHttpHeaders')?.value || '').trim();
+    if (httpHdrs) body.headers = httpHdrs;
     const prog = document.getElementById('fHttpProgram').value.trim();
     if (prog) {
       body.program = prog;
@@ -4923,6 +4953,7 @@ async function openStore() {
   const d = document.getElementById('storeDlg');
   if (!d) return;
   if (!d.open) { rememberFocus(); d.showModal(); }
+  renderStoreMachineSelect();
   const inp = document.getElementById('storeSearch');
   if (inp) inp.focus();
   if (!storeItems) {
@@ -4994,6 +5025,45 @@ function storeLogo(i) {
 /* Id serveur d'un item boutique : install_store clé sur « store-<id> ». */
 const storeSrvId = i => 'store-' + i.id;
 let storeHideInst = false;
+let storeTargetHost = 'local';
+function storeMachineOptions() {
+  const opts = [{value: 'local', label: 'Cette machine (locale)'}];
+  const hosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts)) ? state.settings.ssh_hosts : [];
+  hosts.forEach(h => {
+    const st = h.status || null;
+    const tag = st && st.os ? (' [' + st.os + ']') : '';
+    opts.push({value: h.ip, label: 'SSH : ' + h.ip + ' (' + h.user + ')' + tag});
+  });
+  return opts;
+}
+function renderStoreMachineSelect() {
+  const sel = document.getElementById('storeMachine');
+  if (!sel) return;
+  const opts = storeMachineOptions();
+  const valid = opts.some(o => o.value === storeTargetHost);
+  if (!valid) storeTargetHost = 'local';
+  const sig = opts.map(o => o.value + '=' + o.label).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.innerHTML = opts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+    sel.dataset.sig = sig;
+  }
+  sel.value = storeTargetHost;
+}
+function setStoreTargetHost() {
+  const sel = document.getElementById('storeMachine');
+  storeTargetHost = (sel && sel.value) || 'local';
+  renderStoreItems();
+}
+function storeInstalledMap(targetHost) {
+  const host = targetHost || storeTargetHost || 'local';
+  if (host === 'local') {
+    const list = (state && Array.isArray(state.servers) ? state.servers : []).filter(s => hostOf(s) === 'local');
+    return new Map(list.map(s => [s.id, s]));
+  }
+  const peer = state && Array.isArray(state.peers) ? state.peers.find(p => p.ip === host) : null;
+  const pSrvs = (peer && Array.isArray(peer.servers)) ? peer.servers : [];
+  return new Map(pSrvs.map(s => [s.id, s]));
+}
 function toggleHideInst() {
   storeHideInst = !storeHideInst;
   const b = document.getElementById('storeHideInst');
@@ -5058,13 +5128,14 @@ function renderStoreCats(baseList) {
 }
 function renderStoreItems() {
   if (!storeItems) return;
+  renderStoreMachineSelect();
   const searchEl = document.getElementById('storeSearch');
   const rawQ = (searchEl && searchEl.value) || '';
   const clr = document.getElementById('storeSearchClear');
   if (clr) clr.hidden = !rawQ;
   const q = rawQ.toLowerCase();
   const sort = document.getElementById('storeSort').value;
-  const instMap = new Map((state && state.servers ? state.servers : []).map(s => [s.id, s]));
+  const instMap = storeInstalledMap(storeTargetHost);
   const baseList = storeItems.filter(i => {
     if (storeHideInst && instMap.has(storeSrvId(i))) return false;
     if (!q) return true;
@@ -5109,9 +5180,12 @@ function renderStoreItems() {
       : (remoteVer || instVer)
         ? `<span class="scard-ver" title="${isInst && instVer && remoteVer ? '\u00c0 jour (' + esc(fmtStoreVer(remoteVer)) + ')' : 'Version du serveur MCP'}">${esc(fmtStoreVer(remoteVer || instVer))}</span>`
         : '';
-    const kindCls = i.kind === 'npm' ? 'npm' : i.kind === 'rust' ? 'rust' : 'py';
-    const envKeys = !isInst ? storeEnvKeys(i) : [];
-    const envHtml = envKeys.length > 2
+    const kindCls = i.kind === 'npm' ? 'npm' : i.kind === 'rust' ? 'rust' : i.kind === 'http' ? 'http' : 'py';
+    const isHttpConn = Boolean(i.http_connector);
+    const envKeys = !isInst && !isHttpConn ? storeEnvKeys(i) : [];
+    const envHtml = isHttpConn && !isInst
+      ? `<div class="scard-env-hint">${ic('lock')} Plugin Obsidian « Local REST API with MCP » (auto-d\u00e9tect\u00e9 ou install\u00e9 en 1 clic)</div>`
+      : envKeys.length > 2
       ? `<div class="scard-env-hint" title="${esc(envKeys.join(', '))}">${ic('lock')} ${esc(envKeys.length)} variables demand\u00e9es \u00e0 l\u2019installation</div>`
       : envKeys.length
         ? `<div class="scard-env">${envKeys.map(k =>
@@ -5127,16 +5201,18 @@ function renderStoreItems() {
           <b>${esc(i.name)}</b>
           <span class="scard-meta"><span class="scard-cat">${esc(i.cat)}</span>${verHtml}</span>
         </div>
-        <span class="tag ${kindCls}">${esc(i.kind)}</span>
+        <span class="tag ${kindCls}">${esc(i.kind === 'http' ? 'https' : i.kind)}</span>
       </div>
       <div class="scard-desc">${esc(i.desc)}</div>
       ${envHtml}
       <div class="scard-foot">
         ${isInst
-          ? (hasUpd
+          ? ((isHttpConn || storeEnvKeys(i).length > 0)
+              ? `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 install\u00e9 sur cette machine">${ic('check')} Install\u00e9</span><button type="button" class="btn-cfg" data-act="configure-store" data-id="${esc(i.id)}" title="Configurer ou mettre \u00e0 jour les identifiants">${ic('gear')} Configurer</button>${hasUpd ? `<button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button>` : ''}<button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur">${ic('trash')} Supprimer</button>`
+              : hasUpd
               ? `<button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`
               : `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 dans ta liste">${ic('check')} Install\u00e9</span><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`)
-          : `<button type="button" class="primary" data-act="install-store" data-id="${esc(i.id)}">${ic('download')} Installer</button>`}
+          : `<button type="button" class="primary" data-act="install-store" data-id="${esc(i.id)}">${ic('download')} ${isHttpConn ? 'Connecter' : 'Installer'}</button>`}
       </div>
     </div>`;
   }).join('') || '<div class="empty-sec">Aucun r\u00e9sultat.<div class="empty-acts"><button type="button" data-act="store-reset-filters">R\u00e9initialiser les filtres</button></div></div>';
@@ -5156,8 +5232,179 @@ function renderStoreItems() {
     });
   }
 }
+async function promptHttpConnectorConfig(opts) {
+  const o = opts || {};
+  const defUrl = o.defaultUrl || 'https://127.0.0.1:27124/mcp/';
+  const res = await askConfirm({
+    title: o.title || 'Connexion HTTP / HTTPS',
+    msg: o.msg || 'Collez la configuration copi\u00e9e depuis le serveur (ou remplissez URL + cl\u00e9 API) :',
+    detail: o.setupSteps || '',
+    inputs: [
+      {
+        id: 'config',
+        label: 'Bloc JSON mcpServers (recommand\u00e9 \u2014 collez tel quel)',
+        type: 'textarea',
+        rows: 5,
+        placeholder: '{"mcpServers": {"obsidian": {"type": "http", "url": "https://127.0.0.1:27124/mcp/", "headers": {"Authorization": "Bearer ..."}}}}',
+      },
+      {
+        id: 'url',
+        label: 'Ou URL du serveur MCP',
+        type: 'text',
+        value: defUrl,
+        placeholder: defUrl,
+      },
+      {
+        id: 'api_key',
+        label: 'Et cl\u00e9 API (ou Authorization: Bearer \u2026)',
+        type: 'password',
+        placeholder: o.keyPlaceholder || 'Collez votre cl\u00e9 API',
+      },
+    ],
+    okLabel: o.okLabel || 'Connecter',
+  });
+  if (!res || typeof res !== 'object') return null;
+  return {
+    config: (res.config || '').trim(),
+    url: (res.url || '').trim(),
+    api_key: (res.api_key || '').trim(),
+  };
+}
+function detectErrorEnvVars(errStr) {
+  const matches = String(errStr || '').match(/\b[A-Z][A-Z0-9_]{3,}\b/g) || [];
+  const ignore = new Set(['PORT_ONLY', 'LOCAL_REST', 'STDIO_LINE', 'JSON_RPC', 'MCP_CONTROL', 'HTTP_STATUS']);
+  return [...new Set(matches.filter(k => k.includes('_') && !ignore.has(k)))];
+}
+async function configureHttpServer(sid) {
+  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+  const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
+  const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
+  const httpConn = (srv && srv.store_http_connector) || (item && item.http_connector) || null;
+  const hasHdrs = !!(srv && srv.transport_info && Array.isArray(srv.transport_info.headers) && srv.transport_info.headers.length);
+  const cfg = await promptHttpConnectorConfig({
+    title: 'Configurer \u2014 ' + ((srv && srv.label) || sid),
+    msg: 'Collez un nouveau bloc JSON mcpServers, ou modifiez l\u2019URL et/ou la cl\u00e9 API :',
+    setupSteps: (httpConn && httpConn.setup_steps) || '',
+    defaultUrl: (srv && srv.transport === 'http') ? srvUrl(srv) : ((httpConn && httpConn.default_url) || 'https://127.0.0.1:27124/mcp/'),
+    keyPlaceholder: hasHdrs ? 'Laisser vide pour conserver la cl\u00e9 actuelle' : 'Collez votre cl\u00e9 API',
+    okLabel: 'Enregistrer',
+  });
+  if (!cfg) return;
+  const body = {action: 'set_http_config', id: sid};
+  if (cfg.config) body.config = cfg.config;
+  if (cfg.url) body.url = cfg.url;
+  if (cfg.api_key) body.api_key = cfg.api_key;
+  const j = await postAction(body, {quiet: true});
+  if (j.ok) {
+    toast('Configuration enregistr\u00e9e \u2014 sonde en cours\u2026', 'ok');
+    await load();
+    if (selectedId === sid) await select(sid);
+    renderStoreItems();
+  } else {
+    toast(j.error || 'erreur', 'err', 4000);
+  }
+}
+async function configureEnvServer(sid) {
+  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+  const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
+  const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
+  const existingEnv = new Set([
+    ...((srv && srv.transport_info && Array.isArray(srv.transport_info.env)) ? srv.transport_info.env : []),
+    ...((srv && srv.start_cmd && Array.isArray(srv.start_cmd.env)) ? srv.start_cmd.env : []),
+  ]);
+  const keys = [...new Set([
+    ...((srv && Array.isArray(srv.store_env_vars)) ? srv.store_env_vars : []),
+    ...(item ? storeEnvKeys(item) : []),
+    ...(srv ? detectErrorEnvVars(srv.last_error) : []),
+    ...existingEnv,
+  ])];
+  const inputs = keys.map(k => ({
+    id: 'env_' + k,
+    label: k,
+    type: 'password',
+    placeholder: existingEnv.has(k) ? 'D\u00e9j\u00e0 d\u00e9finie \u2014 laisser vide pour conserver' : ('Collez la valeur de ' + k),
+  }));
+  inputs.push({
+    id: 'extra_env',
+    label: 'Autres variables (CL\u00c9=valeur, une par ligne \u2014 optionnel)',
+    type: 'textarea',
+    rows: 3,
+    placeholder: 'MA_CLE=ma_valeur',
+  });
+  const res = await askConfirm({
+    title: 'Identifiants \u2014 ' + ((srv && srv.label) || sid),
+    msg: 'Renseignez les variables d\u2019environnement requises pour ce serveur (les champs laiss\u00e9s vides conservent leur valeur actuelle) :',
+    detail: (srv && srv.last_error) ? ('Dernier message : ' + srv.last_error) : ((item && item.desc) || ''),
+    inputs,
+    okLabel: 'Enregistrer et red\u00e9marrer',
+  });
+  if (!res || typeof res !== 'object') return;
+  const env = {};
+  keys.forEach(k => {
+    const v = (res['env_' + k] || '').trim();
+    if (v) env[k] = v;
+  });
+  const raw = (res.extra_env || '').trim();
+  const body = {action: 'set_env', id: sid, env};
+  if (raw) body.raw = raw;
+  const j = await postAction(body, {quiet: true});
+  if (j.ok) {
+    toast('Identifiants enregistr\u00e9s \u2014 red\u00e9marrage en cours\u2026', 'ok');
+    await load();
+    if (selectedId === sid) await select(sid);
+    renderStoreItems();
+  } else {
+    toast(j.error || 'erreur', 'err', 4000);
+  }
+}
+async function configureServerCredentials(sid) {
+  const srv = state && Array.isArray(state.servers) ? state.servers.find(s => s.id === sid) : null;
+  const storeId = sid.startsWith('store-') ? sid.slice(6) : '';
+  const item = storeId && storeItems ? storeItems.find(x => x.id === storeId) : null;
+  const isHttp = Boolean((srv && srv.store_http_connector) || (item && item.http_connector) || (srv && srv.transport === 'http'));
+  if (isHttp) return configureHttpServer(sid);
+  return configureEnvServer(sid);
+}
+async function configureStore(id, btn) {
+  const sid = 'store-' + id;
+  if (btn) btn.disabled = true;
+  try {
+    await configureServerCredentials(sid);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 async function installStore(id, btn) {
   const item = storeItems && storeItems.find(x => x.id === id);
+  if (item && item.http_connector) {
+    const cfg = await promptHttpConnectorConfig({
+      title: 'Connexion \u2014 ' + item.name,
+      msg: 'Collez la configuration copi\u00e9e depuis ' + item.name + ' (ou remplissez URL + cl\u00e9 API) :',
+      setupSteps: item.http_connector.setup_steps || '',
+      defaultUrl: item.http_connector.default_url || 'https://127.0.0.1:27124/mcp/',
+      keyPlaceholder: 'Collez votre cl\u00e9 API ' + item.name,
+      okLabel: 'Connecter',
+    });
+    if (!cfg) return;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Connexion\u2026';
+    const body = {action: 'install_store', id};
+    if (cfg.config) body.config = cfg.config;
+    if (cfg.url) body.url = cfg.url;
+    if (cfg.api_key) body.api_key = cfg.api_key;
+    const j = await postAction(body, {quiet: true});
+    if (j.ok) {
+      toast(item.name + ' connect\u00e9 \u2014 v\u00e9rification des outils en cours\u2026', 'ok');
+      await load();
+      renderStoreItems();
+      if (j.id) await select(j.id);
+    } else {
+      btn.disabled = false;
+      btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
+      toast(j.error || 'erreur', 'err', 4000);
+    }
+    return;
+  }
   const envKeys = item ? storeEnvKeys(item) : [];
   const card = btn && btn.closest ? btn.closest('.scard') : null;
   const envInps = card ? [...card.querySelectorAll('input.store-env-inp')] : [];
@@ -6097,7 +6344,8 @@ const ACT = {
   'swarm-toggle-create': () => swarmToggleCreate(),
   'swarm-quick-create': () => swarmQuickCreate(),
   'swarm-new-cls': el => swarmNewClassChange(el),
-  'swarm-new-tpl': el => swarmNewTemplateChange(el),
+  'swarm-pick-tpl': el => swarmPickTemplate(el.dataset.tpl),
+  'swarm-pick-runner': el => swarmPickRunner(el.dataset.runner),
   'swarm-create-submit': () => swarmCreateSubmit(),
   'swarm-agent-start': el => swarmAgentStart(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'swarm-agent-stop': el => swarmAgentStop(el.dataset.inst, el.dataset.name, el.dataset.runner),
@@ -6219,6 +6467,8 @@ const ACT = {
   'update-store': el => updateStore(el.dataset.id, el),
   'toggle-env-eye': el => toggleEnvEye(el),
   'install-store': el => installStore(el.dataset.id, el),
+  'configure-store': el => configureStore(el.dataset.id, el),
+  'configure-credentials': el => configureServerCredentials(el.dataset.id),
   'uninstall-store': el => uninstallStore(el.dataset.id, el),
   // -- machines distantes (SSH)
   'ssh-discover': el => sshDiscover(el.dataset.id, el.dataset.user),

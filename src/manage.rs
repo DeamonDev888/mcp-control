@@ -22,6 +22,10 @@ pub use config::resolve_config_path;
 mod store;
 pub(crate) use store::*;
 
+// obsidian : découverte native des coffres & gestion du plugin MCP officiel.
+mod obsidian;
+pub(crate) use obsidian::*;
+
 /// Porté de mcp-doc.ts : accepte {"mcpServers": {...}}, {"mcp_servers": {...}}
 /// ou une map brute name → entry. Retourne (nom, entry).
 // import : déplacé vers manage/import.rs (v0.7.20) — réexport pour API stable.

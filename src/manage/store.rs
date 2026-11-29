@@ -359,13 +359,13 @@ pub const STORE: &[StoreItem] = &[
     StoreItem {
         id: "obsidian",
         name: "Obsidian",
-        desc: "Notes d'un coffre Obsidian via le plugin communautaire Local REST API : lister, chercher, lire, compléter (OBSIDIAN_API_KEY requis en env ; hôte/port réglables en env)",
+        desc: "Connecte directement votre coffre Obsidian via le plugin « Local REST API with MCP » (HTTPS natif https://127.0.0.1:27124/mcp/ + clé API Bearer — collez le bloc mcpServers ou votre clé à l'installation)",
         cat: "Productivité",
-        kind: "python",
-        program: "uvx",
-        args: &["mcp-obsidian"],
-        env_vars: &["OBSIDIAN_API_KEY", "OBSIDIAN_HOST"],
-        version: "0.2.3",
+        kind: "http",
+        program: "https",
+        args: &["https://127.0.0.1:27124/mcp/"],
+        env_vars: &["OBSIDIAN_API_KEY"],
+        version: "5.6.0",
     },
     StoreItem {
         id: "desktop-commander",
@@ -500,6 +500,29 @@ pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[GitHubReleaseSpec {
 
 pub(crate) fn find_github_release(sid: &str) -> Option<&'static GitHubReleaseSpec> {
     STORE_GITHUB_RELEASES.iter().find(|r| r.id == sid)
+}
+
+/// Spécification d'un connecteur HTTP/HTTPS natif de la Boutique (ex. plugin Obsidian Local REST API with MCP).
+pub struct HttpStoreSpec {
+    pub id: &'static str,
+    pub repo: &'static str,
+    pub default_url: &'static str,
+    pub auth_header: &'static str,
+    pub auth_prefix: &'static str,
+    pub setup_steps: &'static str,
+}
+
+pub const STORE_HTTP_CONNECTORS: &[HttpStoreSpec] = &[HttpStoreSpec {
+    id: "obsidian",
+    repo: "coddingtonbear/obsidian-local-rest-api",
+    default_url: "https://127.0.0.1:27124/mcp/",
+    auth_header: "Authorization",
+    auth_prefix: "Bearer ",
+    setup_steps: "1. Dans Obsidian, activez le plugin « Local REST API with MCP ». 2. Ouvrez ses paramètres → « How to access via MCP ». 3. Collez ci-dessous le bloc JSON mcpServers complet, OU indiquez simplement l’URL (défaut https://127.0.0.1:27124/mcp/) et votre clé API.",
+}];
+
+pub(crate) fn find_http_store_spec(sid: &str) -> Option<&'static HttpStoreSpec> {
+    STORE_HTTP_CONNECTORS.iter().find(|c| c.id == sid)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -671,29 +694,31 @@ pub(crate) fn fetch_github_latest_release(
         .ok_or_else(|| format!("aucune release publiée trouvée pour {repo}"))
 }
 
-/// Télécharge le binaire de la dernière release GitHub pour l'OS courant dans `dest_dir`,
-/// vérifie son empreinte SHA-256 lorsqu'elle est publiée par GitHub, puis retourne
-/// `(chemin_binaire, version_sans_v)`.
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn download_store_release_binary(
-    spec: &GitHubReleaseSpec,
-    dest_dir: &std::path::Path,
-) -> Result<(std::path::PathBuf, String), String> {
-    const MAX_BYTES: u64 = 150 * 1024 * 1024;
-    let (tag, assets) = fetch_github_latest_release(spec.repo)?;
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let asset = select_release_asset(spec, os, arch, &assets).ok_or_else(|| {
-        format!(
-            "aucun binaire publié pour {os}/{arch} dans {} ({tag})",
-            spec.repo
-        )
-    })?;
-    std::fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("impossible de créer le dossier d'installation : {e}"))?;
-    let bin_name = release_local_bin_name(spec, os);
-    let final_path = dest_dir.join(&bin_name);
-    let tmp_path = dest_dir.join(format!("{bin_name}.tmp"));
+/// Télécharge un actif de release GitHub dans `dest_path`, vérifie son URL et son
+/// SHA-256 (si publié par GitHub), puis remplace atomiquement la cible.
+pub(crate) fn download_release_asset_verified(
+    asset: &ReleaseAsset,
+    expected_repo: &str,
+    dest_path: &std::path::Path,
+    max_bytes: u64,
+    executable: bool,
+) -> Result<(), String> {
+    let expected_prefix = format!("https://github.com/{expected_repo}/releases/download/");
+    if !asset.download_url.starts_with(&expected_prefix) {
+        return Err(format!(
+            "URL d'actif inattendue pour {expected_repo} : {}",
+            asset.download_url
+        ));
+    }
+    if let Some(parent) = dest_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("impossible de créer le dossier d'installation : {e}"))?;
+    }
+    let fname = dest_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("asset.bin");
+    let tmp_path = dest_path.with_file_name(format!(".{fname}.tmp.{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp_path);
 
     let mut downloaded = false;
@@ -708,7 +733,7 @@ pub(crate) fn download_store_release_binary(
             "--max-time",
             "180",
             "--max-filesize",
-            &MAX_BYTES.to_string(),
+            &max_bytes.to_string(),
             "-H",
             "User-Agent: mcp-control",
             "-o",
@@ -739,7 +764,7 @@ pub(crate) fn download_store_release_binary(
             .map_err(|e| format!("téléchargement impossible ({}) : {e}", asset.name))?;
         if !out.status.success() {
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("téléchargement échoué pour {} ({tag})", asset.name));
+            return Err(format!("téléchargement échoué pour {}", asset.name));
         }
     }
 
@@ -748,37 +773,62 @@ pub(crate) fn download_store_release_binary(
     } else {
         let meta = std::fs::metadata(&tmp_path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            format!("binaire téléchargé illisible : {e}")
+            format!("fichier téléchargé illisible : {e}")
         })?;
-        if meta.len() == 0 || meta.len() > MAX_BYTES {
+        if meta.len() == 0 || meta.len() > max_bytes {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(format!(
-                "taille du binaire hors bornes ({} octets)",
+                "taille du fichier hors bornes ({} octets)",
                 meta.len()
             ));
         }
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("chmod +x impossible : {e}"))?;
+    if executable {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("chmod +x impossible : {e}"))?;
+        }
     }
-    if final_path.exists() {
-        let _ = std::fs::remove_file(&final_path);
+    if dest_path.exists() {
+        let _ = std::fs::remove_file(dest_path);
     }
-    std::fs::rename(&tmp_path, &final_path)
+    std::fs::rename(&tmp_path, dest_path)
         .or_else(|_| {
-            std::fs::copy(&tmp_path, &final_path).map(|_| {
+            std::fs::copy(&tmp_path, dest_path).map(|_| {
                 let _ = std::fs::remove_file(&tmp_path);
             })
         })
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            format!("installation du binaire impossible : {e}")
+            format!("installation de {} impossible : {e}", asset.name)
         })?;
+    Ok(())
+}
 
+/// Télécharge le binaire de la dernière release GitHub pour l'OS courant dans `dest_dir`,
+/// vérifie son empreinte SHA-256 lorsqu'elle est publiée par GitHub, puis retourne
+/// `(chemin_binaire, version_sans_v)`.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn download_store_release_binary(
+    spec: &GitHubReleaseSpec,
+    dest_dir: &std::path::Path,
+) -> Result<(std::path::PathBuf, String), String> {
+    const MAX_BYTES: u64 = 150 * 1024 * 1024;
+    let (tag, assets) = fetch_github_latest_release(spec.repo)?;
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let asset = select_release_asset(spec, os, arch, &assets).ok_or_else(|| {
+        format!(
+            "aucun binaire publié pour {os}/{arch} dans {} ({tag})",
+            spec.repo
+        )
+    })?;
+    let bin_name = release_local_bin_name(spec, os);
+    let final_path = dest_dir.join(&bin_name);
+    download_release_asset_verified(&asset, spec.repo, &final_path, MAX_BYTES, true)?;
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
     cache_store_version(spec.id, version.clone());
     Ok((final_path, version))
@@ -849,6 +899,9 @@ pub(crate) enum StorePackageSource {
 /// afin de vérifier sa dernière version publiée (npm, PyPI ou GitHub).
 pub(crate) fn extract_store_package(it: &StoreItem) -> Option<StorePackageSource> {
     if let Some(spec) = find_github_release(it.id) {
+        return Some(StorePackageSource::GitHubRelease(spec.repo));
+    }
+    if let Some(spec) = find_http_store_spec(it.id) {
         return Some(StorePackageSource::GitHubRelease(spec.repo));
     }
     for arg in it.args {
@@ -1151,7 +1204,16 @@ pub fn store_json() -> Value {
                 .map(|s| {
                     let version = extract_pinned_version(s.args)
                         .or_else(|| (!s.version.is_empty()).then(|| s.version.to_string()));
-                    let repo = find_github_release(s.id).map(|r| r.repo);
+                    let repo = find_github_release(s.id)
+                        .map(|r| r.repo)
+                        .or_else(|| find_http_store_spec(s.id).map(|c| c.repo));
+                    let http_connector = find_http_store_spec(s.id).map(|c| {
+                        json!({
+                            "default_url": c.default_url,
+                            "auth_header": c.auth_header,
+                            "setup_steps": c.setup_steps,
+                        })
+                    });
                     json!({
                         "id": s.id, "name": s.name, "desc": s.desc,
                         "cat": s.cat, "kind": s.kind,
@@ -1159,6 +1221,7 @@ pub fn store_json() -> Value {
                         "env_vars": s.env_vars,
                         "version": version,
                         "repo": repo,
+                        "http_connector": http_connector,
                     })
                 })
                 .collect::<Vec<_>>())

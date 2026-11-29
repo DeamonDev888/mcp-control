@@ -72,7 +72,8 @@ pub(super) fn entry_to_server(id: String, name: &str, entry: &Value) -> Option<S
         });
     }
     if let Some(u) = url {
-        let (host, port, path) = parse_url_parts(u)?;
+        let (host, port, path, tls) = parse_url_parts(u)?;
+        let headers = headers_from_json(entry);
         return Some(Server {
             start_cmd: None,
             id,
@@ -81,6 +82,8 @@ pub(super) fn entry_to_server(id: String, name: &str, entry: &Value) -> Option<S
                 host: Some(host),
                 port,
                 path,
+                tls,
+                headers,
             },
             origin: Origin::Manual,
             enabled: true,
@@ -110,11 +113,17 @@ pub(super) fn entry_to_server(id: String, name: &str, entry: &Value) -> Option<S
     None
 }
 
-pub(super) fn parse_url_parts(u: &str) -> Option<(String, u16, String)> {
-    // TLS non supporté par ce client (std sans rustls) : une URL https finirait en
-    // sonde plaintext illisible et en DOWN permanent — on refuse proprement.
-    // (import_mcp_text renvoie un message clair pour https://)
-    let rest = u.strip_prefix("http://")?;
+pub(super) fn parse_url_parts(u: &str) -> Option<(String, u16, String, bool)> {
+    let u = u.trim();
+    let (rest, default_port, tls) = if let Some(r) = u.strip_prefix("http://") {
+        (r, 80u16, false)
+    } else {
+        let r = u.strip_prefix("https://")?;
+        if !crate::auth::net::tls_compiled() {
+            return None;
+        }
+        (r, 443u16, true)
+    };
     let (hostport, path) = match rest.find('/') {
         Some(i) => (&rest[..i], rest[i..].to_string()),
         None => (rest, "/mcp".to_string()),
@@ -127,7 +136,7 @@ pub(super) fn parse_url_parts(u: &str) -> Option<(String, u16, String)> {
         let port = if let Some(p_str) = after_close.strip_prefix(':') {
             p_str.parse::<u16>().ok()?
         } else if after_close.is_empty() {
-            80
+            default_port
         } else {
             return None;
         };
@@ -137,13 +146,13 @@ pub(super) fn parse_url_parts(u: &str) -> Option<(String, u16, String)> {
             Some((h, p)) if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
                 (h.to_string(), p.parse().ok()?)
             }
-            _ => (hostport.to_string(), 80),
+            _ => (hostport.to_string(), default_port),
         }
     };
     if host.is_empty() || port == 0 {
         return None;
     }
-    Some((host, port, path))
+    Some((host, port, path, tls))
 }
 
 fn sanitize_import_id(raw: &str) -> String {
@@ -177,7 +186,7 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
     if text.starts_with('{') {
         match parse_servers_doc(text) {
             Ok(entries) if !entries.is_empty() => {
-                let mut added = 0usize;
+                let mut added_ids: Vec<String> = Vec::new();
                 let mut skipped: Vec<Value> = Vec::new();
                 for (name, entry) in entries {
                     let id = format!("store-{}", sanitize_import_id(&name));
@@ -185,7 +194,7 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
                     if servers.iter().any(|s| s.id == id) {
                         continue;
                     }
-                    if let Some(srv) = entry_to_server(id, &name, &entry) {
+                    if let Some(srv) = entry_to_server(id.clone(), &name, &entry) {
                         let label = srv.label.clone();
                         servers.push(srv);
                         drop(servers);
@@ -194,22 +203,20 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
                             "info",
                             &format!("[boutique] import JSON : {}", label),
                         );
-                        added += 1;
+                        added_ids.push(id);
                     } else {
-                        // (lot 3, audit 03 constat 6) une entrée {"url":"https://…"}
-                        // était écartée EN SILENCE (le `?` de parse_url_parts
-                        // renvoie None) et la réponse restait ok:true. Chaque
-                        // entrée écartée est désormais listée avec son motif —
-                        // même message que le collage d'une URL https directe.
                         let est_https = entry
                             .get("url")
                             .and_then(|u| u.as_str())
-                            .map(|u| u.starts_with("https"))
+                            .map(|u| u.trim().starts_with("https://"))
                             .unwrap_or(false);
-                        let motif = if est_https {
-                            "TLS non supporté : MCP Control ne sonde que du http:// (passez par un tunnel http local pour un endpoint https)".to_string()
+                        let motif = if est_https && !crate::auth::net::tls_compiled() {
+                            "TLS non supporté : binaire compilé sans la feature tls".to_string()
+                        } else if est_https {
+                            "URL https:// invalide (hôte ou port manquant)".to_string()
                         } else {
-                            "entrée non reconnue (ni commande stdio, ni URL http://)".to_string()
+                            "entrée non reconnue (ni commande stdio, ni URL http:// ou https://)"
+                                .to_string()
                         };
                         add_log(
                             state,
@@ -220,8 +227,11 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
                         drop(servers);
                     }
                 }
+                let added = added_ids.len();
                 if added > 0 {
                     save_config(state);
+                    #[cfg(not(test))]
+                    cycle_via_pool(state, &added_ids);
                 }
                 return json!({"ok": true, "added": added, "source": "json", "skipped": skipped});
             }
@@ -262,20 +272,30 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
         }
     }
 
-    // 3. URL directe → serveur HTTP (https refusé : pas de TLS dans ce client std)
-    if text.starts_with("https://") {
-        return json!({"ok": false, "error": "TLS non supporté : MCP Control ne sonde que du http:// (passez par un tunnel http local pour un endpoint https)"});
+    // 3. URL directe → serveur HTTP / HTTPS
+    if text.starts_with("https://") && !crate::auth::net::tls_compiled() {
+        return json!({"ok": false, "error": "TLS non supporté : binaire compilé sans la feature tls"});
     }
-    if text.starts_with("http://") {
-        if let Some((host, port, path)) = parse_url_parts(text) {
-            let name = sanitize_import_id(&name_from_url(&host));
+    if text.starts_with("http://") || text.starts_with("https://") {
+        if let Some((host, port, path, tls)) = parse_url_parts(text) {
+            let raw_name =
+                if crate::is_loopback_bind(&host) || host.eq_ignore_ascii_case("localhost") {
+                    if port == 27124 && path.starts_with("/mcp") {
+                        "obsidian".to_string()
+                    } else {
+                        "local".to_string()
+                    }
+                } else {
+                    name_from_url(&host)
+                };
+            let name = sanitize_import_id(&raw_name);
             let base_id = format!("store-{}", name);
             let mut servers = lockv(&state.servers);
             let already_same_endpoint = servers.iter().any(|s| {
                 matches!(
                     &s.transport,
-                    Transport::Http { host: Some(h), port: p, path: pa }
-                    if h == &host && *p == port && pa == &path
+                    Transport::Http { host: Some(h), port: p, path: pa, tls: t, .. }
+                    if h == &host && *p == port && pa == &path && *t == tls
                 )
             });
             let id = if servers.iter().any(|s| s.id == base_id) {
@@ -292,6 +312,8 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
                         host: Some(host),
                         port,
                         path,
+                        tls,
+                        headers: Vec::new(),
                     },
                     origin: Origin::Manual,
                     enabled: true,
@@ -319,8 +341,10 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
                 });
                 drop(servers);
                 save_config(state);
+                #[cfg(not(test))]
+                cycle_via_pool(state, std::slice::from_ref(&id));
                 add_log(state, "info", &format!("[boutique] import URL : {}", name));
-                return json!({"ok": true, "added": 1, "source": "url"});
+                return json!({"ok": true, "added": 1, "id": id, "source": "url"});
             }
             return json!({"ok": true, "added": 0, "source": "url", "note": "déjà présent"});
         }

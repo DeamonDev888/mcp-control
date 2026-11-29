@@ -32,6 +32,8 @@ pub const ACTIONS: &[&str] = &[
     "refresh_all",
     "set_start_cmd",
     "set_host",
+    "set_http_config",
+    "set_env",
     "set_auto_restart",
     "set_favorite",
     "reorder",
@@ -39,6 +41,8 @@ pub const ACTIONS: &[&str] = &[
     "install_store",
     "uninstall_store",
     "update_store",
+    "obsidian_status",
+    "obsidian_install_plugin",
     "ssh_save",
     "ssh_forget",
     "ssh_discover",
@@ -278,6 +282,487 @@ fn reset_spawn_retry(state: &AppState, id: &str) {
 /// pure et testée. `None` = plateforme inconnue (jamais d'URL fabriquée hors
 /// de cette table). Les assets n'embarquent pas la version : l'URL
 /// `releases/latest/download/<asset>` sert toujours LA dernière release.
+fn normalize_bearer_value(raw: &str, auth_header: &str, auth_prefix: &str) -> String {
+    let mut t = raw.trim();
+    if let Some((k, v)) = t.split_once(':') {
+        if k.trim().eq_ignore_ascii_case(auth_header) {
+            t = v.trim();
+        }
+    }
+    if !auth_prefix.is_empty() {
+        let p_trim = auth_prefix.trim();
+        if !p_trim.is_empty() && t.len() >= p_trim.len() {
+            let prefix_ci = &t[..p_trim.len()];
+            if prefix_ci.eq_ignore_ascii_case(p_trim)
+                && t[p_trim.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace())
+            {
+                t = t[p_trim.len()..].trim();
+            }
+        }
+        format!("{auth_prefix}{t}")
+    } else {
+        t.to_string()
+    }
+}
+
+type HttpConfigEntry = (Option<String>, Vec<(String, String)>);
+
+struct ResolvedHttpEndpoint {
+    host: String,
+    port: u16,
+    path: String,
+    tls: bool,
+    headers: Vec<(String, String)>,
+    has_explicit_auth: bool,
+}
+
+fn extract_json_http_entry(
+    val: &Value,
+    preferred_id: &str,
+) -> Result<Option<HttpConfigEntry>, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "configuration JSON invalide (objet attendu)".to_string())?;
+    let entry = if obj.get("url").and_then(Value::as_str).is_some() {
+        val.clone()
+    } else {
+        let map = obj
+            .get("mcpServers")
+            .or_else(|| obj.get("mcp_servers"))
+            .and_then(Value::as_object)
+            .unwrap_or(obj);
+        if let Some((_, v)) = map
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(preferred_id))
+        {
+            v.clone()
+        } else if let Some((_, v)) = map
+            .iter()
+            .find(|(_, v)| v.get("url").and_then(Value::as_str).is_some())
+        {
+            v.clone()
+        } else {
+            return Ok(None);
+        }
+    };
+    let url = entry
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let headers = headers_from_json(&entry);
+    Ok(Some((url, headers)))
+}
+
+fn parse_config_str(raw: &str, preferred_id: &str) -> Result<Option<HttpConfigEntry>, String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if t.starts_with('{') {
+        let parsed: Value =
+            serde_json::from_str(t).map_err(|e| format!("bloc JSON mcpServers invalide : {e}"))?;
+        return match extract_json_http_entry(&parsed, preferred_id)? {
+            Some((u, h)) => Ok(Some((u, h))),
+            None => Err("bloc JSON reconnu, mais aucune entrée avec « url » trouvée".to_string()),
+        };
+    }
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return Ok(Some((Some(t.to_string()), Vec::new())));
+    }
+    Err(
+        "configuration non reconnue : collez un bloc JSON mcpServers ou une URL http(s)://"
+            .to_string(),
+    )
+}
+
+/// Résout une configuration HTTP/HTTPS depuis le format débutant (`config` JSON
+/// `mcpServers`, URL + `api_key`, `headers` explicites ou `env` historique).
+fn resolve_http_endpoint_config(
+    default_url: &str,
+    preferred_id: &str,
+    auth_header: &str,
+    auth_prefix: &str,
+    req: &Value,
+) -> Result<ResolvedHttpEndpoint, String> {
+    let mut cfg_url: Option<String> = None;
+    let mut cfg_headers: Vec<(String, String)> = Vec::new();
+    let mut has_explicit_auth = false;
+
+    if let Some(cfg) = req.get("config") {
+        if let Some(s) = cfg.as_str() {
+            if let Some((u, h)) = parse_config_str(s, preferred_id)? {
+                if u.is_some() {
+                    cfg_url = u;
+                }
+                if !h.is_empty() {
+                    cfg_headers = h;
+                    has_explicit_auth = true;
+                }
+            }
+        } else if cfg.is_object() {
+            if let Some((u, h)) = extract_json_http_entry(cfg, preferred_id)? {
+                if u.is_some() {
+                    cfg_url = u;
+                }
+                if !h.is_empty() {
+                    cfg_headers = h;
+                    has_explicit_auth = true;
+                }
+            }
+        }
+    }
+
+    let raw_url_field = req
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if cfg_url.is_none() {
+        if let Some(u) = raw_url_field {
+            if u.starts_with('{') {
+                if let Some((parsed_u, parsed_h)) = parse_config_str(u, preferred_id)? {
+                    if parsed_u.is_some() {
+                        cfg_url = parsed_u;
+                    }
+                    if !parsed_h.is_empty() && cfg_headers.is_empty() {
+                        cfg_headers = parsed_h;
+                        has_explicit_auth = true;
+                    }
+                }
+            } else {
+                cfg_url = Some(u.to_string());
+            }
+        }
+    }
+
+    let raw_key_field = req
+        .get("api_key")
+        .or_else(|| req.get("token"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut direct_key: Option<String> = None;
+    if let Some(k) = raw_key_field {
+        if k.starts_with('{') {
+            if let Some((parsed_u, parsed_h)) = parse_config_str(k, preferred_id)? {
+                if cfg_url.is_none() && parsed_u.is_some() {
+                    cfg_url = parsed_u;
+                }
+                if !parsed_h.is_empty() {
+                    cfg_headers = parsed_h;
+                    has_explicit_auth = true;
+                }
+            }
+        } else {
+            direct_key = Some(k.to_string());
+        }
+    }
+
+    if let Some(env_obj) = req.get("env").and_then(Value::as_object) {
+        if cfg_url.is_none() {
+            if let Some(u) = env_obj
+                .get("OBSIDIAN_URL")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                cfg_url = Some(u.to_string());
+            } else if let Some(h) = env_obj
+                .get("OBSIDIAN_HOST")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if h.starts_with("http://") || h.starts_with("https://") {
+                    cfg_url = Some(h.to_string());
+                } else {
+                    let host_part = if h.contains(':') && !h.starts_with('[') {
+                        h.to_string()
+                    } else {
+                        format!("{h}:27124")
+                    };
+                    cfg_url = Some(format!("https://{host_part}/mcp/"));
+                }
+            }
+        }
+        if direct_key.is_none() {
+            if let Some(k) = env_obj
+                .get("OBSIDIAN_API_KEY")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                direct_key = Some(k.to_string());
+            }
+        }
+    }
+
+    if req.get("headers").is_some() {
+        let req_headers = headers_from_json(req);
+        if !req_headers.is_empty() {
+            for (k, v) in req_headers {
+                if let Some(pos) = cfg_headers
+                    .iter()
+                    .position(|(ek, _)| ek.eq_ignore_ascii_case(&k))
+                {
+                    cfg_headers[pos] = (k, v);
+                } else {
+                    cfg_headers.push((k, v));
+                }
+            }
+            has_explicit_auth = true;
+        }
+    }
+
+    if let Some(k) = direct_key {
+        let header_val = normalize_bearer_value(&k, auth_header, auth_prefix);
+        let validated = headers_from_json(&json!({ "headers": { auth_header: header_val } }));
+        if validated.is_empty() {
+            return Err(
+                "clé API ou en-tête invalide (caractères de contrôle interdits)".to_string(),
+            );
+        }
+        for (hk, hv) in validated {
+            if let Some(pos) = cfg_headers
+                .iter()
+                .position(|(ek, _)| ek.eq_ignore_ascii_case(&hk))
+            {
+                cfg_headers[pos] = (hk, hv);
+            } else {
+                cfg_headers.push((hk, hv));
+            }
+        }
+        has_explicit_auth = true;
+    }
+
+    let final_url = cfg_url
+        .or_else(|| (!default_url.trim().is_empty()).then(|| default_url.trim().to_string()))
+        .ok_or_else(|| {
+            "URL du serveur MCP requise (ex. https://127.0.0.1:27124/mcp/)".to_string()
+        })?;
+    if final_url.starts_with("https://") && !crate::auth::net::tls_compiled() {
+        return Err("TLS non supporté : binaire compilé sans la feature tls".to_string());
+    }
+    let (host, port, path, tls) = parse_url_parts(&final_url).ok_or_else(|| {
+        format!("URL MCP invalide « {final_url} » (attendu http://... ou https://...)")
+    })?;
+    Ok(ResolvedHttpEndpoint {
+        host,
+        port,
+        path,
+        tls,
+        headers: cfg_headers,
+        has_explicit_auth,
+    })
+}
+
+fn resolve_http_store_config(
+    spec: &HttpStoreSpec,
+    req: &Value,
+) -> Result<ResolvedHttpEndpoint, String> {
+    resolve_http_endpoint_config(
+        spec.default_url,
+        spec.id,
+        spec.auth_header,
+        spec.auth_prefix,
+        req,
+    )
+}
+
+fn remote_target_host(req: &Value) -> Option<String> {
+    let h = req.get("host").and_then(Value::as_str)?.trim();
+    if h.is_empty()
+        || h.eq_ignore_ascii_case("local")
+        || h.eq_ignore_ascii_case("localhost")
+        || crate::is_loopback_bind(h)
+    {
+        None
+    } else {
+        Some(h.to_string())
+    }
+}
+
+fn upsert_obsidian_store_server(
+    state: &Arc<AppState>,
+    label: &str,
+    host: String,
+    port: u16,
+    path: String,
+    tls: bool,
+    headers: Vec<(String, String)>,
+    version: Option<String>,
+) -> Result<(bool, String), String> {
+    let id = "store-obsidian".to_string();
+    let (updated, prev_server) = {
+        let mut servers = lockv(&state.servers);
+        if let Some(existing) = servers.iter_mut().find(|s| s.id == id) {
+            let prev = existing.clone();
+            existing.transport = Transport::Http {
+                host: Some(host),
+                port,
+                path,
+                tls,
+                headers,
+            };
+            existing.bound_host = None;
+            if version.is_some() {
+                existing.version = version.clone();
+            }
+            existing.state = SState::Down;
+            existing.last_error = Some("reconfiguration en cours…".to_string());
+            (true, Some(prev))
+        } else {
+            servers.push(Server {
+                id: id.clone(),
+                label: label.to_string(),
+                transport: Transport::Http {
+                    host: Some(host),
+                    port,
+                    path,
+                    tls,
+                    headers,
+                },
+                origin: Origin::Manual,
+                enabled: true,
+                state: SState::Down,
+                auto_restart: true,
+                favorite: false,
+                pid: None,
+                bound_host: None,
+                server_name: None,
+                version,
+                protocol: None,
+                sse: false,
+                sse_endpoint: false,
+                ws: false,
+                lang: None,
+                framework: None,
+                in_container: false,
+                container_name: None,
+                via_ssh: false,
+                tools: vec![],
+                latency_ms: None,
+                last_seen_ts: None,
+                last_error: None,
+                start_cmd: None,
+                tools_disabled: vec![],
+            });
+            (false, None)
+        }
+    };
+    if let Err(e) = save_config_checked(state) {
+        let mut servers = lockv(&state.servers);
+        if let Some(prev) = prev_server {
+            if let Some(s) = servers.iter_mut().find(|s| s.id == id) {
+                *s = prev;
+            }
+        } else {
+            servers.retain(|s| s.id != id);
+        }
+        return Err(format!("config non écrite : {e}"));
+    }
+    super::obsidian::set_native_obsidian_dismissed(false);
+    #[cfg(not(test))]
+    cycle_via_pool(state, std::slice::from_ref(&id));
+    let st = lockv(&state.servers)
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| s.state.as_str().to_string())
+        .unwrap_or_default();
+    Ok((updated, st))
+}
+
+fn install_obsidian_plugin_action(state: &Arc<AppState>, req: &Value, label: &str) -> Value {
+    let req_vault = req
+        .get("vault_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let target_vault = if let Some(vp) = req_vault {
+        vp.to_string()
+    } else {
+        let (_, vaults) = super::obsidian::discover_local_vaults(false);
+        match super::obsidian::pick_vault(&vaults, None) {
+            Some(v) => v.path.clone(),
+            None => {
+                return json!({
+                    "ok": false,
+                    "error": "aucun coffre Obsidian détecté — indiquez le dossier du coffre"
+                });
+            }
+        }
+    };
+    let key_override = req.get("api_key").and_then(Value::as_str);
+    let installed =
+        match super::obsidian::install_obsidian_plugin_in_vault(&target_vault, key_override) {
+            Ok(v) => v,
+            Err(e) => return json!({"ok": false, "error": e}),
+        };
+    let auto_connect = req
+        .get("auto_connect")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let (updated, srv_state) = if auto_connect {
+        let headers = vec![(
+            "Authorization".to_string(),
+            format!("Bearer {}", installed.api_key),
+        )];
+        match upsert_obsidian_store_server(
+            state,
+            label,
+            "127.0.0.1".to_string(),
+            installed.port,
+            super::obsidian::OBSIDIAN_MCP_PATH.to_string(),
+            installed.tls,
+            headers,
+            Some(installed.version.clone()),
+        ) {
+            Ok(v) => v,
+            Err(e) => return json!({"ok": false, "error": e}),
+        }
+    } else {
+        (false, String::new())
+    };
+    add_log(
+        state,
+        "info",
+        &format!(
+            "[obsidian] plugin v{} installé et activé dans le coffre{}",
+            installed.version,
+            if auto_connect {
+                if updated {
+                    " (connecteur reconfiguré)"
+                } else {
+                    " (connecteur configuré)"
+                }
+            } else {
+                ""
+            }
+        ),
+    );
+    json!({
+        "ok": true,
+        "added": if auto_connect && !updated { 1 } else { 0 },
+        "updated": updated,
+        "id": "store-obsidian",
+        "version": installed.version,
+        "vault_path": installed.vault_path,
+        "port": installed.port,
+        "tls": installed.tls,
+        "port_listening": installed.port_listening,
+        "needs_obsidian_reload": !installed.port_listening,
+        "freshly_seeded_key": installed.freshly_seeded_key,
+        "connected": auto_connect,
+        "state": srv_state,
+        "key_hint": installed.key_hint,
+    })
+}
+
 pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
     let req: Value = match serde_json::from_str(body) {
         Ok(v) => v,
@@ -289,6 +774,21 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
         .unwrap_or("")
         .to_string();
     let id = req.get("id").and_then(|x| x.as_str()).map(String::from);
+
+    if matches!(
+        action.as_str(),
+        "install_store"
+            | "uninstall_store"
+            | "update_store"
+            | "set_http_config"
+            | "set_env"
+            | "obsidian_status"
+            | "obsidian_install_plugin"
+    ) {
+        if let Some(remote_host) = remote_target_host(&req) {
+            return super::peers::ssh_remote_action(state, &remote_host, &req);
+        }
+    }
 
     match action.as_str() {
         "toggle" | "refresh" | "kill_stdio" | "start_stdio" | "start" | "kill" => {
@@ -792,6 +1292,11 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         .get("via_ssh")
                         .and_then(|x| x.as_bool())
                         .unwrap_or(false);
+                let tls = req.get("tls").and_then(|x| x.as_bool()).unwrap_or(false);
+                if tls && !crate::auth::net::tls_compiled() {
+                    return json!({"ok": false, "error": "TLS non supporté : binaire compilé sans la feature tls"});
+                }
+                let headers = headers_from_json(&req);
                 Server {
                     id: format!("manual-http-{}", now_compact()),
                     label: req
@@ -807,6 +1312,8 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                             .and_then(|x| x.as_str())
                             .unwrap_or("/mcp")
                             .to_string(),
+                        tls,
+                        headers,
                     },
                     origin: Origin::Manual,
                     enabled: true,
@@ -910,6 +1417,9 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             }
             if removed {
                 lockv(&state.settings).server_order.retain(|x| x != &id);
+                if id == "store-obsidian" {
+                    super::obsidian::set_native_obsidian_dismissed(true);
+                }
             }
             if let Err(e) = save_config_checked(state) {
                 return json!({"ok": false, "error": format!("config non écrite : {e}")});
@@ -1902,6 +2412,265 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
         // Autoboot PAR SERVEUR : « ce serveur est relancé automatiquement au
         // démarrage de MCP Control (et après un crash) ». Persisté dans
         // config.json, indépendant de l'autostart OS de l'application.
+        "set_http_config" => {
+            let id = match id {
+                Some(i) => i,
+                None => return json!({"ok": false, "error": "id manquant"}),
+            };
+            let store_id = id.strip_prefix("store-").unwrap_or(&id).to_string();
+            let spec = find_http_store_spec(&store_id);
+            let current = {
+                let servers = lockv(&state.servers);
+                let Some(srv) = servers.iter().find(|s| s.id == id) else {
+                    return json!({"ok": false, "error": "serveur inconnu"});
+                };
+                if srv.origin == Origin::Seed {
+                    return json!({"ok": false, "error": "serveur seed non modifiable"});
+                }
+                match &srv.transport {
+                    Transport::Http {
+                        host,
+                        port,
+                        path,
+                        tls,
+                        headers,
+                    } => {
+                        let scheme = if *tls { "https" } else { "http" };
+                        let h = host
+                            .as_deref()
+                            .or(srv.bound_host.as_deref())
+                            .unwrap_or("127.0.0.1");
+                        (
+                            format!("{scheme}://{h}:{port}{path}"),
+                            headers.clone(),
+                            false,
+                        )
+                    }
+                    Transport::Stdio { .. } => {
+                        if let Some(http_spec) = spec {
+                            (http_spec.default_url.to_string(), Vec::new(), true)
+                        } else {
+                            return json!({"ok": false, "error": "set_http_config : réservé aux serveurs HTTP/HTTPS"});
+                        }
+                    }
+                }
+            };
+            let auth_header = spec.map(|s| s.auth_header).unwrap_or("Authorization");
+            let auth_prefix = spec.map(|s| s.auth_prefix).unwrap_or("Bearer ");
+            let ResolvedHttpEndpoint {
+                host,
+                port,
+                path,
+                tls,
+                mut headers,
+                has_explicit_auth,
+            } = match resolve_http_endpoint_config(
+                &current.0,
+                &store_id,
+                auth_header,
+                auth_prefix,
+                &req,
+            ) {
+                Ok(v) => v,
+                Err(e) => return json!({"ok": false, "error": e}),
+            };
+            if !has_explicit_auth && headers.is_empty() {
+                headers = current.1;
+            }
+            if current.2 {
+                if let Some((pid_lance, vivant)) = processus_lance(state, &id) {
+                    if vivant {
+                        probe::kill_tree(pid_lance);
+                    }
+                }
+                lockv(&state.children).remove(&id);
+                lockv(&state.spawning).remove(&id);
+            }
+            let upgraded_version = if current.2 {
+                find_store_item(&store_id)
+                    .filter(|it| !it.version.is_empty())
+                    .map(|it| it.version.to_string())
+            } else {
+                None
+            };
+            {
+                let mut servers = lockv(&state.servers);
+                let Some(srv) = servers.iter_mut().find(|s| s.id == id) else {
+                    return json!({"ok": false, "error": "serveur inconnu"});
+                };
+                srv.transport = Transport::Http {
+                    host: Some(host),
+                    port,
+                    path,
+                    tls,
+                    headers,
+                };
+                if current.2 {
+                    srv.start_cmd = None;
+                    srv.pid = None;
+                    if let Some(v) = upgraded_version {
+                        srv.version = Some(v);
+                    }
+                }
+                srv.bound_host = None;
+                srv.state = SState::Down;
+                srv.last_error = Some("reconfiguration en cours…".to_string());
+            }
+            reset_spawn_retry(state, &id);
+            if let Err(e) = save_config_checked(state) {
+                return json!({"ok": false, "error": format!("config non écrite : {e}")});
+            }
+            add_log(
+                state,
+                "info",
+                &format!(
+                    "[http] {} : {id}",
+                    if current.2 {
+                        "connecteur migré vers HTTPS natif"
+                    } else {
+                        "configuration mise à jour"
+                    }
+                ),
+            );
+            #[cfg(not(test))]
+            cycle_via_pool(state, std::slice::from_ref(&id));
+            json!({"ok": true, "id": id, "upgraded": current.2})
+        }
+        "set_env" => {
+            let id = match id {
+                Some(i) => i,
+                None => return json!({"ok": false, "error": "id manquant"}),
+            };
+            let is_valid_env_key = |k: &str| -> bool {
+                !k.is_empty()
+                    && k.len() <= 128
+                    && !k
+                        .chars()
+                        .any(|c| c.is_whitespace() || c == '=' || c.is_control() || c == '\0')
+            };
+            let is_valid_env_val =
+                |v: &str| -> bool { !v.chars().any(|c| c == '\0' || c == '\r' || c == '\n') };
+            let mut updates: Vec<(String, String)> = Vec::new();
+            let mut push_update = |raw_k: &str, raw_v: &str| -> Result<(), String> {
+                let k = raw_k.trim();
+                let v = raw_v.trim();
+                if !is_valid_env_key(k) {
+                    return Err(format!("nom de variable invalide : « {k} »"));
+                }
+                if v.is_empty() {
+                    return Ok(());
+                }
+                if !is_valid_env_val(v) {
+                    return Err(format!("valeur invalide pour {k} (CR/LF/NUL interdits)"));
+                }
+                if let Some(pos) = updates.iter().position(|(ek, _)| ek == k) {
+                    updates[pos].1 = v.to_string();
+                } else {
+                    updates.push((k.to_string(), v.to_string()));
+                }
+                Ok(())
+            };
+            if let Some(obj) = req.get("env").and_then(Value::as_object) {
+                for (k, v) in obj {
+                    if let Some(vs) = v.as_str() {
+                        if let Err(e) = push_update(k, vs) {
+                            return json!({"ok": false, "error": e});
+                        }
+                    }
+                }
+            }
+            if let Some(raw) = req.get("raw").and_then(Value::as_str) {
+                for line in raw.lines() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    let Some((k, v)) = line.split_once('=') else {
+                        return json!({"ok": false, "error": "ligne env invalide (format CLÉ=valeur attendu)"});
+                    };
+                    if let Err(e) = push_update(k, v) {
+                        return json!({"ok": false, "error": e});
+                    }
+                }
+            }
+            let unset: Vec<String> = req
+                .get("unset")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                        .filter(|k| is_valid_env_key(k))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if updates.is_empty() && unset.is_empty() {
+                return json!({"ok": false, "error": "aucune variable d'environnement fournie"});
+            }
+            {
+                let servers = lockv(&state.servers);
+                let Some(srv) = servers.iter().find(|s| s.id == id) else {
+                    return json!({"ok": false, "error": "serveur inconnu"});
+                };
+                if srv.origin == Origin::Seed {
+                    return json!({"ok": false, "error": "serveur seed non modifiable"});
+                }
+            }
+            if let Some((pid_lance, vivant)) = processus_lance(state, &id) {
+                if vivant {
+                    probe::kill_tree(pid_lance);
+                }
+            }
+            lockv(&state.children).remove(&id);
+            lockv(&state.spawning).remove(&id);
+            let merge_env = |target: &mut Vec<(String, String)>| {
+                if !unset.is_empty() {
+                    target.retain(|(k, _)| !unset.iter().any(|u| u == k));
+                }
+                for (k, v) in &updates {
+                    if let Some(pos) = target.iter().position(|(ek, _)| ek == k) {
+                        target[pos].1 = v.clone();
+                    } else {
+                        target.push((k.clone(), v.clone()));
+                    }
+                }
+            };
+            let env_names_out = {
+                let mut servers = lockv(&state.servers);
+                let Some(srv) = servers.iter_mut().find(|s| s.id == id) else {
+                    return json!({"ok": false, "error": "serveur inconnu"});
+                };
+                if let Transport::Stdio { ref mut env, .. } = srv.transport {
+                    merge_env(env);
+                }
+                if let Some(ref mut sc) = srv.start_cmd {
+                    merge_env(&mut sc.env);
+                }
+                srv.pid = None;
+                srv.state = SState::Down;
+                srv.last_error = Some("redémarrage avec les nouveaux identifiants…".to_string());
+                match &srv.transport {
+                    Transport::Stdio { env, .. } => crate::types::env_names(env),
+                    _ => srv
+                        .start_cmd
+                        .as_ref()
+                        .map(|c| crate::types::env_names(&c.env))
+                        .unwrap_or_default(),
+                }
+            };
+            reset_spawn_retry(state, &id);
+            if let Err(e) = save_config_checked(state) {
+                return json!({"ok": false, "error": format!("config non écrite : {e}")});
+            }
+            let total_changed = updates.len() + unset.len();
+            add_log(
+                state,
+                "info",
+                &format!("[env] variables mises à jour : {id} ({total_changed} clé(s))"),
+            );
+            #[cfg(not(test))]
+            cycle_via_pool(state, std::slice::from_ref(&id));
+            json!({"ok": true, "id": id, "env_names": env_names_out})
+        }
         "set_auto_restart" => {
             let Some(id) = id else {
                 return json!({"ok": false, "error": "id manquant"});
@@ -2143,7 +2912,13 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     return json!({"ok": false, "error": "outil désactivé"});
                 }
                 match &s.transport {
-                    Transport::Http { host, port, path } => {
+                    Transport::Http {
+                        host,
+                        port,
+                        path,
+                        tls,
+                        headers,
+                    } => {
                         let h = s
                             .bound_host
                             .as_deref()
@@ -2151,7 +2926,15 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                             .unwrap_or("127.0.0.1")
                             .to_string();
                         (
-                            Some((h, *port, path.clone(), s.protocol.clone(), s.via_ssh)),
+                            Some((
+                                h,
+                                *port,
+                                path.clone(),
+                                *tls,
+                                headers.clone(),
+                                s.protocol.clone(),
+                                s.via_ssh,
+                            )),
                             false,
                         )
                     }
@@ -2165,7 +2948,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             };
             let timeout_ms: u64 = 15_000;
             add_log(state, "info", &format!("[ui] call_tool {sid}.{tool}"));
-            let res = if let Some((host, port, path, proto, via_ssh)) = target.0 {
+            let res = if let Some((host, port, path, tls, headers, proto, via_ssh)) = target.0 {
                 if via_ssh {
                     let sh = lockv(&state.settings)
                         .ssh_hosts
@@ -2173,7 +2956,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         .find(|x| x.ip == host)
                         .cloned();
                     match sh {
-                        Some(cfg) => probe::ssh_call_tool(
+                        Some(cfg) => probe::ssh_call_tool_opts(
                             &probe::SshTarget::from_host(&cfg),
                             port,
                             &path,
@@ -2181,6 +2964,8 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                             &tool,
                             arguments,
                             15,
+                            tls,
+                            &headers,
                         ),
                         None => Err(
                             "machine SSH non enregistrée — réenregistre-la dans Machines"
@@ -2188,7 +2973,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         ),
                     }
                 } else {
-                    probe::call_http_tool(
+                    probe::call_http_tool_with_opts(
                         &host,
                         port,
                         &path,
@@ -2196,6 +2981,8 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         &tool,
                         arguments,
                         timeout_ms,
+                        tls,
+                        &headers,
                     )
                 }
             } else {
@@ -2321,6 +3108,110 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     // jamais l'API (noms seuls via server_json), le gateway
                     // (résultat sans env) ni le journal.
                     let env = env_from_json(&req);
+                    if let Some(http_spec) = find_http_store_spec(it.id) {
+                        let reconfigure = req
+                            .get("reconfigure")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if !reconfigure && lockv(&state.servers).iter().any(|s| s.id == id) {
+                            return json!({"ok": true, "added": 0, "note": "déjà installé"});
+                        }
+                        if http_spec.id == "obsidian"
+                            && req
+                                .get("install_plugin")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
+                        {
+                            return install_obsidian_plugin_action(state, &req, it.name);
+                        }
+                        let req_vault = req
+                            .get("vault_path")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let has_manual_input = req
+                            .get("config")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty())
+                            || req.get("config").is_some_and(Value::is_object)
+                            || req
+                                .get("api_key")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.trim().is_empty())
+                            || !headers_from_json(&req).is_empty()
+                            || !env.is_empty();
+
+                        let mut resolved_opt: Option<ResolvedHttpEndpoint> = None;
+                        let mut auto_ver: Option<String> = None;
+                        if http_spec.id == "obsidian" && !has_manual_input {
+                            let (_, vaults) = super::obsidian::discover_local_vaults(true);
+                            if let Some(vault) = super::obsidian::pick_vault(&vaults, req_vault) {
+                                if let Some(key) = vault.api_key() {
+                                    let (port, tls) = vault.effective_endpoint();
+                                    resolved_opt = Some(ResolvedHttpEndpoint {
+                                        host: "127.0.0.1".to_string(),
+                                        port,
+                                        path: super::obsidian::OBSIDIAN_MCP_PATH.to_string(),
+                                        tls,
+                                        headers: vec![(
+                                            http_spec.auth_header.to_string(),
+                                            format!("{}{}", http_spec.auth_prefix, key),
+                                        )],
+                                        has_explicit_auth: true,
+                                    });
+                                    auto_ver = vault.plugin_version.clone();
+                                }
+                            }
+                        }
+
+                        let ResolvedHttpEndpoint {
+                            host,
+                            port,
+                            path,
+                            tls,
+                            headers,
+                            ..
+                        } = match resolved_opt {
+                            Some(v) => v,
+                            None => match resolve_http_store_config(http_spec, &req) {
+                                Ok(v) => v,
+                                Err(e) => return json!({"ok": false, "error": e}),
+                            },
+                        };
+                        let initial_version = auto_ver
+                            .or_else(|| cached_store_version(it.id))
+                            .or_else(|| (!it.version.is_empty()).then(|| it.version.to_string()));
+                        let (updated, st) = match upsert_obsidian_store_server(
+                            state,
+                            it.name,
+                            host,
+                            port,
+                            path,
+                            tls,
+                            headers,
+                            initial_version.clone(),
+                        ) {
+                            Ok(v) => v,
+                            Err(e) => return json!({"ok": false, "error": e}),
+                        };
+                        add_log(
+                            state,
+                            "info",
+                            &format!(
+                                "[boutique] {} : {}",
+                                if updated { "reconfiguré" } else { "installé" },
+                                it.name
+                            ),
+                        );
+                        return json!({
+                            "ok": true,
+                            "added": if updated { 0 } else { 1 },
+                            "updated": updated,
+                            "id": id,
+                            "state": st,
+                            "version": initial_version,
+                        });
+                    }
                     // Serveur distribué en binaire natif via GitHub Releases (ex. swarm-control) :
                     // télécharge la dernière release pour l'OS courant, vérifie le SHA-256 et
                     // enregistre le serveur en HTTP local géré par MCP Control.
@@ -2379,6 +3270,8 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                                         host: None,
                                         port,
                                         path: rel_spec.mcp_path.to_string(),
+                                        tls: false,
+                                        headers: Vec::new(),
                                     },
                                     origin: Origin::Manual,
                                     enabled: true,
@@ -2631,6 +3524,31 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     }
                 }
                 downloaded_version
+            } else if find_http_store_spec(it.id).is_some() {
+                #[cfg(not(test))]
+                let _ = refresh_store_versions(Some(&[it.id.to_string()]));
+                let mut target_ver = cached_store_version(it.id)
+                    .or_else(|| (!it.version.is_empty()).then(|| it.version.to_string()));
+                if it.id == "obsidian" {
+                    let (_, vaults) = super::obsidian::discover_local_vaults(true);
+                    if let Some(v) = vaults.iter().find(|v| v.plugin_installed) {
+                        if let Ok(inst) = super::obsidian::install_obsidian_plugin_in_vault(
+                            &v.path,
+                            None,
+                        ) {
+                            target_ver = Some(inst.version);
+                        }
+                    }
+                }
+                let mut servers = lockv(&state.servers);
+                if let Some(s) = servers.iter_mut().find(|s| s.id == sid) {
+                    if let Some(ref tv) = target_ver {
+                        s.version = Some(tv.clone());
+                    }
+                    s.state = SState::Down;
+                    s.last_error = Some("vérification de la connexion…".to_string());
+                }
+                target_ver
             } else {
                 if let Some((prog, args, _)) = &existing_cmd {
                     let _ = purge_store_package_files(prog, args);
@@ -2722,6 +3640,9 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                 servers.retain(|s| s.id != sid);
             }
             lockv(&state.settings).server_order.retain(|x| x != &sid);
+            if sid == "store-obsidian" {
+                super::obsidian::set_native_obsidian_dismissed(true);
+            }
             let pkg_key = cmd_info.as_ref().and_then(|(p, a)| store_package_key(p, a));
             let cache_shared = if let Some(ref key) = pkg_key {
                 let servers = lockv(&state.servers);
@@ -2799,6 +3720,11 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             let raw = req.get("text").and_then(|x| x.as_str()).unwrap_or("");
             import_mcp_text(state, raw)
         }
+        "obsidian_status" => {
+            let (cfg_found, vaults) = super::obsidian::discover_local_vaults(true);
+            super::obsidian::obsidian_status_json(cfg_found, &vaults)
+        }
+        "obsidian_install_plugin" => install_obsidian_plugin_action(state, &req, "Obsidian"),
         "pair_list" => crate::auth::pair::list(state, crate::types::now_ts()),
         // ---- actions LOCALES d'authentification (droit `admin`, jamais au gateway)
         "pair_approve" => {

@@ -231,6 +231,8 @@ fn contrat() -> Vec<(&'static str, Attendu)> {
         ("ssh_save", Attendu::Erreur("ip et user requis")),
         ("set_start_cmd", Attendu::Erreur("id manquant")),
         ("set_host", Attendu::Erreur("id manquant")),
+        ("set_http_config", Attendu::Erreur("id manquant")),
+        ("set_env", Attendu::Erreur("id manquant")),
         ("ssh_forget", Attendu::Faux), // {"ok":false} sans error (ip "")
         ("open_path", Attendu::Erreur("chemin invalide")),
         ("reorder", Attendu::Erreur("ids requis")),
@@ -254,6 +256,11 @@ fn contrat() -> Vec<(&'static str, Attendu)> {
         ("litemcp_announcements", Attendu::Vrai),
         ("stop_server_force", Attendu::Erreur("id manquant")),
         ("install_store", Attendu::Erreur("item inconnu")),
+        ("obsidian_status", Attendu::Vrai),
+        (
+            "obsidian_install_plugin",
+            Attendu::Erreur("aucun coffre Obsidian détecté — indiquez le dossier du coffre"),
+        ),
         ("import_mcp", Attendu::Erreur("texte vide")), // dispatcher-only
         (
             "action_inexistante_e2e",
@@ -321,6 +328,16 @@ fn contrat_id_inconnu() -> Vec<(&'static str, Value, Attendu)> {
         (
             "set_host",
             json!({"action": "set_host", "id": bogus, "host": "127.0.0.1"}),
+            Attendu::Erreur("serveur inconnu"),
+        ),
+        (
+            "set_http_config",
+            json!({"action": "set_http_config", "id": bogus, "url": "https://127.0.0.1:27124/mcp/"}),
+            Attendu::Erreur("serveur inconnu"),
+        ),
+        (
+            "set_env",
+            json!({"action": "set_env", "id": bogus, "env": {"API_KEY": "x"}}),
             Attendu::Erreur("serveur inconnu"),
         ),
         (
@@ -1016,18 +1033,34 @@ fn import_mcp_json_et_rejets() {
         "{rep}"
     );
 
-    // URL https → TLS non supporté (client std sans rustls) : refus clair.
+    // URL https → prise en charge native quand `tls` est compilé, sinon refus clair.
     let rep = eng.action(&json!({
         "action": "import_mcp", "text": "https://exemple.invalid/mcp"
     }));
-    assert!(!ok_de(&rep), "{rep}");
-    assert!(
-        rep.get("error")
-            .and_then(|e| e.as_str())
-            .map(|e| e.contains("TLS non supporté"))
-            .unwrap_or(false),
-        "{rep}"
-    );
+    if mcp_control::auth::net::tls_compiled() {
+        assert!(ok_de(&rep), "{rep}");
+        assert_eq!(rep.get("added").and_then(|a| a.as_u64()), Some(1), "{rep}");
+        let s = serveurs_etat(&eng)
+            .into_iter()
+            .find(|s| champ(s, "id") == "store-exemple")
+            .expect("store-exemple https attendu");
+        assert_eq!(
+            s.get("transport_info")
+                .and_then(|t| t.get("tls"))
+                .and_then(|b| b.as_bool()),
+            Some(true),
+            "{s}"
+        );
+    } else {
+        assert!(!ok_de(&rep), "{rep}");
+        assert!(
+            rep.get("error")
+                .and_then(|e| e.as_str())
+                .map(|e| e.contains("TLS non supporté"))
+                .unwrap_or(false),
+            "{rep}"
+        );
+    }
 }
 
 /// Scénario A9 — install_store / uninstall_store (boutique) : CHEMINS DE VALIDATION SEULEMENT.

@@ -240,6 +240,8 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
                     host: Some(host.clone()),
                     port,
                     path,
+                    tls: false,
+                    headers: Vec::new(),
                 },
                 origin: Origin::Discovered,
                 enabled: true,
@@ -686,6 +688,8 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
                 host: Some(ip.to_string()),
                 port: *port,
                 path: path.clone(),
+                tls: false,
+                headers: Vec::new(),
             },
             origin: Origin::Discovered,
             enabled: true,
@@ -777,4 +781,95 @@ pub fn ssh_discover(state: &Arc<AppState>, ip: &str, user: &str) -> Value {
         ..cfg
     };
     ssh_discover_host(state, &cfg)
+}
+
+/// Exécute une action JSON sur un moteur `mcp-control` distant enregistré dans `ssh_hosts`
+/// (via SSH + `mcp-control auth action --stdin`), puis rafraîchit l'instantané `state.peers`.
+pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value {
+    let ip_trim = ip.trim();
+    let host_cfg = {
+        let st = lockv(&state.settings);
+        st.ssh_hosts.iter().find(|h| h.ip == ip_trim).cloned()
+    };
+    let Some(host_cfg) = host_cfg else {
+        return json!({
+            "ok": false,
+            "error": format!("machine SSH inconnue : {ip_trim} — enregistrez-la d'abord dans Machines")
+        });
+    };
+
+    let mut st = get_ssh_status(state, ip_trim);
+    if !st.as_ref().is_some_and(|s| s.cli_running && s.cli_path.is_some()) {
+        let boot = ssh_bootstrap(state, &host_cfg, true);
+        if boot.get("ok").and_then(Value::as_bool) != Some(true) {
+            return boot;
+        }
+        st = get_ssh_status(state, ip_trim);
+    }
+    let Some(status) = st else {
+        return json!({"ok": false, "error": format!("état SSH indisponible pour {ip_trim}")});
+    };
+    let Some(cli_path) = status.cli_path.as_deref() else {
+        return json!({
+            "ok": false,
+            "error": format!("CLI mcp-control non installé sur {ip_trim} — installez-le dans Machines distantes")
+        });
+    };
+    let os = status.os.as_deref().unwrap_or("linux");
+
+    let mut forwarded = req.clone();
+    if let Some(obj) = forwarded.as_object_mut() {
+        obj.remove("host");
+    }
+    let payload = forwarded.to_string();
+    let target = probe::SshTarget::from_host(&host_cfg);
+    let mut rep = match probe::ssh_run_remote_cli_action(&target, os, cli_path, payload.as_bytes()) {
+        Ok(v) => v,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
+
+    // Marque la cible distante dans la réponse sans exposer de secrets.
+    if let Some(obj) = rep.as_object_mut() {
+        if !obj.contains_key("host") {
+            obj.insert("host".into(), json!(ip_trim));
+        }
+    }
+
+    let action_name = forwarded.get("action").and_then(Value::as_str).unwrap_or("");
+    let is_mutating = matches!(
+        action_name,
+        "install_store"
+            | "uninstall_store"
+            | "update_store"
+            | "set_http_config"
+            | "set_env"
+            | "obsidian_install_plugin"
+    );
+    if is_mutating && rep.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Some(port) = status.cli_port {
+            let cfg_dir_fallback = cli_path
+                .rsplit_once(['/', '\\'])
+                .map(|(d, _)| d.to_string());
+            if let Some(snap) = probe::ssh_read_remote_peer_state(
+                &target,
+                os,
+                Some(cli_path),
+                cfg_dir_fallback.as_deref(),
+                port,
+            ) {
+                let mut peers = lockv(&state.peers);
+                peers.insert(
+                    ip_trim.to_string(),
+                    crate::types::Peer {
+                        ip: ip_trim.to_string(),
+                        ui_port: port,
+                        last_seen: crate::types::now_ts(),
+                        servers: snap,
+                        via_ssh: true,
+                    },
+                );
+            }
+        }
+    }
+    rep
 }

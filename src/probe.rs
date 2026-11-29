@@ -2642,6 +2642,25 @@ pub fn probe_mcp_any_path(port: u16, timeout_ms: u64) -> Option<(&'static str, M
     None
 }
 
+/// Variante de `probe_mcp_any_path` qui sonde aussi HTTPS (TLS 1.3) sur `/mcp/` et
+/// `/mcp` lorsque le port est ouvert mais qu'aucun serveur HTTP en clair n'a répondu
+/// (ex. Obsidian « Local REST API with MCP » sur 27124). Retourne `(path, tls, probe)`.
+pub fn probe_mcp_any_path_tls(port: u16, timeout_ms: u64) -> Option<(&'static str, bool, McpProbe)> {
+    if let Some((path, p)) = probe_mcp_any_path(port, timeout_ms) {
+        return Some((path, false, p));
+    }
+    if crate::auth::net::tls_compiled() {
+        let tls_budget = timeout_ms.min(1500);
+        for path in ["/mcp/", "/mcp"] {
+            let p = probe_http_with_opts(port, path, tls_budget, &ProbeHint::default(), true, &[]);
+            if p.mcp_up || p.locked {
+                return Some((path, true, p));
+            }
+        }
+    }
+    None
+}
+
 // ---------- découverte SSH d'une machine distante ----------
 
 /// Sanitize d'un hôte/utilisateur pour la ligne de commande ssh (anti-injection :
@@ -3099,21 +3118,54 @@ fn mcp_remote_payload(method: &str, id: u64) -> String {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
 }
 
+fn ssh_custom_header_flags(headers: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for (k, v) in headers {
+        let kn = k.trim();
+        let vn = v.trim();
+        if kn.is_empty()
+            || kn.contains(['\r', '\n', '\0'])
+            || vn.contains(['\r', '\n', '\0'])
+        {
+            continue;
+        }
+        if let Ok(q) = posix_shell_quote(&format!("{kn}: {vn}")) {
+            out.push_str(" -H ");
+            out.push_str(&q);
+        }
+    }
+    out
+}
+
 /// Commande curl interne d'un appel MCP sur 127.0.0.1 (à exécuter SUR la machine).
 /// `hostport` peut contenir une expression shell SÛRE (${p} pour le batch) :
 /// l'URL est en quotes doubles, aucun $ autre que celui voulu (path sanitizé).
-fn mcp_remote_curl(hostport: &str, path: &str, payload: &str, curl_timeout: u64) -> String {
+fn mcp_remote_curl_opts(
+    hostport: &str,
+    path: &str,
+    payload: &str,
+    curl_timeout: u64,
+    tls: bool,
+    headers: &[(String, String)],
+) -> String {
+    let scheme = if tls { "https" } else { "http" };
+    let kflag = if tls { " -k" } else { "" };
+    let extra = ssh_custom_header_flags(headers);
     format!(
-        "curl -s -m {t} -X POST \"http://127.0.0.1:{hostport}{path}\" \
+        "curl -s{kflag} -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
          -H 'Content-Type: application/json' \
          -H 'Accept: application/json, text/event-stream' \
-         -H 'MCP-Protocol-Version: 2024-11-05' \
+         -H 'MCP-Protocol-Version: 2024-11-05'{extra} \
          -d '{payload}'",
         t = curl_timeout.clamp(1, 15),
         hostport = hostport,
         path = mcp_path_safe(path),
         payload = payload
     )
+}
+
+fn mcp_remote_curl(hostport: &str, path: &str, payload: &str, curl_timeout: u64) -> String {
+    mcp_remote_curl_opts(hostport, path, payload, curl_timeout, false, &[])
 }
 
 pub const MCC_PORT_MARKER: &str = "__MCC_PORT_";
@@ -3211,6 +3263,17 @@ pub fn ssh_probe_server_target(
     path: &str,
     curl_timeout: u64,
 ) -> McpProbe {
+    ssh_probe_server_target_opts(target, port, path, curl_timeout, false, &[])
+}
+
+pub fn ssh_probe_server_target_opts(
+    target: &SshTarget<'_>,
+    port: u16,
+    path: &str,
+    curl_timeout: u64,
+    tls: bool,
+    headers: &[(String, String)],
+) -> McpProbe {
     let t0 = Instant::now();
     let path = mcp_path_safe(path);
     let init = mcp_remote_payload("initialize", 1);
@@ -3233,8 +3296,8 @@ pub fn ssh_probe_server_target(
          echo __MCC_SS__; \
          ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)'; \
          for p in $(ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | grep -o 'pid=[0-9]*' | cut -d= -f2); do cat /proc/$p/cgroup 2>/dev/null; done",
-        init_curl = mcp_remote_curl(&port.to_string(), &path, &init, curl_timeout),
-        tools_curl = mcp_remote_curl(&port.to_string(), &path, &tools, curl_timeout),
+        init_curl = mcp_remote_curl_opts(&port.to_string(), &path, &init, curl_timeout, tls, headers),
+        tools_curl = mcp_remote_curl_opts(&port.to_string(), &path, &tools, curl_timeout, tls, headers),
         port = port,
     );
     let out = match ssh_exec_target(target, &remote, 8) {
@@ -3756,6 +3819,38 @@ pub fn ssh_read_remote_peer_state(
     None
 }
 
+/// Exécute une action `/api/action` sur le moteur `mcp-control` distant via SSH
+/// (`auth action --stdin`) : zéro secret en ligne de commande.
+pub fn ssh_run_remote_cli_action(
+    target: &SshTarget<'_>,
+    os: &str,
+    cli_path: &str,
+    action_payload: &[u8],
+) -> Result<Value, String> {
+    let os_norm = normalize_remote_os(os);
+    let remote_cmd = if os_norm == "windows" {
+        let cli_q = ps_quote(cli_path)?;
+        let ps = format!("& {cli_q} auth action --stdin");
+        let cmd = ps_quote(&ps)?;
+        format!("powershell -NoProfile -NonInteractive -Command {cmd}")
+    } else {
+        let cli_q = posix_shell_quote(cli_path)?;
+        format!("{cli_q} auth action --stdin")
+    };
+    let out = ssh_exec_stdin(target, &remote_cmd, action_payload, 10, 65)?;
+    let trimmed = out.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        return Ok(v);
+    }
+    if let Some(v) = extract_json(trimmed.as_bytes()) {
+        return Ok(v);
+    }
+    Err(format!(
+        "CLI mcp-control distant incompatible ou réponse invalide sur {} (v0.8.20+ requis pour les actions Boutique à distance)",
+        target.host
+    ))
+}
+
 /// Appelle un outil (`tools/call`) sur un serveur MCP distant via SSH :
 /// le payload JSON-RPC est envoyé exclusivement sur **stdin** (`--data-binary @-`),
 /// sans jamais interpoler les arguments dans le shell distant.
@@ -3767,6 +3862,31 @@ pub fn ssh_call_tool(
     tool: &str,
     arguments: Value,
     timeout_secs: u64,
+) -> Result<(Value, u64), String> {
+    ssh_call_tool_opts(
+        target,
+        port,
+        path,
+        protocol,
+        tool,
+        arguments,
+        timeout_secs,
+        false,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ssh_call_tool_opts(
+    target: &SshTarget<'_>,
+    port: u16,
+    path: &str,
+    protocol: Option<&str>,
+    tool: &str,
+    arguments: Value,
+    timeout_secs: u64,
+    tls: bool,
+    headers: &[(String, String)],
 ) -> Result<(Value, u64), String> {
     if port == 0 {
         return Err("port invalide pour appel SSH".to_string());
@@ -3782,6 +3902,9 @@ pub fn ssh_call_tool(
         })
         .unwrap_or("2024-11-05");
     let curl_t = timeout_secs.clamp(2, 60);
+    let scheme = if tls { "https" } else { "http" };
+    let kflag = if tls { " -k" } else { "" };
+    let extra_hdrs = ssh_custom_header_flags(headers);
     let is_litemcp = proto == crate::LITEMCP_PROTOCOL;
     let (remote, call_body) = if is_litemcp {
         let name_hdr = if !tool.is_empty()
@@ -3795,11 +3918,11 @@ pub fn ssh_call_tool(
             String::new()
         };
         let remote = format!(
-            "echo __MCC_CALL_SEP__; curl -s -m {curl_t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+            "echo __MCC_CALL_SEP__; curl -s{kflag} -m {curl_t} -X POST '{scheme}://127.0.0.1:{port}{safe_path}' \
              -H 'Content-Type: application/json' \
              -H 'Accept: application/json, text/event-stream' \
              -H 'MCP-Protocol-Version: 2026-07-28' \
-             -H 'Mcp-Method: tools/call'{name_hdr} \
+             -H 'Mcp-Method: tools/call'{name_hdr}{extra_hdrs} \
              --data-binary @-; echo"
         );
         let body = json!({
@@ -3814,18 +3937,18 @@ pub fn ssh_call_tool(
         let init_payload = mcp_remote_payload("initialize", 1);
         let tmp = "/tmp/.mcc_call_$$";
         let init_curl = format!(
-            "curl -s -m {t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+            "curl -s{kflag} -m {t} -X POST '{scheme}://127.0.0.1:{port}{safe_path}' \
              -H 'Content-Type: application/json' \
              -H 'Accept: application/json, text/event-stream' \
-             -H 'MCP-Protocol-Version: {proto}' \
+             -H 'MCP-Protocol-Version: {proto}'{extra_hdrs} \
              -d '{init_payload}'",
             t = curl_t.min(10),
         );
         let call_curl = format!(
-            "curl -s -m {curl_t} -X POST 'http://127.0.0.1:{port}{safe_path}' \
+            "curl -s{kflag} -m {curl_t} -X POST '{scheme}://127.0.0.1:{port}{safe_path}' \
              -H 'Content-Type: application/json' \
              -H 'Accept: application/json, text/event-stream' \
-             -H 'MCP-Protocol-Version: {proto}' \
+             -H 'MCP-Protocol-Version: {proto}'{extra_hdrs} \
              -H 'Mcp-Session-Id:'$sid \
              --data-binary @-"
         );
@@ -4170,7 +4293,20 @@ pub fn http_post_host(
     timeout_ms: u64,
     extra_headers: &[(&str, &str)],
 ) -> Result<(Vec<u8>, RespHead), String> {
-    http_request(
+    http_post_host_tls(host, port, path, body, timeout_ms, extra_headers, false)
+}
+
+/// Variante TLS optionnelle de [`http_post_host`].
+pub fn http_post_host_tls(
+    host: &str,
+    port: u16,
+    path: &str,
+    body: &str,
+    timeout_ms: u64,
+    extra_headers: &[(&str, &str)],
+    tls: bool,
+) -> Result<(Vec<u8>, RespHead), String> {
+    http_request_with_tls(
         "POST",
         host,
         port,
@@ -4178,7 +4314,22 @@ pub fn http_post_host(
         Some(body),
         timeout_ms,
         extra_headers,
+        tls,
     )
+}
+
+fn merge_headers<'a>(
+    base: &'a [(String, String)],
+    extra: &'a [(&'a str, &'a str)],
+) -> Vec<(&'a str, &'a str)> {
+    let mut out: Vec<(&'a str, &'a str)> = Vec::with_capacity(base.len() + extra.len());
+    for (k, v) in base {
+        if !extra.iter().any(|(ek, _)| ek.eq_ignore_ascii_case(k)) {
+            out.push((k.as_str(), v.as_str()));
+        }
+    }
+    out.extend_from_slice(extra);
+    out
 }
 
 /// GET HTTP vers un hôte précis — préauthentification des pairs (/api/hello).
@@ -4311,7 +4462,8 @@ fn http_request_trusted(
                         let head = String::from_utf8_lossy(&data[..hl]).to_lowercase();
                         let body_bytes = &data[hl..];
                         let complete = if head.contains("transfer-encoding: chunked") {
-                            find_sub(body_bytes, b"\r\n0\r\n").is_some()
+                            body_bytes.starts_with(b"0\r\n")
+                                || find_sub(body_bytes, b"\r\n0\r\n").is_some()
                         } else if let Some(cl) = head.lines().find_map(|l| {
                             l.strip_prefix("content-length:")
                                 .map(|v| v.trim().to_string())
@@ -4425,6 +4577,29 @@ fn http_request(
     timeout_ms: u64,
     extra_headers: &[(&str, &str)],
 ) -> Result<(Vec<u8>, RespHead), String> {
+    http_request_with_tls(
+        method,
+        host,
+        port,
+        path,
+        body,
+        timeout_ms,
+        extra_headers,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn http_request_with_tls(
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    body: Option<&str>,
+    timeout_ms: u64,
+    extra_headers: &[(&str, &str)],
+    tls: bool,
+) -> Result<(Vec<u8>, RespHead), String> {
     let timeout = Duration::from_millis(timeout_ms);
     let mut last_err = String::new();
     let outbound = if path != "/api/state" && path != "/api/hello" {
@@ -4466,6 +4641,12 @@ fn http_request(
         // ni CR/LF ni caractère de contrôle (request splitting impossible) ;
         // les caractères ASCII imprimables (0x20..=0x7E) sont autorisés pour
         // supporter les en-têtes RFC 9421 (`Signature-Input`, `Signature`).
+        if matches!(
+            n.to_ascii_lowercase().as_str(),
+            "host" | "content-length" | "transfer-encoding" | "connection"
+        ) {
+            continue;
+        }
         let name_ok = !n.is_empty()
             && n.len() <= 128
             && n.bytes()
@@ -4535,6 +4716,21 @@ fn http_request(
             let head = String::from_utf8_lossy(&data[..p]).to_lowercase();
             status_ok = head.starts_with("http/1.1 2") || head.starts_with("http/1.0 2");
         }
+    } else if tls {
+        let (tls_data, _) = crate::auth::net::https_exchange_raw(
+            host,
+            port,
+            req.as_bytes(),
+            timeout,
+            None,
+            MAX_PROBE_READ,
+        )?;
+        data = tls_data;
+        if let Some(p) = find_sub(&data, b"\r\n\r\n") {
+            header_len = Some(p + 4);
+            let head = String::from_utf8_lossy(&data[..p]).to_lowercase();
+            status_ok = head.starts_with("http/1.1 2") || head.starts_with("http/1.0 2");
+        }
     } else if outbound.is_some() && !crate::is_loopback_bind(host) {
         // AU-C05 (DA5) : jamais d'appel signé en HTTP clair hors loopback.
         return Err(format!(
@@ -4572,7 +4768,8 @@ fn http_request(
                         let head = String::from_utf8_lossy(&data[..hl]).to_lowercase();
                         let body_bytes = &data[hl..];
                         let complete = if head.contains("transfer-encoding: chunked") {
-                            find_sub(body_bytes, b"\r\n0\r\n").is_some()
+                            body_bytes.starts_with(b"0\r\n")
+                                || find_sub(body_bytes, b"\r\n0\r\n").is_some()
                         } else if let Some(cl) = head.lines().find_map(|l| {
                             l.strip_prefix("content-length:")
                                 .map(|v| v.trim().to_string())
@@ -4856,6 +5053,18 @@ pub fn probe_http(port: u16, path: &str, timeout_ms: u64) -> McpProbe {
 
 /// Probe MCP streamable-HTTP avec indice de sonde légère (P1 rang 2).
 pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<'_>) -> McpProbe {
+    probe_http_with_opts(port, path, timeout_ms, hint, false, &[])
+}
+
+/// Probe MCP streamable-HTTP avec TLS optionnel et en-têtes personnalisés.
+pub fn probe_http_with_opts(
+    port: u16,
+    path: &str,
+    timeout_ms: u64,
+    hint: &ProbeHint<'_>,
+    tls: bool,
+    custom_headers: &[(String, String)],
+) -> McpProbe {
     let quick = Duration::from_millis(timeout_ms.min(1500));
     let (open_host, other_open) = if port_open("127.0.0.1", port, quick) {
         (
@@ -4928,9 +5137,10 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
     let mut err_repli: Option<String> = None;
     let mut muet = false;
     'probe: for (params, hdrs, stateless) in init_forms {
+        let merged_hdrs = merge_headers(custom_headers, hdrs);
         for &host in hosts {
             let t_req = Instant::now();
-            match rpc_call_host_headers(
+            match rpc_call_host_headers_tls(
                 host,
                 port,
                 path,
@@ -4938,7 +5148,8 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
                 params.clone(),
                 1,
                 timeout_ms,
-                hdrs,
+                &merged_hdrs,
+                tls,
             ) {
                 Ok((r, h)) => {
                     attempt = Some((
@@ -4988,9 +5199,10 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
             ("MCP-Protocol-Version", "2026-07-28"),
             ("Mcp-Method", "server/discover"),
         ];
+        let merged_discover = merge_headers(custom_headers, &discover_hdrs);
         for &host in hosts {
             let t_req = Instant::now();
-            if let Ok((r, h)) = rpc_call_host_headers(
+            if let Ok((r, h)) = rpc_call_host_headers_tls(
                 host,
                 port,
                 path,
@@ -4998,7 +5210,8 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
                 json!({ "_meta": strict_meta.clone() }),
                 1,
                 timeout_ms,
-                &discover_hdrs,
+                &merged_discover,
+                tls,
             ) {
                 // VALIDATION STRICTE du repli stateless : `server/discover`
                 // doit prouver qu'il est un serveur MCP, sinon un port qui
@@ -5127,9 +5340,17 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
     // Le transport réel est streamable HTTP dans tous les cas ici (le POST
     // initialize a été répondu) — un vrai serveur SSE-only échouerait avant.
     let sse_path = if path == "/sse" { path } else { "/sse" };
-    let sse_endpoint = sse_get_host(&host, port, sse_path, timeout_ms.clamp(500, 1200));
+    let sse_endpoint = if tls {
+        false
+    } else {
+        sse_get_host(&host, port, sse_path, timeout_ms.clamp(500, 1200))
+    };
     // Transport WS : upgrade WebSocket acceptée (101) → badge « WS » dans l'UI.
-    let ws = ws_upgrade_host(&host, port, path, timeout_ms.clamp(300, 800));
+    let ws = if tls {
+        false
+    } else {
+        ws_upgrade_host(&host, port, path, timeout_ms.clamp(300, 800))
+    };
     // Langage : 1) en-têtes Server/X-Powered-By ; 2) process qui écoute le port.
     // Il sert aussi à arbitrer FastMCP Python vs TypeScript.
     let lang_hint = detect_lang_http(&head, name.as_deref()).or_else(|| port_owner_lang(port));
@@ -5137,7 +5358,8 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
     // 2026-07-28 (requête émise : 2024-11-05) — aucune requête de plus pour les
     // serveurs qui négocient normalement. Les signatures fortes (litemcp,
     // FastMCP) passent avant la détection par nom du framework.
-    let health = protocol.as_deref() == Some(crate::LITEMCP_PROTOCOL)
+    let health = !tls
+        && protocol.as_deref() == Some(crate::LITEMCP_PROTOCOL)
         && health_ok_host(&host, port, timeout_ms.clamp(400, 1200));
     let fw = crate::frameworks::detect(
         name.as_deref(),
@@ -5169,6 +5391,8 @@ pub fn probe_http_with(port: u16, path: &str, timeout_ms: u64, hint: &ProbeHint<
         &head.session_id,
         &strict_meta,
         &session_hdr,
+        tls,
+        custom_headers,
     );
     let locked = crate::auth::net::outbound_identity_for(&host, port)
         .ok()
@@ -5726,18 +5950,24 @@ fn fetch_http_tools_paginated(
     session_id: &str,
     strict_meta: &Value,
     session_hdr: &[(&str, &str)],
+    tls: bool,
+    custom_headers: &[(String, String)],
 ) -> Vec<ToolInfo> {
     if !stateless_mode && !session_id.is_empty() {
         let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
-        let _ = http_post_host(
+        let sess_hdr = [("Mcp-Session-Id", session_id)];
+        let notif_hdrs = merge_headers(custom_headers, &sess_hdr);
+        let _ = http_post_host_tls(
             host,
             port,
             path,
             notif,
             timeout_ms.min(2000),
-            &[("Mcp-Session-Id", session_id)],
+            &notif_hdrs,
+            tls,
         );
     }
+    let tools_hdrs = merge_headers(custom_headers, session_hdr);
     let mut tools = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen_cursors: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -5752,7 +5982,7 @@ fn fetch_http_tools_paginated(
                 obj.insert("cursor".into(), json!(c));
             }
         }
-        let Ok((tr, _)) = rpc_call_host_headers(
+        let Ok((tr, _)) = rpc_call_host_headers_tls(
             host,
             port,
             path,
@@ -5760,7 +5990,8 @@ fn fetch_http_tools_paginated(
             params,
             2 + page,
             timeout_ms,
-            session_hdr,
+            &tools_hdrs,
+            tls,
         ) else {
             break;
         };
@@ -5811,6 +6042,31 @@ pub fn call_http_tool(
     arguments: Value,
     timeout_ms: u64,
 ) -> Result<(Value, u64), String> {
+    call_http_tool_with_opts(
+        host,
+        port,
+        path,
+        protocol,
+        tool,
+        arguments,
+        timeout_ms,
+        false,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn call_http_tool_with_opts(
+    host: &str,
+    port: u16,
+    path: &str,
+    protocol: Option<&str>,
+    tool: &str,
+    arguments: Value,
+    timeout_ms: u64,
+    tls: bool,
+    custom_headers: &[(String, String)],
+) -> Result<(Value, u64), String> {
     let t0 = Instant::now();
     let is_litemcp = protocol == Some(crate::LITEMCP_PROTOCOL);
     let strict_hdrs = [
@@ -5818,9 +6074,10 @@ pub fn call_http_tool(
         ("Mcp-Name", tool),
         ("MCP-Protocol-Version", crate::LITEMCP_PROTOCOL),
     ];
+    let merged_strict = merge_headers(custom_headers, &strict_hdrs);
     if is_litemcp {
         let params = litemcp_tool_call_params(tool, &arguments);
-        let (res, _) = rpc_call_host_headers(
+        let (res, _) = rpc_call_host_headers_tls(
             host,
             port,
             path,
@@ -5828,7 +6085,8 @@ pub fn call_http_tool(
             params,
             10,
             timeout_ms,
-            &strict_hdrs,
+            &merged_strict,
+            tls,
         )?;
         return Ok((res, t0.elapsed().as_millis() as u64));
     }
@@ -5837,9 +6095,10 @@ pub fn call_http_tool(
         "name": tool,
         "arguments": arguments,
     });
+    let base_hdrs = merge_headers(custom_headers, &[]);
     // Mode MCP HTTP standard : essai direct, puis repli initialize + notifications/initialized + Mcp-Session-Id,
     // puis repli stateless LiteMCP 2026-07-28 si aucune session n'est obtenue.
-    match rpc_call_host_headers(
+    match rpc_call_host_headers_tls(
         host,
         port,
         path,
@@ -5847,7 +6106,8 @@ pub fn call_http_tool(
         params.clone(),
         10,
         timeout_ms,
-        &[],
+        &base_hdrs,
+        tls,
     ) {
         Ok((res, _)) => Ok((res, t0.elapsed().as_millis() as u64)),
         Err(first_err) => {
@@ -5856,7 +6116,7 @@ pub fn call_http_tool(
                 "capabilities": {},
                 "clientInfo": {"name": "mcp-control", "version": env!("CARGO_PKG_VERSION")},
             });
-            if let Ok((_, head)) = rpc_call_host_headers(
+            if let Ok((_, head)) = rpc_call_host_headers_tls(
                 host,
                 port,
                 path,
@@ -5864,13 +6124,23 @@ pub fn call_http_tool(
                 init_params,
                 1,
                 timeout_ms,
-                &[],
+                &base_hdrs,
+                tls,
             ) {
                 if !head.session_id.is_empty() {
-                    let hdrs = [("Mcp-Session-Id", head.session_id.as_str())];
+                    let sess_hdr = [("Mcp-Session-Id", head.session_id.as_str())];
+                    let hdrs = merge_headers(custom_headers, &sess_hdr);
                     let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
-                    let _ = http_post_host(host, port, path, notif, timeout_ms.min(2000), &hdrs);
-                    let (res, _) = rpc_call_host_headers(
+                    let _ = http_post_host_tls(
+                        host,
+                        port,
+                        path,
+                        notif,
+                        timeout_ms.min(2000),
+                        &hdrs,
+                        tls,
+                    );
+                    let (res, _) = rpc_call_host_headers_tls(
                         host,
                         port,
                         path,
@@ -5879,12 +6149,13 @@ pub fn call_http_tool(
                         10,
                         timeout_ms,
                         &hdrs,
+                        tls,
                     )?;
                     return Ok((res, t0.elapsed().as_millis() as u64));
                 }
             }
             let strict_params = litemcp_tool_call_params(tool, &arguments);
-            if let Ok((res, _)) = rpc_call_host_headers(
+            if let Ok((res, _)) = rpc_call_host_headers_tls(
                 host,
                 port,
                 path,
@@ -5892,7 +6163,8 @@ pub fn call_http_tool(
                 strict_params,
                 10,
                 timeout_ms,
-                &strict_hdrs,
+                &merged_strict,
+                tls,
             ) {
                 return Ok((res, t0.elapsed().as_millis() as u64));
             }
@@ -5912,8 +6184,34 @@ pub fn rpc_call_host_headers(
     timeout_ms: u64,
     extra_headers: &[(&str, &str)],
 ) -> Result<(Value, RespHead), String> {
+    rpc_call_host_headers_tls(
+        host,
+        port,
+        path,
+        method,
+        params,
+        id,
+        timeout_ms,
+        extra_headers,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rpc_call_host_headers_tls(
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+    params: Value,
+    id: u64,
+    timeout_ms: u64,
+    extra_headers: &[(&str, &str)],
+    tls: bool,
+) -> Result<(Value, RespHead), String> {
     let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-    let (bytes, head) = http_post_host(host, port, path, &body, timeout_ms, extra_headers)?;
+    let (bytes, head) =
+        http_post_host_tls(host, port, path, &body, timeout_ms, extra_headers, tls)?;
     let v =
         extract_json(&bytes).ok_or_else(|| format!("réponse non JSON ({} octets)", bytes.len()))?;
     if let Some(err) = v.get("error") {
@@ -5950,6 +6248,19 @@ pub fn probe_http_host_with(
     path: &str,
     timeout_ms: u64,
     hint: &ProbeHint<'_>,
+) -> McpProbe {
+    probe_http_host_with_opts(host, port, path, timeout_ms, hint, false, &[])
+}
+
+/// Probe MCP streamable-HTTP sur un hôte précis avec TLS optionnel et en-têtes personnalisés.
+pub fn probe_http_host_with_opts(
+    host: &str,
+    port: u16,
+    path: &str,
+    timeout_ms: u64,
+    hint: &ProbeHint<'_>,
+    tls: bool,
+    custom_headers: &[(String, String)],
 ) -> McpProbe {
     if !port_open(host, port, Duration::from_millis(timeout_ms.min(1500))) {
         return McpProbe::fail(format!("{}:{} injoignable", host, port), false);
@@ -5993,8 +6304,9 @@ pub fn probe_http_host_with(
     let mut err_hote: Option<String> = None;
     let mut muet = false;
     for (params, hdrs, stateless) in init_forms {
+        let merged_hdrs = merge_headers(custom_headers, hdrs);
         let t_req = Instant::now();
-        match rpc_call_host_headers(
+        match rpc_call_host_headers_tls(
             host,
             port,
             path,
@@ -6002,7 +6314,8 @@ pub fn probe_http_host_with(
             params.clone(),
             1,
             timeout_ms,
-            hdrs,
+            &merged_hdrs,
+            tls,
         ) {
             Ok((r, h)) => {
                 attempt = Some((r, h, t_req.elapsed().as_millis() as u64, stateless));
@@ -6026,7 +6339,8 @@ pub fn probe_http_host_with(
             ("MCP-Protocol-Version", "2026-07-28"),
             ("Mcp-Method", "server/discover"),
         ];
-        if let Ok((r, h)) = rpc_call_host_headers(
+        let merged_discover = merge_headers(custom_headers, &discover_hdrs);
+        if let Ok((r, h)) = rpc_call_host_headers_tls(
             host,
             port,
             path,
@@ -6034,7 +6348,8 @@ pub fn probe_http_host_with(
             json!({ "_meta": strict_meta.clone() }),
             1,
             timeout_ms,
-            &discover_hdrs,
+            &merged_discover,
+            tls,
         ) {
             let proof = r
                 .get("_meta")
@@ -6147,9 +6462,17 @@ pub fn probe_http_host_with(
     // POST initialize répondu = streamable HTTP ; sse = encodage SSE des
     // réponses ; sse_endpoint = /sse legacy co-servi (FastMCP).
     let sse_path = if path == "/sse" { path } else { "/sse" };
-    let sse_endpoint = sse_get_host(host, port, sse_path, timeout_ms.clamp(500, 1200));
+    let sse_endpoint = if tls {
+        false
+    } else {
+        sse_get_host(host, port, sse_path, timeout_ms.clamp(500, 1200))
+    };
     // Transport WS : upgrade WebSocket acceptée (101) → badge « WS » dans l'UI.
-    let ws = ws_upgrade_host(host, port, path, timeout_ms.clamp(300, 800));
+    let ws = if tls {
+        false
+    } else {
+        ws_upgrade_host(host, port, path, timeout_ms.clamp(300, 800))
+    };
     let is_loopback = crate::is_loopback_bind(host);
     let lang_hint = detect_lang_http(&head, name.as_deref()).or_else(|| {
         if is_loopback {
@@ -6158,7 +6481,8 @@ pub fn probe_http_host_with(
             None
         }
     });
-    let health = protocol.as_deref() == Some(crate::LITEMCP_PROTOCOL)
+    let health = !tls
+        && protocol.as_deref() == Some(crate::LITEMCP_PROTOCOL)
         && health_ok_host(host, port, timeout_ms.clamp(400, 1200));
     let fw = crate::frameworks::detect(
         name.as_deref(),
@@ -6187,6 +6511,8 @@ pub fn probe_http_host_with(
         &head.session_id,
         &strict_meta,
         &session_hdr,
+        tls,
+        custom_headers,
     );
     let locked = crate::auth::net::outbound_identity_for(host, port)
         .ok()
@@ -8156,5 +8482,207 @@ mcp-range|0.0.0.0:9000-9002->9000-9002/tcp, 0.0.0.0:5353->5353/udp\n";
         .expect("repli stateless LiteMCP 2026-07-28 attendu");
         assert_eq!(res["content"][0]["text"], "{\"ok\":true}");
         assert_eq!(srv.join().unwrap(), 3);
+    }
+
+    #[cfg(feature = "tls")]
+    #[test]
+    fn probe_http_tls_et_call_tool_avec_bearer() {
+        use std::io::{Read, Write};
+
+        let dir = std::env::temp_dir().join(format!(
+            "mcc-probe-tls-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let tls = crate::auth::net::load_or_create_server_tls(&dir, None, &[])
+            .expect("certificat TLS test");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let expected_auth = "authorization: bearer test-secret";
+
+        let srv = std::thread::spawn(move || {
+            for _ in 0..10 {
+                let Ok((tcp, _)) = listener.accept() else {
+                    break;
+                };
+                let Ok(mut tls_stream) = crate::auth::net::accept_tls_stream(
+                    tcp,
+                    &tls.server_config,
+                    std::time::Instant::now() + std::time::Duration::from_secs(5),
+                ) else {
+                    continue;
+                };
+                let mut raw = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut header_end = None;
+                let mut cl = 0usize;
+                while let Ok(n) = tls_stream.read(&mut tmp) {
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&tmp[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            cl = String::from_utf8_lossy(&raw[..pos])
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    k.trim()
+                                        .eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse().ok())?
+                                })
+                                .unwrap_or(0);
+                        }
+                    }
+                    if let Some(he) = header_end {
+                        if raw.len() >= he + cl {
+                            break;
+                        }
+                    }
+                }
+                let he = header_end.unwrap_or(raw.len());
+                let heads = String::from_utf8_lossy(&raw[..he]).to_ascii_lowercase();
+                let body: Value = serde_json::from_slice(&raw[he..]).unwrap_or(Value::Null);
+                if !heads.contains(expected_auth) {
+                    let err = r#"{"errorCode":40101,"message":"Authorization required"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        err.len(),
+                        err
+                    );
+                    let _ = tls_stream.write_all(resp.as_bytes());
+                    let _ = tls_stream.flush();
+                    continue;
+                }
+                let method = body["method"].as_str().unwrap_or("");
+                let id = body.get("id").cloned().unwrap_or(json!(1));
+                let resp = match method {
+                    "initialize" => {
+                        let sse_data = format!(
+                            "event: message\ndata: {}\n\n",
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": "2024-11-05",
+                                    "capabilities": { "tools": { "listChanged": true } },
+                                    "serverInfo": { "name": "obsidian-local-rest-api", "version": "1.0.0" }
+                                }
+                            })
+                        );
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: sess-tls-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            sse_data.len(),
+                            sse_data
+                        )
+                    }
+                    "notifications/initialized" => {
+                        "HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n".to_string()
+                    }
+                    "tools/list" => {
+                        let payload = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "tools": [{
+                                    "name": "vault_list",
+                                    "description": "List vault files",
+                                    "inputSchema": { "type": "object", "properties": {} }
+                                }]
+                            }
+                        })
+                        .to_string();
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+                            payload.len(),
+                            payload
+                        )
+                    }
+                    "tools/call" => {
+                        let payload = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{ "type": "text", "text": "[\"Welcome.md\"]" }]
+                            }
+                        })
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = tls_stream.write_all(resp.as_bytes());
+                        let _ = tls_stream.flush();
+                        break;
+                    }
+                    _ => "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                };
+                let _ = tls_stream.write_all(resp.as_bytes());
+                let _ = tls_stream.flush();
+            }
+        });
+
+        // 1. Mauvais jeton → échec clair 401
+        let bad_hdrs = vec![("Authorization".to_string(), "Bearer wrong".to_string())];
+        let bad_probe = probe_http_host_with_opts(
+            "127.0.0.1",
+            port,
+            "/mcp/",
+            2_000,
+            &ProbeHint::default(),
+            true,
+            &bad_hdrs,
+        );
+        assert!(!bad_probe.mcp_up, "mauvais jeton doit échouer");
+        assert!(
+            bad_probe.error.as_deref().unwrap_or("").contains("401"),
+            "erreur 401 attendue : {:?}",
+            bad_probe.error
+        );
+
+        // 2. Bon jeton → UP + tools/list complet
+        let ok_hdrs = vec![(
+            "Authorization".to_string(),
+            "Bearer test-secret".to_string(),
+        )];
+        let ok_probe = probe_http_host_with_opts(
+            "127.0.0.1",
+            port,
+            "/mcp/",
+            2_000,
+            &ProbeHint::default(),
+            true,
+            &ok_hdrs,
+        );
+        assert!(
+            ok_probe.mcp_up,
+            "sonde TLS doit réussir : {:?}",
+            ok_probe.error
+        );
+        assert_eq!(ok_probe.name.as_deref(), Some("obsidian-local-rest-api"));
+        assert_eq!(ok_probe.tools.len(), 1);
+        assert_eq!(ok_probe.tools[0].name, "vault_list");
+
+        // 3. call_http_tool_with_opts
+        let (call_res, _) = call_http_tool_with_opts(
+            "127.0.0.1",
+            port,
+            "/mcp/",
+            ok_probe.protocol.as_deref(),
+            "vault_list",
+            serde_json::json!({}),
+            2_000,
+            true,
+            &ok_hdrs,
+        )
+        .expect("call_http_tool_with_opts TLS doit réussir");
+        assert_eq!(call_res["content"][0]["text"], "[\"Welcome.md\"]");
+
+        let _ = srv.join();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

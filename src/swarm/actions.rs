@@ -367,14 +367,21 @@ pub(crate) fn validate_runner_name(runner: &str) -> Result<(), String> {
 
 fn server_url_str(transport: &Transport, bound_host: Option<&str>) -> Option<String> {
     match transport {
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host,
+            port,
+            path,
+            tls,
+            ..
+        } => {
             let h = bound_host.or(host.as_deref()).unwrap_or("127.0.0.1");
             let p = if path.starts_with('/') {
                 path.as_str()
             } else {
                 "/mcp"
             };
-            Some(format!("http://{h}:{port}{p}"))
+            let scheme = if *tls { "https" } else { "http" };
+            Some(format!("{scheme}://{h}:{port}{p}"))
         }
         Transport::Stdio { .. } => None,
     }
@@ -2037,6 +2044,8 @@ mod tests {
                 host: Some("192.168.1.10".into()),
                 port: 23081,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
             None,
         );
@@ -2065,6 +2074,8 @@ mod tests {
                 host: None,
                 port: 23080,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         inst.server_name = Some("swarm-control-1".into());
@@ -2083,6 +2094,8 @@ mod tests {
                 host: None,
                 port: 23081,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         res.server_name = Some("swarm-trader".into());
@@ -2120,6 +2133,8 @@ mod tests {
                 host: None,
                 port: 23082,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         for t in [
@@ -2178,6 +2193,8 @@ mod tests {
                 host: None,
                 port: 23080,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         inst.server_name = Some("swarm-control-1".into());
@@ -2200,6 +2217,8 @@ mod tests {
                 host: Some("127.0.0.1".into()),
                 port: 9999,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         *lockv(&state.servers) = vec![inst, stdio_srv, http_srv];
@@ -2346,6 +2365,8 @@ mod tests {
                 host: None,
                 port: 23090,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
         );
         for t in [tools::LIST_AGENTS, tools::AGENT_START, tools::AGENT_STOP] {

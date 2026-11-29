@@ -50,9 +50,23 @@ pub(super) fn server_json(s: &Server, managed: bool) -> Value {
 
 fn server_json_with_class(s: &Server, managed: bool, swarm_class: Option<&str>) -> Value {
     let (ttype, extra) = match &s.transport {
-        Transport::Http { host, port, path } => {
-            ("http", json!({"host": host, "port": port, "path": path}))
-        }
+        Transport::Http {
+            host,
+            port,
+            path,
+            tls,
+            headers,
+        } => (
+            "http",
+            json!({
+                "host": host,
+                "port": port,
+                "path": path,
+                "tls": tls,
+                // noms SEULS : les valeurs d'en-têtes (ex. Authorization) ne sortent jamais par l'API.
+                "headers": crate::types::header_names(headers),
+            }),
+        ),
         Transport::Stdio {
             program,
             args,
@@ -96,7 +110,10 @@ fn server_json_with_class(s: &Server, managed: bool, swarm_class: Option<&str>) 
         "auth_keyid": auth.keyid,
         "auth_public_key": auth.public_key,
         "auth_fingerprint": auth.fingerprint,
-        "hybrid_path": if matches!(s.transport, Transport::Stdio { .. }) || s.via_ssh {
+        "hybrid_path": if matches!(s.transport, Transport::Stdio { .. })
+            || s.via_ssh
+            || matches!(&s.transport, Transport::Http { tls, headers, .. } if *tls || !headers.is_empty())
+        {
             Some(format!("/mcp/s/{}", s.id))
         } else {
             None
@@ -135,6 +152,19 @@ fn server_json_with_class(s: &Server, managed: bool, swarm_class: Option<&str>) 
         "swarm_workspace".into(),
         json!(swarm.as_ref().and_then(|m| m.workspace.as_deref())),
     );
+    if let Some(store_id) = s.id.strip_prefix("store-") {
+        if let Some(it) = super::store::find_store_item(store_id) {
+            obj.insert("store_env_vars".into(), json!(it.env_vars));
+            let http_conn = super::store::find_http_store_spec(it.id).map(|c| {
+                json!({
+                    "default_url": c.default_url,
+                    "auth_header": c.auth_header,
+                    "setup_steps": c.setup_steps,
+                })
+            });
+            obj.insert("store_http_connector".into(), json!(http_conn));
+        }
+    }
     Value::Object(obj)
 }
 
@@ -487,11 +517,22 @@ fn hash_server_visible<H: std::hash::Hasher>(
     s.id.hash(h);
     s.label.hash(h);
     match &s.transport {
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host,
+            port,
+            path,
+            tls,
+            headers,
+        } => {
             0u8.hash(h);
             host.hash(h);
             port.hash(h);
             path.hash(h);
+            tls.hash(h);
+            headers.len().hash(h);
+            for (k, _) in headers {
+                k.hash(h);
+            }
         }
         Transport::Stdio {
             program,

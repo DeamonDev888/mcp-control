@@ -527,8 +527,15 @@ pub fn effect_of(state: &Arc<AppState>, tool: &str, args: &Value) -> Value {
                     .iter()
                     .find(|srv| srv.id == sid)
                     .map(|srv| match &srv.transport {
-                        crate::types::Transport::Http { host, port, path } => format!(
-                            "http://{}:{}{}",
+                        crate::types::Transport::Http {
+                            host,
+                            port,
+                            path,
+                            tls,
+                            ..
+                        } => format!(
+                            "{}://{}:{}{}",
+                            if *tls { "https" } else { "http" },
                             host.as_deref().unwrap_or("127.0.0.1"),
                             port,
                             path

@@ -293,6 +293,8 @@ mod tests {
                 host: None,
                 port: 23080,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,

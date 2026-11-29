@@ -25,7 +25,7 @@ fn store_catalogue_sain() {
             );
         }
         assert!(
-            it.kind == "npm" || it.kind == "python" || it.kind == "rust",
+            it.kind == "npm" || it.kind == "python" || it.kind == "rust" || it.kind == "http",
             "{}: kind inconnu {}",
             it.id,
             it.kind
@@ -34,7 +34,8 @@ fn store_catalogue_sain() {
             it.program == "npx"
                 || it.program == "uvx"
                 || it.program == "uv"
-                || find_github_release(it.id).is_some(),
+                || find_github_release(it.id).is_some()
+                || find_http_store_spec(it.id).is_some(),
             "{}: programme inconnu {}",
             it.id,
             it.program
@@ -684,6 +685,10 @@ fn reorder_fixe_l_ordre_d_affichage_et_de_sondage() {
                             host: None,
                             port: 1,
                             path: "/mcp".into(),
+
+                            tls: false,
+
+                            headers: Vec::new(),
                         },
                         origin: Origin::Seed,
                         enabled: true,
@@ -780,6 +785,10 @@ fn cache_roundtrip_restaure_le_dernier_etat() {
                     host: None,
                     port: 3099,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Seed,
                 enabled: true,
@@ -905,7 +914,9 @@ fn load_config_reactive_un_seed_et_ajoute_un_inconnu() {
     assert_eq!(m.origin, Origin::Manual);
     assert!(!m.enabled);
     match &m.transport {
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host, port, path, ..
+        } => {
             assert!(host.is_none());
             assert_eq!(*port, 4567);
             assert_eq!(path, "/x");
@@ -1034,6 +1045,10 @@ fn toggle_tool_desactive_et_reactive() {
                 host: None,
                 port: 1,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Seed,
             enabled: true,
@@ -1108,6 +1123,10 @@ fn tools_actifs_exclut_les_desactives() {
                 host: None,
                 port: 9,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Seed,
             enabled: true,
@@ -1178,6 +1197,10 @@ fn state_json_compte_bon_les_stats() {
                     host: None,
                     port: 1,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Seed,
                 enabled: true,
@@ -1215,6 +1238,10 @@ fn state_json_compte_bon_les_stats() {
                     host: None,
                     port: 2,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Seed,
                 enabled: false,
@@ -1248,6 +1275,10 @@ fn state_json_compte_bon_les_stats() {
                     host: None,
                     port: 3,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Seed,
                 enabled: true,
@@ -1360,6 +1391,8 @@ fn srv_http(
             host: host.map(String::from),
             port,
             path: "/mcp".into(),
+            tls: false,
+            headers: Vec::new(),
         },
         origin,
         enabled: true,
@@ -1658,6 +1691,10 @@ fn set_host_refuse_seed_et_rehost_manuel() {
                 host: None,
                 port: 3099,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Seed,
             enabled: true,
@@ -1692,6 +1729,10 @@ fn set_host_refuse_seed_et_rehost_manuel() {
                 host: Some("192.168.40.9".into()),
                 port: 3141,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -1840,6 +1881,10 @@ fn set_start_cmd_refuse_seed_et_distant_persiste_le_local() {
                 host: None,
                 port: 4242,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Discovered,
             enabled: true,
@@ -1874,6 +1919,10 @@ fn set_start_cmd_refuse_seed_et_distant_persiste_le_local() {
                 host: Some("10.1.2.3".into()),
                 port: 8080,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -1908,6 +1957,10 @@ fn set_start_cmd_refuse_seed_et_distant_persiste_le_local() {
                 host: None,
                 port: 3099,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Seed,
             enabled: true,
@@ -2787,6 +2840,10 @@ fn set_favorite_epingle_persiste_et_se_relit() {
             host: None,
             port: 3_211,
             path: "/mcp".into(),
+
+            tls: false,
+
+            headers: Vec::new(),
         },
         origin: Origin::Manual,
         enabled: true,
@@ -2889,6 +2946,10 @@ fn reset_state_placements_detection_et_oublis() {
                 host: None,
                 port: 7000,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Discovered,
             enabled: true,
@@ -2922,6 +2983,10 @@ fn reset_state_placements_detection_et_oublis() {
                 host: None,
                 port: 8888,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -2955,6 +3020,10 @@ fn reset_state_placements_detection_et_oublis() {
                 host: None,
                 port: 9000,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -3121,12 +3190,28 @@ fn import_mcp_texte_court_ne_panique_pas() {
 
 #[test]
 fn import_https_est_refuse_avec_message_clair() {
-    // Régression audit : une URL https finissait en sonde plaintext illisible (DOWN permanent)
     let state = test_state();
     let j = import_mcp_text(&state, "https://mcp.linear.app/mcp");
-    assert_eq!(j["ok"], json!(false));
-    assert!(j["error"].as_str().unwrap().contains("TLS"));
-    assert!(lockv(&state.servers).is_empty());
+    if crate::auth::net::tls_compiled() {
+        assert_eq!(j["ok"], json!(true), "{j}");
+        assert_eq!(j["added"], json!(1), "{j}");
+        let servers = lockv(&state.servers);
+        assert_eq!(servers.len(), 1);
+        assert!(matches!(
+            &servers[0].transport,
+            Transport::Http {
+                host: Some(h),
+                port: 443,
+                path,
+                tls: true,
+                ..
+            } if h == "mcp.linear.app" && path == "/mcp"
+        ));
+    } else {
+        assert_eq!(j["ok"], json!(false));
+        assert!(j["error"].as_str().unwrap().contains("TLS"));
+        assert!(lockv(&state.servers).is_empty());
+    }
 }
 
 #[test]
@@ -3627,21 +3712,40 @@ fn import_json_url_https_listee_dans_skipped_avec_motif() {
     let raw = r#"{"mcpServers":{"aud-https":{"url":"https://exemple.org/mcp"},"aud-http":{"url":"http://127.0.0.1:3196/mcp"},"aud-bizarre":{"foo":1}}}"#;
     let rep = import_mcp_text(&state, raw);
     assert_eq!(rep.get("ok").and_then(|o| o.as_bool()), Some(true), "{rep}");
-    assert_eq!(rep.get("added").and_then(|a| a.as_u64()), Some(1), "{rep}");
     let skipped = rep
         .get("skipped")
         .and_then(|s| s.as_array())
         .expect("liste skipped attendue");
-    assert_eq!(skipped.len(), 2, "{rep}");
-    let https = skipped
-        .iter()
-        .find(|s| s.get("name").and_then(|n| n.as_str()) == Some("aud-https"))
-        .expect("entrée https absente de skipped");
-    let motif = https.get("reason").and_then(|r| r.as_str()).unwrap_or("");
-    assert!(
-        motif.contains("TLS non supporté"),
-        "motif attendu : {motif}"
-    );
+    if crate::auth::net::tls_compiled() {
+        assert_eq!(rep.get("added").and_then(|a| a.as_u64()), Some(2), "{rep}");
+        assert_eq!(skipped.len(), 1, "{rep}");
+        assert!(
+            lockv(&state.servers).iter().any(|s| {
+                s.id == "store-aud-https"
+                    && matches!(
+                        &s.transport,
+                        Transport::Http {
+                            port: 443,
+                            tls: true,
+                            ..
+                        }
+                    )
+            }),
+            "l'entrée https:// doit être importée nativement quand tls est compilé"
+        );
+    } else {
+        assert_eq!(rep.get("added").and_then(|a| a.as_u64()), Some(1), "{rep}");
+        assert_eq!(skipped.len(), 2, "{rep}");
+        let https = skipped
+            .iter()
+            .find(|s| s.get("name").and_then(|n| n.as_str()) == Some("aud-https"))
+            .expect("entrée https absente de skipped");
+        let motif = https.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+        assert!(
+            motif.contains("TLS non supporté"),
+            "motif attendu : {motif}"
+        );
+    }
     let biz = skipped
         .iter()
         .find(|s| s.get("name").and_then(|n| n.as_str()) == Some("aud-bizarre"))
@@ -3678,6 +3782,10 @@ fn save_config_concurrent_50_adds_tous_persistes() {
                         host: None,
                         port: 30000 + i as u16,
                         path: "/mcp".into(),
+
+                        tls: false,
+
+                        headers: Vec::new(),
                     },
                     origin: Origin::Manual,
                     enabled: true,
@@ -3779,6 +3887,7 @@ fn config_v0_7_20_se_recharge_sans_perte() {
             host,
             port,
             path: p,
+            ..
         } => {
             assert_eq!(host.as_deref(), Some("127.0.0.1"));
             assert_eq!(*port, 3101);
@@ -4200,6 +4309,10 @@ fn set_start_cmd_program_null_retire_commande_et_autoboot() {
                 host: None,
                 port: 4243,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Discovered,
             enabled: true,
@@ -4992,6 +5105,10 @@ fn p1_save_cache_ne_reecrit_pas_si_contenu_utile_inchange() {
                 host: Some("127.0.0.1".into()),
                 port: 19991,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -5144,6 +5261,8 @@ fn p1_tools_list_mis_en_cache_sur_serveur_up_et_invalide_sur_changement_version(
                 host: Some("127.0.0.1".into()),
                 port,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -5245,6 +5364,10 @@ fn p1_refresh_lan_state_saute_sans_distant_ni_network_enabled() {
                 host: Some("127.0.0.1".into()),
                 port: 19992,
                 path: "/mcp".into(),
+
+                tls: false,
+
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -5305,6 +5428,10 @@ fn p1_servers_summary_json_filtre_et_stats_coherents() {
                     host: None,
                     port: 19993,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Manual,
                 enabled: true,
@@ -5342,6 +5469,10 @@ fn p1_servers_summary_json_filtre_et_stats_coherents() {
                     host: None,
                     port: 19994,
                     path: "/mcp".into(),
+
+                    tls: false,
+
+                    headers: Vec::new(),
                 },
                 origin: Origin::Manual,
                 enabled: true,
@@ -5530,6 +5661,10 @@ fn set_start_cmd_accepte_via_ssh_si_machine_enregistree() {
             host: Some("192.0.2.30".into()),
             port: 3001,
             path: "/mcp".into(),
+
+            tls: false,
+
+            headers: Vec::new(),
         },
         origin: Origin::Discovered,
         enabled: true,
@@ -5637,7 +5772,9 @@ fn import_peer_via_ssh_reecrit_loopback_et_marque_ssh() {
     assert_eq!(servers.len(), 1);
     assert!(servers[0].via_ssh);
     match &servers[0].transport {
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host, port, path, ..
+        } => {
             assert_eq!(host.as_deref(), Some("192.0.2.55"));
             assert_eq!(*port, 4100);
             assert_eq!(path, "/mcp");
@@ -5740,6 +5877,8 @@ fn container_json_etag_et_cache_roundtrip() {
         host: None,
         port: 4444,
         path: "/mcp".into(),
+        tls: false,
+        headers: Vec::new(),
     };
     let st = mk_state(vec![http_srv.clone()]);
     let etag_plain = state_etag(&st);
@@ -5932,4 +6071,398 @@ fn dedup_ne_fusionne_jamais_serveurs_sans_nom_annonce() {
         crate::validate::DedupDecision::Add,
         "deux ports sans server_name annoncé ne doivent jamais fusionner sur ?@host"
     );
+}
+
+#[test]
+fn import_mcp_json_https_avec_headers_obsidian() {
+    if !crate::auth::net::tls_compiled() {
+        return;
+    }
+    let path = tmp_config("cfg_obsidian_json_import.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+    let dummy_token = "dummy-obsidian-token-0001";
+    let raw = serde_json::json!({
+        "mcpServers": {
+            "obsidian": {
+                "type": "http",
+                "url": "https://127.0.0.1:27124/mcp/",
+                "headers": {
+                    "Authorization": format!("Bearer {dummy_token}")
+                }
+            }
+        }
+    })
+    .to_string();
+
+    let rep = import_mcp_text(&state, &raw);
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+    assert_eq!(rep["added"], json!(1), "{rep}");
+    assert_eq!(rep["skipped"], json!([]), "{rep}");
+
+    // Vérifier le round-trip disque
+    let (reloaded, _) = load_config(&path);
+    let obs = reloaded
+        .iter()
+        .find(|s| s.id == "store-obsidian")
+        .expect("store-obsidian doit être persisté");
+    match &obs.transport {
+        Transport::Http {
+            host,
+            port,
+            path: p,
+            tls,
+            headers,
+        } => {
+            assert_eq!(host.as_deref(), Some("127.0.0.1"));
+            assert_eq!(*port, 27124);
+            assert_eq!(p, "/mcp/");
+            assert!(*tls);
+            assert_eq!(
+                headers,
+                &vec![("Authorization".to_string(), format!("Bearer {dummy_token}"))]
+            );
+        }
+        other => panic!("Transport::Http attendu, reçu {other:?}"),
+    }
+
+    // Jamais de fuite de valeur d'en-tête dans state_json / detail_json
+    let st_dump = state_json(&state).to_string();
+    assert!(!st_dump.contains(dummy_token), "secret dans state_json");
+    assert!(st_dump.contains("\"tls\":true"), "tls=true requis");
+    assert!(st_dump.contains("\"headers\":[\"Authorization\"]"));
+
+    let det_dump = detail_json(&state, "store-obsidian").to_string();
+    assert!(!det_dump.contains(dummy_token), "secret dans detail_json");
+    assert_eq!(
+        detail_json(&state, "store-obsidian")["hybrid_path"],
+        json!("/mcp/s/store-obsidian")
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn import_mcp_url_https_directe() {
+    if !crate::auth::net::tls_compiled() {
+        return;
+    }
+    let state = state_lot3("");
+    let rep = import_mcp_text(&state, "https://127.0.0.1:27124/mcp/");
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+    assert_eq!(rep["added"], json!(1), "{rep}");
+    assert_eq!(rep["id"], json!("store-obsidian"), "{rep}");
+    let servers = lockv(&state.servers);
+    assert_eq!(servers.len(), 1);
+    assert!(matches!(
+        &servers[0].transport,
+        Transport::Http {
+            host: Some(h),
+            port: 27124,
+            path,
+            tls: true,
+            ..
+        } if h == "127.0.0.1" && path == "/mcp/"
+    ));
+    drop(servers);
+
+    // Ré-import idempotent
+    let rep2 = import_mcp_text(&state, "https://127.0.0.1:27124/mcp/");
+    assert_eq!(rep2["ok"], json!(true), "{rep2}");
+    assert_eq!(rep2["added"], json!(0), "{rep2}");
+}
+
+#[test]
+fn install_store_obsidian_tous_formats() {
+    if !crate::auth::net::tls_compiled() {
+        return;
+    }
+    // (a) Bloc JSON mcpServers
+    let path_a = tmp_config("cfg_obs_a.json", Some("{\"servers\":[]}"));
+    let st_a = state_lot3(&path_a);
+    let tok_a = "dummy-obs-key-a";
+    let cfg_json = serde_json::json!({
+        "mcpServers": {
+            "obsidian": {
+                "type": "http",
+                "url": "https://127.0.0.1:27124/mcp/",
+                "headers": { "Authorization": format!("Bearer {tok_a}") }
+            }
+        }
+    })
+    .to_string();
+    let res_a = handle_action(
+        &st_a,
+        &serde_json::json!({
+            "action": "install_store",
+            "id": "obsidian",
+            "config": cfg_json,
+        })
+        .to_string(),
+    );
+    assert_eq!(res_a["ok"], json!(true), "{res_a}");
+    assert_eq!(res_a["added"], json!(1), "{res_a}");
+    assert_eq!(res_a["id"], json!("store-obsidian"), "{res_a}");
+    assert!(!state_json(&st_a).to_string().contains(tok_a));
+    let _ = std::fs::remove_file(&path_a);
+
+    // (b) URL + clé brute + (c) clé déjà préfixée Bearer (pas de double Bearer) + (e) set_http_config
+    let path_b = tmp_config("cfg_obs_b.json", Some("{\"servers\":[]}"));
+    let st_b = state_lot3(&path_b);
+    let res_b = handle_action(
+        &st_b,
+        &serde_json::json!({
+            "action": "install_store",
+            "id": "obsidian",
+            "url": "https://127.0.0.1:27124/mcp/",
+            "api_key": "raw-token-123",
+        })
+        .to_string(),
+    );
+    assert_eq!(res_b["ok"], json!(true), "{res_b}");
+    {
+        let servers = lockv(&st_b.servers);
+        match &servers[0].transport {
+            Transport::Http {
+                host,
+                port,
+                path,
+                tls,
+                headers,
+            } => {
+                assert_eq!(host.as_deref(), Some("127.0.0.1"));
+                assert_eq!(*port, 27124);
+                assert_eq!(path, "/mcp/");
+                assert!(*tls);
+                assert_eq!(
+                    headers,
+                    &vec![(
+                        "Authorization".to_string(),
+                        "Bearer raw-token-123".to_string()
+                    )]
+                );
+            }
+            other => panic!("Http attendu, reçu {other:?}"),
+        }
+    }
+
+    // (c) reconfigurer avec "Bearer ..." ne double jamais "Bearer "
+    let res_c = handle_action(
+        &st_b,
+        &serde_json::json!({
+            "action": "set_http_config",
+            "id": "store-obsidian",
+            "api_key": "Bearer token-456",
+        })
+        .to_string(),
+    );
+    assert_eq!(res_c["ok"], json!(true), "{res_c}");
+    {
+        let servers = lockv(&st_b.servers);
+        match &servers[0].transport {
+            Transport::Http { headers, .. } => {
+                assert_eq!(
+                    headers,
+                    &vec![("Authorization".to_string(), "Bearer token-456".to_string())]
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // Changer seulement l'URL préserve la clé existante
+    let res_url = handle_action(
+        &st_b,
+        &serde_json::json!({
+            "action": "set_http_config",
+            "id": "store-obsidian",
+            "url": "https://127.0.0.1:27125/mcp/",
+        })
+        .to_string(),
+    );
+    assert_eq!(res_url["ok"], json!(true), "{res_url}");
+    {
+        let servers = lockv(&st_b.servers);
+        match &servers[0].transport {
+            Transport::Http { port, headers, .. } => {
+                assert_eq!(*port, 27125);
+                assert_eq!(
+                    headers,
+                    &vec![("Authorization".to_string(), "Bearer token-456".to_string())]
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    let _ = std::fs::remove_file(&path_b);
+
+    // (d) Format historique env: { OBSIDIAN_API_KEY, OBSIDIAN_HOST }
+    let path_d = tmp_config("cfg_obs_d.json", Some("{\"servers\":[]}"));
+    let st_d = state_lot3(&path_d);
+    let res_d = handle_action(
+        &st_d,
+        &serde_json::json!({
+            "action": "install_store",
+            "id": "obsidian",
+            "env": {
+                "OBSIDIAN_API_KEY": "legacy-key-789",
+                "OBSIDIAN_HOST": "127.0.0.1"
+            }
+        })
+        .to_string(),
+    );
+    assert_eq!(res_d["ok"], json!(true), "{res_d}");
+    {
+        let servers = lockv(&st_d.servers);
+        match &servers[0].transport {
+            Transport::Http {
+                port, tls, headers, ..
+            } => {
+                assert_eq!(*port, 27124);
+                assert!(*tls);
+                assert_eq!(
+                    headers,
+                    &vec![(
+                        "Authorization".to_string(),
+                        "Bearer legacy-key-789".to_string()
+                    )]
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    let _ = std::fs::remove_file(&path_d);
+}
+
+#[test]
+fn set_env_boutique_et_migration_obsidian_legacy() {
+    let path = tmp_config("cfg_set_env_obs.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+
+    // 1. Serveur boutique stdio (ex. github) : mise à jour de secrets via set_env
+    let inst = handle_action(&state, r#"{"action":"install_store","id":"github"}"#);
+    assert_eq!(inst["ok"], json!(true), "{inst}");
+    let tok_gh = "ghp_dummy_secret_value_0001";
+    let res_env = handle_action(
+        &state,
+        &serde_json::json!({
+            "action": "set_env",
+            "id": "store-github",
+            "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": tok_gh },
+            "raw": "EXTRA_OPT=val123"
+        })
+        .to_string(),
+    );
+    assert_eq!(res_env["ok"], json!(true), "{res_env}");
+    assert_eq!(
+        res_env["env_names"],
+        json!(["GITHUB_PERSONAL_ACCESS_TOKEN", "EXTRA_OPT"])
+    );
+    // Persistance + aucune fuite de secret dans state_json / detail_json / logs
+    let (reloaded, _) = load_config(&path);
+    let gh = reloaded.iter().find(|s| s.id == "store-github").unwrap();
+    match &gh.transport {
+        Transport::Stdio { env, .. } => {
+            assert!(env
+                .iter()
+                .any(|(k, v)| k == "GITHUB_PERSONAL_ACCESS_TOKEN" && v == tok_gh));
+            assert!(env.iter().any(|(k, v)| k == "EXTRA_OPT" && v == "val123"));
+        }
+        other => panic!("Stdio attendu, reçu {other:?}"),
+    }
+    assert!(!state_json(&state).to_string().contains(tok_gh));
+    assert!(!detail_json(&state, "store-github")
+        .to_string()
+        .contains(tok_gh));
+    let logs_dump = lockv(&state.log)
+        .iter()
+        .map(|l| l.msg.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!logs_dump.contains(tok_gh));
+
+    // Unset d'une variable
+    let res_unset = handle_action(
+        &state,
+        r#"{"action":"set_env","id":"store-github","unset":["EXTRA_OPT"]}"#,
+    );
+    assert_eq!(res_unset["ok"], json!(true), "{res_unset}");
+    assert_eq!(
+        res_unset["env_names"],
+        json!(["GITHUB_PERSONAL_ACCESS_TOKEN"])
+    );
+
+    // 2. Ancien store-obsidian en stdio (uvx mcp-obsidian) migré vers HTTPS natif via set_http_config
+    if crate::auth::net::tls_compiled() {
+        lockv(&state.servers).push(Server {
+            id: "store-obsidian".to_string(),
+            label: "Obsidian".to_string(),
+            transport: Transport::Stdio {
+                program: "uvx".to_string(),
+                args: vec!["mcp-obsidian".to_string()],
+                workdir: None,
+                env: Vec::new(),
+            },
+            origin: Origin::Manual,
+            enabled: true,
+            state: SState::Down,
+            pid: None,
+            bound_host: None,
+            server_name: None,
+            version: Some("0.2.3".to_string()),
+            protocol: None,
+            sse: false,
+            sse_endpoint: false,
+            ws: false,
+            lang: None,
+            framework: None,
+            in_container: false,
+            container_name: None,
+            via_ssh: false,
+            tools: vec![],
+            latency_ms: None,
+            last_seen_ts: None,
+            last_error: Some(
+                "ValueError: OBSIDIAN_API_KEY environment variable required".to_string(),
+            ),
+            start_cmd: Some(StartCmd {
+                program: "uvx".to_string(),
+                args: vec!["mcp-obsidian".to_string()],
+                workdir: None,
+                env: Vec::new(),
+            }),
+            auto_restart: true,
+            favorite: false,
+            tools_disabled: vec![],
+        });
+        let det_legacy = detail_json(&state, "store-obsidian");
+        assert!(det_legacy["store_http_connector"].is_object());
+        assert_eq!(det_legacy["store_env_vars"], json!(["OBSIDIAN_API_KEY"]));
+
+        let upg = handle_action(
+            &state,
+            r#"{"action":"set_http_config","id":"store-obsidian","url":"https://127.0.0.1:27124/mcp/","api_key":"obs-mig-tok"}"#,
+        );
+        assert_eq!(upg["ok"], json!(true), "{upg}");
+        assert_eq!(upg["upgraded"], json!(true), "{upg}");
+        let obs = lockv(&state.servers)
+            .iter()
+            .find(|s| s.id == "store-obsidian")
+            .unwrap()
+            .clone();
+        assert!(obs.start_cmd.is_none());
+        assert_eq!(obs.version.as_deref(), Some("5.6.0"));
+        assert!(matches!(
+            &obs.transport,
+            Transport::Http {
+                host: Some(h),
+                port: 27124,
+                path,
+                tls: true,
+                headers,
+            } if h == "127.0.0.1"
+                && path == "/mcp/"
+                && headers == &vec![("Authorization".to_string(), "Bearer obs-mig-tok".to_string())]
+        ));
+    }
+
+    let _ = std::fs::remove_file(&path);
 }

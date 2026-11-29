@@ -31,7 +31,13 @@ pub fn call_server_mcp(
             return Err(format!("outil '{tool}' désactivé sur ce serveur"));
         }
         match &s.transport {
-            Transport::Http { host, port, path } => {
+            Transport::Http {
+                host,
+                port,
+                path,
+                tls,
+                headers,
+            } => {
                 let h = s
                     .bound_host
                     .as_deref()
@@ -39,7 +45,15 @@ pub fn call_server_mcp(
                     .unwrap_or("127.0.0.1")
                     .to_string();
                 (
-                    Some((h, *port, path.clone(), s.protocol.clone(), s.via_ssh)),
+                    Some((
+                        h,
+                        *port,
+                        path.clone(),
+                        *tls,
+                        headers.clone(),
+                        s.protocol.clone(),
+                        s.via_ssh,
+                    )),
                     false,
                 )
             }
@@ -52,7 +66,7 @@ pub fn call_server_mcp(
         }
     };
 
-    if let Some((host, port, path, proto, via_ssh)) = target.0 {
+    if let Some((host, port, path, tls, headers, proto, via_ssh)) = target.0 {
         if via_ssh {
             let sh = lockv(&state.settings)
                 .ssh_hosts
@@ -75,7 +89,7 @@ pub fn call_server_mcp(
                 timeout_s,
             )
         } else {
-            probe::call_http_tool(
+            probe::call_http_tool_with_opts(
                 &host,
                 port,
                 &path,
@@ -83,6 +97,8 @@ pub fn call_server_mcp(
                 tool,
                 arguments,
                 timeout_ms,
+                tls,
+                &headers,
             )
         }
     } else {

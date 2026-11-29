@@ -92,7 +92,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
   <aside id="explorer" aria-label="Explorateur de serveurs MCP">
     <div class="sec-label sec-label-tabs" title="Glisser-déposer une ligne pour r&eacute;ordonner (pr&eacute;f&eacute;rence d'affichage et priorit&eacute; de sondage) — ou reclasser via le menu : l'ordre appliqué est persisté">
       <div class="expl-tabs" role="tablist" aria-label="Vue de l'explorateur">
-        <button type="button" id="explTabMcp" class="expl-tab sel" role="tab" aria-selected="true" data-act="expl-tab" data-tab="mcp">Serveurs MCP</button>
+        <button type="button" id="explTabMcp" class="expl-tab sel" role="tab" aria-selected="true" data-act="expl-tab" data-tab="mcp" title="Serveurs MCP">Serveurs</button>
         <button type="button" id="explTabSwarm" class="expl-tab" role="tab" aria-selected="false" data-act="expl-tab" data-tab="swarm" title="Swarm Control — Essaim, agents MCP persistants &amp; A2A"><img class="ic-hornet" src="/swarm-logo/logo.svg?v=__MCC_VERSION__" alt="" aria-hidden="true"><span>Swarm</span><span id="tbSwarmN" class="tb-count" hidden>0</span></button>
       </div>
       <select id="sortSel" data-act="sort" aria-label="Trier les serveurs MCP" title="Reclasser les serveurs — « manuel » rend l'ordre pos&eacute; au glisser-déposer avant le tri">
@@ -189,6 +189,11 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         <div class="row">
           <div><label for="fHttpHost">H&ocirc;te (optionnel)</label><input id="fHttpHost" placeholder="127.0.0.1 ou IP LAN/SSH"></div>
           <div class="chk-field"><input id="fViaSsh" type="checkbox"><label for="fViaSsh">Passer par SSH (machine enregistr&eacute;e)</label></div>
+          <div class="chk-field"><input id="fTls" type="checkbox"><label for="fTls">HTTPS (TLS)</label></div>
+        </div>
+        <div class="stack">
+          <label for="fHttpHeaders">En-t&ecirc;tes HTTP (optionnel &mdash; ex. Authorization: Bearer &hellip;)</label>
+          <textarea id="fHttpHeaders" rows="2" placeholder="Authorization: Bearer ..."></textarea>
         </div>
         <div class="stack">
           <label for="fHttpProgram">Commande de lancement (option — permet Start/Stop par MCP Control)</label>
@@ -212,7 +217,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </div>
       <div class="dlg-import">
         <label for="fImport">Coller un bloc mcpServers ou une URL</label>
-        <textarea id="fImport" rows="4" placeholder='{"mcpServers": {"nom": {"command": "npx", "args": ["-y", "paquet"]}}} &#8212; ou http://127.0.0.1:3099/mcp &#8212; ou claude mcp add nom npx paquet'></textarea>
+        <textarea id="fImport" rows="4" placeholder='{"mcpServers": {"obsidian": {"type": "http", "url": "https://127.0.0.1:27124/mcp/", "headers": {"Authorization": "Bearer ..."}}}} &#8212; ou https://127.0.0.1:27124/mcp/ &#8212; ou claude mcp add nom npx paquet'></textarea>
         <div class="row row-end">
           <button type="button" class="primary" data-act="import-mcp">Importer</button>
         </div>
@@ -240,6 +245,10 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         <select id="storeSort" data-act="store-sort" title="Trier les r&eacute;sultats">
           <option value="cat">Ordre du catalogue</option>
           <option value="az">A→Z</option>
+        </select>
+        <label for="storeMachine" class="sr-only">Machine cible</label>
+        <select id="storeMachine" data-act="store-machine" title="Machine cible pour l'installation Boutique">
+          <option value="local">Cette machine (locale)</option>
         </select>
         <button type="button" id="storeHideInst" class="scat" role="switch" aria-checked="false" data-act="store-hide-inst"
           title="Masquer les serveurs d&eacute;j&agrave; pr&eacute;sents dans ta liste">Masquer les install&eacute;s</button>
@@ -2371,6 +2380,7 @@ mod tests {
         for fname in [
             "renderSwarmView",
             "renderSwarmHiveTab",
+            "renderSwarmCreateStudio",
             "renderSwarmAgentsTab",
             "renderSwarmConsoleTab",
             "renderSwarmRunsTab",
@@ -2380,10 +2390,14 @@ mod tests {
             "renderResMemoryDrawer",
             "renderSwarmQuickCfg",
             "renderSwarmMcpSection",
+            "swarmPickTemplate",
+            "swarmPickRunner",
             "swarmHermesYamlModel",
             "swarmIsCfgFileWritable",
             "swarmSettingsHasMaskedSecrets",
             "swarmUpdateHermesMcpYaml",
+            "swarmRunnerIcon",
+            "swarmRunnerBadge",
         ] {
             let body = fn_body(SWARM_JS, fname);
             assert!(
@@ -2391,7 +2405,45 @@ mod tests {
                 "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
             );
         }
+        assert!(
+            SWARM_JS.contains("SWARM_RUNNER_ICONS")
+                && !SWARM_JS
+                    .split("SWARM_RUNNER_ICONS")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split("function swarmRunnerIcon")
+                    .next()
+                    .unwrap_or("")
+                    .contains("style="),
+            "SWARM_RUNNER_ICONS ne doit contenir aucun attribut style= (CSP stricte)"
+        );
+        for slug in ["hermes", "claude", "antigravity"] {
+            assert!(
+                SWARM_JS.contains(&format!("{slug}: {{")),
+                "SWARM_RUNNER_ICONS doit définir l'icône officielle du harnais `{slug}`"
+            );
+        }
+        for fname in [
+            "renderSwarmAgentsTab",
+            "renderSwarmHiveTab",
+            "renderSwarmDetailChat",
+        ] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(
+                body.contains("swarmRunnerBadge("),
+                "{fname}() doit afficher le badge harnais avec icône officielle via swarmRunnerBadge()"
+            );
+        }
         for cls in [
+            ".sw-studio",
+            ".sw-tpl-grid",
+            ".sw-tpl-card",
+            ".sw-runner-grid",
+            ".sw-runner-card",
+            ".sw-runner-ico",
+            ".sw-studio-grid",
+            ".sw-opt-grid",
+            ".sw-filter-bar",
             ".sw-quick-cfg",
             ".sw-quick-row",
             ".sw-quick-env",
@@ -2479,10 +2531,34 @@ mod tests {
         );
         assert!(legacy.contains("/^0\\.[012](\\.|$)/"));
 
-        // Création d'agent : 3 natifs seulement, et l'UI le dit.
-        let agents_tab = fn_body(SWARM_JS, "renderSwarmAgentsTab");
-        assert!(agents_tab.contains("<select id=\"swNewRunner\">"));
-        assert!(!agents_tab.contains("swRunnerList"));
-        assert!(agents_tab.contains("Cr&eacute;ation limit&eacute;e aux runners natifs"));
+        // Création d'agent : 3 natifs seulement, et l'UI le dit (studio de création).
+        let studio = fn_body(SWARM_JS, "renderSwarmCreateStudio");
+        assert!(studio.contains("id=\"swNewRunner\""));
+        assert!(!studio.contains("swRunnerList"));
+        assert!(studio.contains("Cr&eacute;ation limit&eacute;e aux runners natifs"));
+    }
+
+    #[test]
+    fn boutique_connecteur_https_et_champs_tls_sont_cables() {
+        assert!(
+            INDEX_HTML.contains(r#"id="fTls""#) && INDEX_HTML.contains(r#"id="fHttpHeaders""#),
+            "le dialogue Ajouter doit exposer les champs HTTPS et en-têtes HTTP"
+        );
+        let install = fn_body(APP_JS, "installStore");
+        assert!(
+            install.contains("http_connector") && install.contains("promptHttpConnectorConfig"),
+            "installStore() doit guider les connecteurs HTTP/HTTPS (Obsidian)"
+        );
+        assert!(
+            APP_JS.contains("async function configureStore(")
+                && APP_JS.contains("async function configureHttpServer(")
+                && APP_JS.contains("async function configureEnvServer(")
+                && APP_JS.contains("async function configureServerCredentials(")
+                && APP_JS.contains("action: 'set_http_config'")
+                && APP_JS.contains("action: 'set_env'")
+                && APP_JS.contains("d-err-btn")
+                && APP_JS.contains("configure-credentials"),
+            "configureStore() / configureServerCredentials() avec set_http_config, set_env et d-err-btn requis"
+        );
     }
 }

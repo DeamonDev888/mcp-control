@@ -588,7 +588,8 @@ pub fn https_exchange_raw(
             let head = String::from_utf8_lossy(&data[..hl]).to_lowercase();
             let body_bytes = &data[hl..];
             let complete = if head.contains("transfer-encoding: chunked") {
-                crate::find_sub(body_bytes, b"\r\n0\r\n").is_some()
+                body_bytes.starts_with(b"0\r\n")
+                    || crate::find_sub(body_bytes, b"\r\n0\r\n").is_some()
             } else if let Some(cl) = head.lines().find_map(|l| {
                 l.strip_prefix("content-length:")
                     .map(|v| v.trim().to_string())

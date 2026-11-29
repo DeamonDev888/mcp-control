@@ -97,7 +97,13 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
         return;
     }
     match transport {
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host,
+            port,
+            path,
+            tls,
+            headers,
+        } => {
             // serveurs via_ssh : la sonde tourne DEPUIS la machine (curl interne
             // sur 127.0.0.1 via la connexion ssh) — l'extérieur est souvent
             // bloqué (bind localhost, ufw)
@@ -130,11 +136,13 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
             };
             let mut res = if via_ssh {
                 match (&host, &ssh_host_cfg) {
-                    (Some(_), Some(sh)) => probe::ssh_probe_server_target(
+                    (Some(_), Some(sh)) => probe::ssh_probe_server_target_opts(
                         &probe::SshTarget::from_host(sh),
                         port,
                         &path,
                         6,
+                        tls,
+                        &headers,
                     ),
                     (Some(_), None) => probe::McpProbe::fail(
                         "machine SSH non enregistrée — réenregistre-la dans Machines".to_string(),
@@ -150,8 +158,10 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                     // mais vivant (réponse en ~6 s) doit rester classé UP —
                     // le port muet, lui, est coupé dès la 1re forme sans octet
                     // (probe_http, bail précoce) au lieu d'encaisser 3 timeout.
-                    Some(h) => probe::probe_http_host_with(h, port, &path, 8000, &hint),
-                    None => probe::probe_http_with(port, &path, 8000, &hint),
+                    Some(h) => {
+                        probe::probe_http_host_with_opts(h, port, &path, 8000, &hint, tls, &headers)
+                    }
+                    None => probe::probe_http_with_opts(port, &path, 8000, &hint, tls, &headers),
                 }
             };
             // Auto-start : serveur HTTP LOCAL éteint OU serveur via_ssh enregistré
@@ -1567,6 +1577,8 @@ pub fn scan_ports(state: &Arc<AppState>, range: Option<(u16, u16)>) -> u32 {
                     host: None,
                     port,
                     path: path.to_string(),
+                    tls: false,
+                    headers: Vec::new(),
                 },
                 origin: Origin::Discovered,
                 enabled: true,
@@ -1646,6 +1658,7 @@ pub fn scan_listening(state: &Arc<AppState>) {
         );
         return;
     }
+    super::obsidian::sync_native_obsidian(state);
     let (seulement, exclus) = discovery_ports(state);
     let ports: Vec<u16> = probe::local_listening_ports()
         .into_iter()
@@ -1678,7 +1691,7 @@ pub fn scan_listening(state: &Arc<AppState>) {
     // au lieu d'un thread par port en écoute). Chaque port est sondé sur les
     // chemins MCP usuels (/mcp, /, /api/mcp).
     const SCAN_LISTENING_WORKERS: usize = 16;
-    let results: Vec<(u16, Option<(&'static str, probe::McpProbe)>)> = if candidates.is_empty() {
+    let results: Vec<(u16, Option<(&'static str, bool, probe::McpProbe)>)> = if candidates.is_empty() {
         Vec::new()
     } else {
         probe::begin_port_owner_cycle();
@@ -1695,7 +1708,7 @@ pub fn scan_listening(state: &Arc<AppState>) {
                     let Some(&port) = candidates.get(idx) else {
                         break;
                     };
-                    let _ = tx.send((port, probe::probe_mcp_any_path(port, 4000)));
+                    let _ = tx.send((port, probe::probe_mcp_any_path_tls(port, 4000)));
                 });
             }
         });
@@ -1705,7 +1718,7 @@ pub fn scan_listening(state: &Arc<AppState>) {
         v
     };
     for (port, probe_res) in results {
-        let Some((path, p)) = probe_res else {
+        let Some((path, tls, p)) = probe_res else {
             continue;
         };
         let id = format!("disc-{}", port);
@@ -1727,6 +1740,8 @@ pub fn scan_listening(state: &Arc<AppState>) {
                 host: None,
                 port,
                 path: path.to_string(),
+                tls,
+                headers: Vec::new(),
             },
             origin: Origin::Discovered,
             enabled: true,
@@ -2175,6 +2190,8 @@ pub fn scan_network_range(
                                 host: Some(ip.clone()),
                                 port: *port,
                                 path: "/mcp".into(),
+                                tls: false,
+                                headers: Vec::new(),
                             },
                             origin: Origin::Discovered,
                             enabled: true,
@@ -2250,6 +2267,8 @@ mod tests {
                 host: None,
                 port,
                 path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -2750,6 +2769,8 @@ mod tests {
             host: Some("192.0.2.55".to_string()),
             port: 19_999,
             path: "/mcp".to_string(),
+            tls: false,
+            headers: Vec::new(),
         };
         srv.via_ssh = true;
         srv.state = SState::Up;

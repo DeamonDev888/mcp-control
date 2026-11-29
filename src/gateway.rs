@@ -1083,6 +1083,8 @@ enum ProxyTarget {
         host: String,
         port: u16,
         path: String,
+        tls: bool,
+        headers: Vec<(String, String)>,
     },
     Ssh {
         host: String,
@@ -1118,7 +1120,9 @@ fn proxy_target(s: &crate::types::Server) -> Result<ProxyTarget, ToolError> {
     }
     if s.via_ssh {
         return match &s.transport {
-            Transport::Http { host, port, path } => {
+            Transport::Http {
+                host, port, path, ..
+            } => {
                 let Some(h) = host
                     .as_deref()
                     .map(str::trim)
@@ -1142,7 +1146,13 @@ fn proxy_target(s: &crate::types::Server) -> Result<ProxyTarget, ToolError> {
     }
     match &s.transport {
         Transport::Stdio { .. } => Ok(ProxyTarget::Stdio),
-        Transport::Http { host, port, path } => {
+        Transport::Http {
+            host,
+            port,
+            path,
+            tls,
+            headers,
+        } => {
             // bound_host = le host qui a réellement répondu à la dernière sonde
             // (::1 vs 127.0.0.1, IP LAN) : on appelle ce qui marche, pas ce
             // qui est écrit dans la config
@@ -1155,6 +1165,8 @@ fn proxy_target(s: &crate::types::Server) -> Result<ProxyTarget, ToolError> {
                 host: h,
                 port: *port,
                 path: path.clone(),
+                tls: *tls,
+                headers: headers.clone(),
             })
         }
     }
@@ -1248,9 +1260,15 @@ fn proxy_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 ))),
                             }
                         }
-                        ProxyTarget::Http { host, port, path } => {
+                        ProxyTarget::Http {
+                            host,
+                            port,
+                            path,
+                            tls,
+                            headers,
+                        } => {
                             let _ = PROXY_RPC_ID.fetch_add(1, Ordering::Relaxed);
-                            match probe::call_http_tool(
+                            match probe::call_http_tool_with_opts(
                                 &host,
                                 port,
                                 &path,
@@ -1258,6 +1276,8 @@ fn proxy_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 tool,
                                 arguments,
                                 PROXY_TIMEOUT_MS,
+                                tls,
+                                &headers,
                             ) {
                                 Ok((result, _ms)) => {
                                     // transparence : le résultat du serveur distant
@@ -2179,11 +2199,23 @@ pub fn serve_hybrid_stdio(
         let servers = lockv(&state.servers);
         servers.iter().find(|s| s.id == server_id).map(|s| {
             let http_target = match &s.transport {
-                Transport::Http { host, port, path } => host
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|h| !h.is_empty())
-                    .map(|h| (h.to_string(), *port, path.clone())),
+                Transport::Http {
+                    host,
+                    port,
+                    path,
+                    tls,
+                    headers,
+                } => {
+                    let h = s
+                        .bound_host
+                        .as_deref()
+                        .or(host.as_deref())
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| (!s.via_ssh).then(|| "127.0.0.1".to_string()));
+                    h.map(|host| (host, *port, path.clone(), *tls, headers.clone()))
+                }
                 Transport::Stdio { .. } => None,
             };
             (
@@ -2226,13 +2258,17 @@ pub fn serve_hybrid_stdio(
             }),
         );
     };
-    if !is_stdio && !(via_ssh && http_target.is_some()) {
+    let is_hybrid_http = !via_ssh
+        && http_target
+            .as_ref()
+            .is_some_and(|(_, _, _, tls, headers)| *tls || !headers.is_empty());
+    if !is_stdio && !(via_ssh && http_target.is_some()) && !is_hybrid_http {
         return Reply::json(
             400,
             json!({
                 "jsonrpc": "2.0",
                 "id": rpc_id,
-                "error": { "code": -32600, "message": "le pont hybride /mcp/s/<id> est réservé aux serveurs stdio (ou HTTP via SSH)" }
+                "error": { "code": -32600, "message": "le pont hybride /mcp/s/<id> est réservé aux serveurs stdio, SSH ou HTTP protégés (TLS/en-têtes)" }
             }),
         );
     }
@@ -2253,13 +2289,17 @@ pub fn serve_hybrid_stdio(
     };
     let disabled_msg = if is_stdio {
         "serveur stdio en pause (DISABLED)"
-    } else {
+    } else if via_ssh {
         "serveur SSH en pause (DISABLED)"
+    } else {
+        "serveur HTTP en pause (DISABLED)"
     };
     let offline_prefix = if is_stdio {
         "serveur stdio hors ligne"
-    } else {
+    } else if via_ssh {
         "serveur SSH hors ligne"
+    } else {
+        "serveur HTTP hors ligne"
     };
     let resp_val = match rpc_method {
         "initialize" => json!({
@@ -2297,16 +2337,36 @@ pub fn serve_hybrid_stdio(
                                 }
                             }
                         }
-                    } else if let Some((host, port, path)) = &http_target {
-                        let sh_opt = lockv(&state.settings)
-                            .ssh_hosts
-                            .iter()
-                            .find(|h| h.ip == *host)
-                            .cloned();
-                        if let Some(sh) = sh_opt {
-                            let target = crate::probe::SshTarget::from_host(&sh);
-                            let probe_res =
-                                crate::probe::ssh_probe_server_target(&target, *port, path, 6);
+                    } else if let Some((host, port, path, tls, headers)) = &http_target {
+                        if via_ssh {
+                            let sh_opt = lockv(&state.settings)
+                                .ssh_hosts
+                                .iter()
+                                .find(|h| h.ip == *host)
+                                .cloned();
+                            if let Some(sh) = sh_opt {
+                                let target = crate::probe::SshTarget::from_host(&sh);
+                                let probe_res =
+                                    crate::probe::ssh_probe_server_target(&target, *port, path, 6);
+                                if !probe_res.tools.is_empty() {
+                                    let mut servers = lockv(&state.servers);
+                                    if let Some(s) = servers.iter_mut().find(|s| s.id == server_id)
+                                    {
+                                        s.tools = probe_res.tools.clone();
+                                    }
+                                    tools = probe_res.tools;
+                                }
+                            }
+                        } else {
+                            let probe_res = crate::probe::probe_http_host_with_opts(
+                                host,
+                                *port,
+                                path,
+                                8000,
+                                &crate::probe::ProbeHint::default(),
+                                *tls,
+                                headers,
+                            );
                             if !probe_res.tools.is_empty() {
                                 let mut servers = lockv(&state.servers);
                                 if let Some(s) = servers.iter_mut().find(|s| s.id == server_id) {
@@ -2464,39 +2524,62 @@ pub fn serve_hybrid_stdio(
                             "error": { "code": -32000, "message": msg }
                         }),
                     }
-                } else if let Some((host, port, path)) = &http_target {
-                    let sh_opt = lockv(&state.settings)
-                        .ssh_hosts
-                        .iter()
-                        .find(|h| h.ip == *host)
-                        .cloned();
-                    match sh_opt {
-                        Some(sh) => {
-                            let target = crate::probe::SshTarget::from_host(&sh);
-                            match crate::probe::ssh_call_tool(
-                                &target,
-                                *port,
-                                path,
-                                protocol.as_deref(),
-                                tool_name,
-                                arguments,
-                                60,
-                            ) {
-                                Ok((res, _ms)) => {
-                                    json!({ "jsonrpc": "2.0", "id": rpc_id, "result": res })
+                } else if let Some((host, port, path, tls, headers)) = &http_target {
+                    if via_ssh {
+                        let sh_opt = lockv(&state.settings)
+                            .ssh_hosts
+                            .iter()
+                            .find(|h| h.ip == *host)
+                            .cloned();
+                        match sh_opt {
+                            Some(sh) => {
+                                let target = crate::probe::SshTarget::from_host(&sh);
+                                match crate::probe::ssh_call_tool(
+                                    &target,
+                                    *port,
+                                    path,
+                                    protocol.as_deref(),
+                                    tool_name,
+                                    arguments,
+                                    60,
+                                ) {
+                                    Ok((res, _ms)) => {
+                                        json!({ "jsonrpc": "2.0", "id": rpc_id, "result": res })
+                                    }
+                                    Err(e) => json!({
+                                        "jsonrpc": "2.0",
+                                        "id": rpc_id,
+                                        "error": { "code": -32000, "message": e }
+                                    }),
                                 }
-                                Err(e) => json!({
-                                    "jsonrpc": "2.0",
-                                    "id": rpc_id,
-                                    "error": { "code": -32000, "message": e }
-                                }),
                             }
+                            None => json!({
+                                "jsonrpc": "2.0",
+                                "id": rpc_id,
+                                "error": { "code": -32000, "message": "machine SSH non enregistrée" }
+                            }),
                         }
-                        None => json!({
-                            "jsonrpc": "2.0",
-                            "id": rpc_id,
-                            "error": { "code": -32000, "message": "machine SSH non enregistrée" }
-                        }),
+                    } else {
+                        match crate::probe::call_http_tool_with_opts(
+                            host,
+                            *port,
+                            path,
+                            protocol.as_deref(),
+                            tool_name,
+                            arguments,
+                            PROXY_TIMEOUT_MS,
+                            *tls,
+                            headers,
+                        ) {
+                            Ok((res, _ms)) => {
+                                json!({ "jsonrpc": "2.0", "id": rpc_id, "result": res })
+                            }
+                            Err(e) => json!({
+                                "jsonrpc": "2.0",
+                                "id": rpc_id,
+                                "error": { "code": -32000, "message": e }
+                            }),
+                        }
                     }
                 } else {
                     json!({
@@ -2687,6 +2770,8 @@ mod tests {
                 host: None,
                 port,
                 path: "/mcp".to_string(),
+                tls: false,
+                headers: Vec::new(),
             },
             origin: Origin::Manual,
             enabled: true,
@@ -3670,6 +3755,8 @@ mod tests {
                 host: "127.0.0.1".to_string(),
                 port: 30_401,
                 path: "/mcp".to_string(),
+                tls: false,
+                headers: Vec::new(),
             }
         );
         // DISABLED → refus
@@ -3687,6 +3774,8 @@ mod tests {
             host: Some("192.0.2.50".to_string()),
             port: 30_401,
             path: "/mcp".to_string(),
+            tls: false,
+            headers: Vec::new(),
         };
         assert_eq!(
             proxy_target(&s).unwrap(),
@@ -3720,6 +3809,8 @@ mod tests {
             host: Some("192.0.2.99".to_string()),
             port: 30_402,
             path: "/mcp".to_string(),
+            tls: false,
+            headers: Vec::new(),
         };
         assert_eq!(
             proxy_target(&s).unwrap(),
@@ -3727,6 +3818,8 @@ mod tests {
                 host: "127.0.0.1".to_string(),
                 port: 30_402,
                 path: "/mcp".to_string(),
+                tls: false,
+                headers: Vec::new(),
             },
             "bound_host gagne"
         );
@@ -3737,6 +3830,8 @@ mod tests {
                 host: "192.0.2.99".to_string(),
                 port: 30_402,
                 path: "/mcp".to_string(),
+                tls: false,
+                headers: Vec::new(),
             },
             "retour au host de config"
         );
@@ -4597,6 +4692,8 @@ mod tests {
                     host: Some("192.0.2.50".to_string()),
                     port: 30_500,
                     path: "/mcp".to_string(),
+                    tls: false,
+                    headers: Vec::new(),
                 },
                 origin: Origin::Discovered,
                 enabled: true,
@@ -5027,6 +5124,226 @@ mod tests {
         assert_eq!(d_call.reason, "approval_pending");
         assert_eq!(d_call.keyid.as_deref(), Some(keyid_exec));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "tls")]
+    #[test]
+    fn serve_hybrid_stdio_proxy_https_obsidian() {
+        use litemcp::auth::sign::{Signer, SigningKey};
+        use std::io::{Read, Write};
+
+        let dir = std::env::temp_dir().join(format!(
+            "mcc-gw-tls-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let tls = crate::auth::net::load_or_create_server_tls(&dir, None, &[])
+            .expect("certificat TLS test");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            let Ok((tcp, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(mut tls_stream) = crate::auth::net::accept_tls_stream(
+                tcp,
+                &tls.server_config,
+                std::time::Instant::now() + std::time::Duration::from_secs(5),
+            ) else {
+                return;
+            };
+            let mut raw = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let mut header_end = None;
+            let mut cl = 0usize;
+            while let Ok(n) = tls_stream.read(&mut tmp) {
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&tmp[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        cl = String::from_utf8_lossy(&raw[..pos])
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.trim()
+                                    .eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse().ok())?
+                            })
+                            .unwrap_or(0);
+                    }
+                }
+                if let Some(he) = header_end {
+                    if raw.len() >= he + cl {
+                        break;
+                    }
+                }
+            }
+            let he = header_end.unwrap_or(raw.len());
+            let heads = String::from_utf8_lossy(&raw[..he]).to_ascii_lowercase();
+            assert!(heads.contains("authorization: bearer dummy-obs-gw"));
+            let body: Value = serde_json::from_slice(&raw[he..]).unwrap_or(Value::Null);
+            let id = body.get("id").cloned().unwrap_or(json!(1));
+            let payload = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "content": [{ "type": "text", "text": "[\"Note.md\"]" }] }
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            let _ = tls_stream.write_all(resp.as_bytes());
+            let _ = tls_stream.flush();
+        });
+
+        let state = test_state();
+        let sk_exec = SigningKey::generate();
+        let keyid_exec = "mcc-obs1-0000000000000001";
+        {
+            let mut st = lockv(&state.settings);
+            st.auth
+                .insert(crate::auth::registry::ClientRecord::new(
+                    keyid_exec.to_string(),
+                    "obs-exec".to_string(),
+                    crate::crypto::hex(&sk_exec.verifying_key().to_bytes()),
+                    vec!["lecture".to_string(), "execution".to_string()],
+                    "127.0.0.1".to_string(),
+                ))
+                .expect("client inséré");
+        }
+        let ident_exec = crate::bridge::Identite {
+            keyid: keyid_exec.to_string(),
+            signer: Signer::new(sk_exec).with_keyid(keyid_exec),
+        };
+        let mut s = http_server("store-obsidian", port);
+        s.transport = Transport::Http {
+            host: Some("127.0.0.1".to_string()),
+            port,
+            path: "/mcp/".to_string(),
+            tls: true,
+            headers: vec![(
+                "Authorization".to_string(),
+                "Bearer dummy-obs-gw".to_string(),
+            )],
+        };
+        s.tools = vec![crate::types::ToolInfo {
+            name: "vault_list".to_string(),
+            desc: "List files".to_string(),
+            input_schema: None,
+        }];
+        lockv(&state.servers).push(s);
+
+        let path = "/mcp/s/store-obsidian";
+        let authority = "127.0.0.1:5090";
+
+        let list_body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        });
+        let raw_list = crate::bridge::construire_requete(
+            &ident_exec,
+            authority,
+            path,
+            &list_body,
+            "tools/list",
+        )
+        .unwrap();
+        let (hdrs_list, body_list) = parse_signed_http(&raw_list);
+        let rep_list = serve_hybrid_stdio(
+            &state,
+            "store-obsidian",
+            "POST",
+            path,
+            &hdrs_list,
+            &body_list,
+            false,
+            None,
+        );
+        assert_eq!(rep_list.status, 200);
+        let v_list: Value = serde_json::from_slice(&rep_list.body).unwrap();
+        assert_eq!(v_list["result"]["tools"][0]["name"], json!("vault_list"));
+
+        // 1er appel tools/call → 403 confirmation humaine en attente, puis approbation locale
+        let call_body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "vault_list", "arguments": {} }
+        });
+        let raw_call_p = crate::bridge::construire_requete(
+            &ident_exec,
+            authority,
+            path,
+            &call_body,
+            "tools/call",
+        )
+        .unwrap();
+        let (hdrs_call_p, body_call_p) = parse_signed_http(&raw_call_p);
+        let rep_call_p = serve_hybrid_stdio(
+            &state,
+            "store-obsidian",
+            "POST",
+            path,
+            &hdrs_call_p,
+            &body_call_p,
+            false,
+            None,
+        );
+        assert_eq!(rep_call_p.status, 403);
+        let snap = crate::auth::confirm::list(&state, crate::auth::confirm::Actor::LocalAdmin);
+        let req_id = snap["pending"]
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|e| e["keyid"] == keyid_exec)
+                    .and_then(|e| e["id"].as_str())
+            })
+            .expect("demande en attente attendue")
+            .to_string();
+        crate::auth::confirm::approve(
+            &state,
+            &req_id,
+            "once",
+            crate::auth::confirm::Actor::LocalAdmin,
+        )
+        .unwrap();
+        let raw_call = crate::bridge::construire_requete(
+            &ident_exec,
+            authority,
+            path,
+            &call_body,
+            "tools/call",
+        )
+        .unwrap();
+        let (hdrs_call, body_call) = parse_signed_http(&raw_call);
+        let rep_call = serve_hybrid_stdio(
+            &state,
+            "store-obsidian",
+            "POST",
+            path,
+            &hdrs_call,
+            &body_call,
+            false,
+            None,
+        );
+        assert_eq!(rep_call.status, 200);
+        let v_call: Value = serde_json::from_slice(&rep_call.body).unwrap();
+        assert_eq!(
+            v_call["result"]["content"][0]["text"],
+            json!("[\"Note.md\"]")
+        );
+
+        let _ = srv.join();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

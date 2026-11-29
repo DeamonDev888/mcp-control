@@ -18,6 +18,67 @@ pub fn env_from_json(s: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+fn is_valid_http_header(name: &str, val: &str) -> bool {
+    let n = name.trim();
+    let v = val.trim();
+    if n.is_empty()
+        || n.len() > 128
+        || !n
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return false;
+    }
+    if matches!(
+        n.to_ascii_lowercase().as_str(),
+        "host" | "content-length" | "transfer-encoding" | "connection"
+    ) {
+        return false;
+    }
+    !v.is_empty() && v.len() <= 1024 && v.bytes().all(|b| (0x20..=0x7E).contains(&b))
+}
+
+/// Parse le champ `"headers"` (objet JSON `{"Clé": "valeur"}` ou texte
+/// multi-lignes `"Clé: valeur"`). Filtre strictement les en-têtes réservés
+/// (Host, Content-Length, Transfer-Encoding, Connection) et tout CR/LF.
+pub fn headers_from_json(s: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let push_header = |out: &mut Vec<(String, String)>, raw_k: &str, raw_v: &str| {
+        let k = raw_k.trim();
+        let v = raw_v.trim();
+        if !is_valid_http_header(k, v) {
+            return;
+        }
+        if let Some(pos) = out.iter().position(|(ek, _)| ek.eq_ignore_ascii_case(k)) {
+            out[pos] = (k.to_string(), v.to_string());
+        } else {
+            out.push((k.to_string(), v.to_string()));
+        }
+    };
+    match s.get("headers") {
+        Some(Value::Object(o)) => {
+            for (k, v) in o {
+                if let Some(vs) = v.as_str() {
+                    push_header(&mut out, k, vs);
+                }
+            }
+        }
+        Some(Value::String(raw)) => {
+            for line in raw.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    push_header(&mut out, k, v);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Ligne de boot dans mcc.log (à côté du config.json) : `load_config` tourne
 /// AVANT la création de l'AppState — sans fichier, aucun support possible pour
 /// un config.json corrompu renommé (lot 3, audit 03 constat 8).
@@ -376,6 +437,8 @@ pub(super) fn apply_json(srv: &mut Server, s: &Value) {
                     host: s.get("host").and_then(|x| x.as_str()).map(String::from),
                     port: p,
                     path: path.to_string(),
+                    tls: s.get("tls").and_then(|x| x.as_bool()).unwrap_or(false),
+                    headers: headers_from_json(s),
                 };
                 if let Some(v) = s.get("via_ssh").and_then(|x| x.as_bool()) {
                     srv.via_ssh = v;
@@ -472,6 +535,8 @@ pub(super) fn from_json(s: &Value) -> Option<Server> {
                 .and_then(|x| x.as_str())
                 .unwrap_or("/mcp")
                 .to_string(),
+            tls: s.get("tls").and_then(|x| x.as_bool()).unwrap_or(false),
+            headers: headers_from_json(s),
         },
     };
     let enabled = s.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
@@ -760,13 +825,27 @@ pub fn save_config_checked(state: &AppState) -> Result<(), String> {
             o.insert("tools_disabled".into(), json!(s.tools_disabled));
         }
         match &s.transport {
-            Transport::Http { host, port, path } => {
+            Transport::Http {
+                host,
+                port,
+                path,
+                tls,
+                headers,
+            } => {
                 o.insert("transport".into(), json!("http"));
                 if let Some(h) = host {
                     o.insert("host".into(), json!(h));
                 }
                 o.insert("port".into(), json!(port));
                 o.insert("path".into(), json!(path));
+                if *tls {
+                    o.insert("tls".into(), json!(true));
+                }
+                if !headers.is_empty() {
+                    let m: Map<String, Value> =
+                        headers.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+                    o.insert("headers".into(), Value::Object(m));
+                }
                 if s.via_ssh {
                     o.insert("via_ssh".into(), json!(true));
                 }

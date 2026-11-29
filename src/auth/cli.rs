@@ -26,6 +26,7 @@ pub const USAGE: &str = "mcp-control auth <commande>\n\
   approve <pair_id> [droits...]  approuver une demande (défaut : lecture)\n\
   reject <pair_id>   refuser une demande d'appairage en attente\n\
   state              afficher un état JSON assaini du moteur local\n\
+  action --stdin     exécuter une action JSON locale lue sur stdin (usage SSH)\n\
   list               clients appairés du moteur local\n\
   revoke <keyid>     révoquer un client (effet à la requête suivante)\n\
   fingerprint        empreintes de l'identité du serveur local\n\
@@ -134,6 +135,27 @@ fn http_with_headers(
     extra_headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Result<(u16, String, String), String> {
+    http_with_headers_timeout(
+        host,
+        port,
+        method,
+        path,
+        extra_headers,
+        body,
+        Duration::from_secs(15),
+    )
+}
+
+/// Requête HTTP minimale avec en-têtes additionnels et timeout de lecture explicite.
+fn http_with_headers_timeout(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<&str>,
+    read_timeout: Duration,
+) -> Result<(u16, String, String), String> {
     let addr = (host, port)
         .to_socket_addrs()
         .map_err(|e| format!("résolution {host}:{port} impossible : {e}"))?
@@ -141,7 +163,7 @@ fn http_with_headers(
         .ok_or_else(|| format!("aucune adresse pour {host}:{port}"))?;
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .map_err(|e| format!("connexion {host}:{port} impossible : {e}"))?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = s.set_read_timeout(Some(read_timeout));
     let host_hdr = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -838,6 +860,93 @@ fn cmd_state() -> i32 {
     0
 }
 
+pub(crate) fn parse_action_json(raw: &str) -> Result<Value, String> {
+    let v: Value =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("JSON action invalide : {e}"))?;
+    let act = v
+        .get("action")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if act.is_empty() {
+        return Err("champ « action » manquant".to_string());
+    }
+    Ok(v)
+}
+
+fn cmd_action_stdin() -> i32 {
+    let mut raw = String::new();
+    let stdin = std::io::stdin();
+    let mut limited = stdin.lock().take(1024 * 1024);
+    if let Err(e) = limited.read_to_string(&mut raw) {
+        println!(
+            "{}",
+            json!({"ok": false, "error": format!("lecture stdin impossible : {e}")})
+        );
+        return 1;
+    }
+    let v = match parse_action_json(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": e}));
+            return 1;
+        }
+    };
+    let port = match local_port() {
+        Ok(p) => p,
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": e}));
+            return 1;
+        }
+    };
+    let sess = match local_session(port) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": e}));
+            return 1;
+        }
+    };
+    let body = v.to_string();
+    let (status, _, corps) = match http_with_headers_timeout(
+        "127.0.0.1",
+        sess.port,
+        "POST",
+        "/api/action",
+        &[
+            ("Cookie", &sess.cookie_hdr),
+            ("X-MCC-Session", &sess.secret),
+        ],
+        Some(&body),
+        Duration::from_secs(60),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": e}));
+            return 1;
+        }
+    };
+    if status != 200 {
+        println!(
+            "{}",
+            json!({"ok": false, "error": format!("le moteur a répondu HTTP {status}")})
+        );
+        return 1;
+    }
+    match serde_json::from_str::<Value>(&corps) {
+        Ok(resp) => {
+            println!("{resp}");
+            0
+        }
+        Err(_) => {
+            println!(
+                "{}",
+                json!({"ok": false, "error": "réponse action JSON illisible"})
+            );
+            1
+        }
+    }
+}
+
 fn cmd_list() -> i32 {
     match action(json!({ "action": "client_list" })) {
         Ok(v) => {
@@ -1090,6 +1199,13 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
         Some("state") => cmd_state(),
+        Some("action") if args.get(1).map(String::as_str) == Some("--stdin") => {
+            cmd_action_stdin()
+        }
+        Some("action") => {
+            eprintln!("auth action : --stdin requis");
+            2
+        }
         Some("list") => cmd_list(),
         Some("revoke") => match args.get(1) {
             Some(keyid) => cmd_revoke(keyid),

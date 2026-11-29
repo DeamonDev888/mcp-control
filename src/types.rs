@@ -41,6 +41,10 @@ pub enum Transport {
         host: Option<String>,
         port: u16,
         path: String,
+        tls: bool,
+        /// En-têtes HTTP additionnels (ex. Authorization: Bearer ...).
+        /// Valeurs jamais exposées par /api/state, /api/detail, le gateway ni le journal.
+        headers: Vec<(String, String)>,
     },
     Stdio {
         program: String,
@@ -112,6 +116,12 @@ pub struct StartCmd {
 /// API/journal ne montre que ces noms (lot 3, audit 03 constat 5).
 pub fn env_names(env: &[(String, String)]) -> Vec<String> {
     env.iter().map(|(k, _)| k.clone()).collect()
+}
+
+/// Noms des en-têtes HTTP additionnels (JAMAIS les valeurs) — la surface
+/// API/journal ne montre que ces noms (ex. Authorization).
+pub fn header_names(headers: &[(String, String)]) -> Vec<String> {
+    headers.iter().map(|(k, _)| k.clone()).collect()
 }
 
 #[derive(Clone, Debug)]
