@@ -1,3 +1,8 @@
+## [Unreleased]
+
+### Essaim Swarm — `swarm-control 0.4.1`
+- **Catalogue Boutique & logos (`src/manage/store.rs`, `src/swarm/logos.rs`)** : `swarm-control` aligné sur `"0.4.1"`. Republication sans changement fonctionnel de swarm-control : l'exécutable Windows de la 0.4.0 (SHA-256 `8d371539…`) est classé `Trojan:Win32/Bearfoos.A!ml` par Microsoft Defender (heuristique `!ml`, faux positif sur binaire non signé) et mis en quarantaine à chaque lancement ou réinstallation depuis la Boutique, ce qui laissait l'instance en `DOWN`.
+
 ## [0.8.20] — 2026-11-29
 
 ### Essaim Swarm — Ergonomie, préservation des saisies & organisation de l'UI
