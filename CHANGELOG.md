@@ -1,3 +1,14 @@
+## [0.8.20] — 2026-11-29
+
+### Essaim Swarm — Ergonomie, préservation des saisies & organisation de l'UI
+- **Préservation du brouillon parallèle au polling live (`src/ui/swarm.js`)** : `swarmTypingInView()` détecte désormais les champs `.sw-par-*` (sans `id`) avant la garde `!el.id`, et `renderSwarmView()` synchronise `swarmParallelDraft` depuis le DOM avant chaque re-rendu.
+- **Stream visible depuis *Vue d'ensemble* & validation avant envoi (`src/ui/swarm.js`)** : `swarmRunCtrl()` bascule sur l'onglet *Runs & Parallèle* à l'ouverture d'un `Stream`/`Statut`/`Attendre` ; `swarmSendAsk()` valide le runner `arch:` avant d'ajouter le message au fil ; `swarmRefresh()` réinitialise `swarmConsoleTarget` si l'agent ciblé n'existe plus.
+- **Runs en arrière-plan & Console ↔ Config (`src/ui/swarm.js`)** : ajout des options `modèle`, `workdir path` et `Relire (verifier)` ainsi que du raccourci `Entrée` sur `#swBgPrompt` (vidé uniquement en cas de succès) ; synchronisation automatique du panneau *Configuration* lors du changement de cible Console ; indicateur `non enregistré` (`#swCfgDirtyBadge`), raccourci `Ctrl+S` et confirmation `swarmConfirmDiscardCfg()` avant abandon.
+- **Organisation visuelle & filtres dynamiques (`src/ui/swarm.css`, `src/ui/swarm.js`, `src/ui/app.js`, `src/ui.rs`)** : barres d'état résidents structurées en deux niveaux (`.sw-status-meta` + `.sw-status-acts` + `.sw-status-danger`), état actif `.sel` / `aria-pressed` sur les tiroirs `Logs`, `Mémoire` et `Bridge`, sous-titres `Orchestrateurs` / `Agents résidents MCP` dans la topologie, filtres runners dynamiques avec compteur et bouton `Réinitialiser` (`swarm-filter-reset`), badges de comptage dans *Runs & Parallèle* et nouveau test de contrat `swarm_ui_ergonomie_et_preservation_saisie`.
+
+### Tests passerelle
+- **Stabilité CI Linux (`src/gateway.rs`)** : `BOOT_TS` initialisé dans `test_state()` avant toute signature (élimine un 401 intermittent sous Linux).
+
 ## [0.8.19] — 2026-11-29
 
 ### Essaim Swarm — Compatibilité `swarm-control 0.3.0` (7 outils MCP) & rétrocompatibilité `0.2.x`

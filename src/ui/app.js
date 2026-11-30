@@ -6662,6 +6662,7 @@ const ACT = {
   'swarm-open-console': el => swarmOpenConsole(el.dataset.target, el.dataset.agent, el.dataset.inst),
   'swarm-inst-change': el => swarmInstChange(el),
   'swarm-filter-change': () => swarmFilterChange(),
+  'swarm-filter-reset': () => swarmFilterReset(),
   'swarm-toggle-create': () => swarmToggleCreate(),
   'swarm-quick-create': () => swarmQuickCreate(),
   'swarm-new-cls': el => swarmNewClassChange(el),

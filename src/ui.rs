@@ -2569,4 +2569,50 @@ mod tests {
             "configureStore(), promptObsidianAssistant() et les actions set_http_config/set_env/obsidian_* sont requis"
         );
     }
+
+    #[test]
+    fn swarm_ui_ergonomie_et_preservation_saisie() {
+        let typing = fn_body(SWARM_JS, "swarmTypingInView");
+        let par_pos = typing
+            .find("sw-par-runner")
+            .expect("swarmTypingInView doit détecter .sw-par-runner");
+        let id_pos = typing
+            .find("if (!el.id) return false;")
+            .expect("swarmTypingInView doit garder la garde sur el.id après les classes .sw-par-*");
+        assert!(
+            par_pos < id_pos,
+            "les champs parallèles (.sw-par-*) sans id doivent être détectés avant la garde !el.id"
+        );
+
+        assert!(
+            fn_body(SWARM_JS, "renderSwarmView").contains("swarmSyncParallelDraftFromDom()"),
+            "renderSwarmView() doit synchroniser le brouillon parallèle avant re-rendu"
+        );
+        assert!(
+            fn_body(SWARM_JS, "swarmRunCtrl").contains("swarmTab = 'runs'"),
+            "swarmRunCtrl() doit basculer sur l'onglet Runs quand Stream/Statut est ouvert depuis Vue d'ensemble"
+        );
+        assert!(
+            fn_body(SWARM_JS, "swarmBgRun").contains("swBgModel")
+                && fn_body(SWARM_JS, "swarmBgRun").contains("swBgPath")
+                && fn_body(SWARM_JS, "swarmBgRun").contains("swBgVerify"),
+            "swarmBgRun() doit exposer model, path et verify"
+        );
+        assert!(
+            SWARM_JS.contains("function swarmFilterReset()")
+                && SWARM_JS.contains("swarmConfirmDiscardCfg()")
+                && SWARM_JS.contains("swCfgDirtyBadge"),
+            "la réinitialisation des filtres et la protection des modifications non enregistrées sont requises"
+        );
+        for cls in [
+            ".sw-topo-sub",
+            ".sw-node-acts",
+            ".sw-status-meta",
+            ".sw-status-acts",
+            ".sw-status-danger",
+            ".sw-bg-opts",
+        ] {
+            assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
+        }
+    }
 }
