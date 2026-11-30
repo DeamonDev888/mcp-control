@@ -1250,6 +1250,28 @@ fn kill_pid_unix(pid: u32) {
 /// Spawn un process serveur (HTTP/HTTPS lancé par MCP Control) sans handshake
 /// JSON-RPC : le probe HTTP classique fera le handshake. stdout/stderr nullés
 /// (pas de pipe = pas de risque de blocage buffer plein).
+/// Message d'un échec de `spawn`, enrichi quand la cause est identifiable :
+///
+/// - Windows refuse le fichier pour « virus ou logiciel potentiellement indésirable »
+///   (`os error 225` / `226`, `ERROR_VIRUS_INFECTED` / `ERROR_VIRUS_DELETED`) : l'antivirus a
+///   bloqué ou mis en quarantaine le binaire — faux positif classique sur un exécutable non
+///   signé (cf. swarm-control 0.4.0 classé `Trojan:Win32/Bearfoos.A!ml`) ;
+/// - le chemin absolu du programme n'existe plus (supprimé entre-temps, souvent par l'antivirus).
+///
+/// Les autres erreurs sont rendues telles quelles (`spawn <program>: <erreur>`).
+pub fn spawn_error_msg(program: &str, e: &std::io::Error) -> String {
+    const ANTIVIRUS_HINT: &str = " — bloqué ou supprimé par l'antivirus Windows (Sécurité Windows → Protection contre les virus → Historique de protection) ; faux positif probable sur un binaire non signé";
+    let base = format!("spawn {program}: {e}");
+    if matches!(e.raw_os_error(), Some(225) | Some(226)) {
+        return format!("{base}{ANTIVIRUS_HINT}");
+    }
+    let path = std::path::Path::new(program);
+    if e.kind() == std::io::ErrorKind::NotFound && path.is_absolute() && !path.exists() {
+        return format!("{base}{ANTIVIRUS_HINT}");
+    }
+    base
+}
+
 pub fn spawn_process(
     program: &str,
     args: &[String],
@@ -1281,9 +1303,7 @@ pub fn spawn_process(
     if let Some(wd) = workdir {
         cmd.current_dir(wd);
     }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn {}: {}", program, e))?;
+    let child = cmd.spawn().map_err(|e| spawn_error_msg(&program, &e))?;
     Ok(handle_de_child(child, None))
 }
 
@@ -5584,9 +5604,7 @@ pub fn probe_stdio(
     if let Some(wd) = workdir {
         cmd.current_dir(wd);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn {}: {}", program, e))?;
+    let mut child = cmd.spawn().map_err(|e| spawn_error_msg(&program, &e))?;
     let pid = child.id();
     let mut stdin = child.stdin.take().ok_or("stdin indisponible")?;
     let stdout = child.stdout.take().ok_or("stdout indisponible")?;
@@ -6779,6 +6797,33 @@ pub fn control_ui_at_hosts(port: u16, hosts: &[&str]) -> Option<String> {
 mod tests {
     use super::*;
     use std::thread;
+
+    /// `spawn_error_msg` explique un blocage antivirus (os error 225/226) et un chemin absolu
+    /// disparu, mais laisse intacte l'erreur d'une simple commande absente du PATH.
+    #[test]
+    fn spawn_error_msg_explique_blocage_antivirus_et_fichier_disparu() {
+        let bloque = super::spawn_error_msg(
+            "C:\\x\\swarm-control.exe",
+            &std::io::Error::from_raw_os_error(225),
+        );
+        assert!(bloque.starts_with("spawn C:\\x\\swarm-control.exe: "));
+        assert!(bloque.contains("antivirus"));
+        assert!(
+            super::spawn_error_msg("a.exe", &std::io::Error::from_raw_os_error(226))
+                .contains("antivirus")
+        );
+        let absent = std::env::temp_dir()
+            .join("definitivement-absent")
+            .join("x.exe");
+        let disparu = super::spawn_error_msg(
+            &absent.to_string_lossy(),
+            &std::io::Error::from_raw_os_error(2),
+        );
+        assert!(disparu.contains("antivirus"));
+        let ordinaire = super::spawn_error_msg("npx", &std::io::Error::from_raw_os_error(2));
+        assert!(ordinaire.starts_with("spawn npx: "));
+        assert!(!ordinaire.contains("antivirus"));
+    }
 
     /// Un serveur stdio qui meurt au démarrage (ex. server-gdrive sans
     /// identifiants) doit remonter son stderr et son code de sortie, vite,

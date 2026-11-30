@@ -5685,7 +5685,7 @@ async function installStore(id, btn) {
     } else {
       btn.disabled = false;
       btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
-      toast(j.error || 'erreur', 'err', 4000);
+      toast(j.error || 'erreur', 'err', /antivirus/i.test(j.error || '') ? 12000 : 4000);
     }
     return;
   }
@@ -5775,7 +5775,7 @@ async function installStore(id, btn) {
   } else {
     btn.disabled = false;
     btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
-    toast(j.error || 'erreur', 'err', 4000);
+    toast(j.error || 'erreur', 'err', /antivirus/i.test(j.error || '') ? 12000 : 4000);
   }
 }
 async function openStoreToUpdate(storeId) {

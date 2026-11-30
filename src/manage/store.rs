@@ -694,6 +694,20 @@ pub(crate) fn fetch_github_latest_release(
         .ok_or_else(|| format!("aucune release publiée trouvée pour {repo}"))
 }
 
+/// Ajoute l'explication antivirus à une erreur qui signale un fichier refusé par Windows
+/// (« contient un virus ou un logiciel potentiellement indésirable », `os error 225` / `226`) :
+/// Defender a supprimé le binaire fraîchement téléchargé — faux positif classique sur un
+/// exécutable non signé (cf. swarm-control 0.4.0). Les autres erreurs sont rendues telles quelles.
+pub(crate) fn antivirus_hint(e: String) -> String {
+    if e.contains("os error 225") || e.contains("os error 226") {
+        format!(
+            "{e} — bloqué ou supprimé par l'antivirus Windows (Sécurité Windows → Protection contre les virus → Historique de protection) ; faux positif probable sur un binaire non signé"
+        )
+    } else {
+        e
+    }
+}
+
 /// Télécharge un actif de release GitHub dans `dest_path`, vérifie son URL et son
 /// SHA-256 (si publié par GitHub), puis remplace atomiquement la cible.
 pub(crate) fn download_release_asset_verified(
@@ -769,11 +783,12 @@ pub(crate) fn download_release_asset_verified(
     }
 
     if let Some(ref expected_sha) = asset.sha256 {
-        crate::manage::update::verify_file_sha256(&tmp_path, expected_sha)?;
+        crate::manage::update::verify_file_sha256(&tmp_path, expected_sha)
+            .map_err(antivirus_hint)?;
     } else {
         let meta = std::fs::metadata(&tmp_path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            format!("fichier téléchargé illisible : {e}")
+            antivirus_hint(format!("fichier téléchargé illisible : {e}"))
         })?;
         if meta.len() == 0 || meta.len() > max_bytes {
             let _ = std::fs::remove_file(&tmp_path);
@@ -803,7 +818,7 @@ pub(crate) fn download_release_asset_verified(
         })
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
-            format!("installation de {} impossible : {e}", asset.name)
+            antivirus_hint(format!("installation de {} impossible : {e}", asset.name))
         })?;
     Ok(())
 }
