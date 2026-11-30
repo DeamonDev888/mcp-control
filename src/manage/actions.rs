@@ -548,9 +548,20 @@ fn resolve_http_endpoint_config(
     if final_url.starts_with("https://") && !crate::auth::net::tls_compiled() {
         return Err("TLS non supporté : binaire compilé sans la feature tls".to_string());
     }
-    let (host, port, path, tls) = parse_url_parts(&final_url).ok_or_else(|| {
+    let (host, port, mut path, tls) = parse_url_parts(&final_url).ok_or_else(|| {
         format!("URL MCP invalide « {final_url} » (attendu http://... ou https://...)")
     })?;
+    // Si l'utilisateur colle l'URL racine du plugin Obsidian (`https://127.0.0.1:27124/`),
+    // normaliser automatiquement vers le chemin MCP (`/mcp/`).
+    if preferred_id.eq_ignore_ascii_case("obsidian") && (path.is_empty() || path == "/") {
+        if let Some((_, _, def_path, _)) = parse_url_parts(default_url) {
+            if !def_path.is_empty() && def_path != "/" {
+                path = def_path;
+            }
+        } else {
+            path = "/mcp/".to_string();
+        }
+    }
     Ok(ResolvedHttpEndpoint {
         host,
         port,
@@ -4116,4 +4127,33 @@ pub(super) fn current_ui_url(
         }
     };
     format!("{scheme}://{host}:{ui_port}")
+}
+
+#[cfg(test)]
+mod obsidian_url_tests {
+    use super::*;
+
+    #[test]
+    fn url_racine_obsidian_normalisee_vers_mcp() {
+        let req = json!({
+            "url": "https://127.0.0.1:27124/",
+            "api_key": "deadbeef"
+        });
+        let ep = resolve_http_endpoint_config(
+            "https://127.0.0.1:27124/mcp/",
+            "obsidian",
+            "Authorization",
+            "Bearer ",
+            &req,
+        )
+        .expect("resolution valide");
+        assert_eq!(ep.host, "127.0.0.1");
+        assert_eq!(ep.port, 27124);
+        assert_eq!(ep.path, "/mcp/");
+        assert!(ep.tls);
+        assert_eq!(
+            ep.headers,
+            vec![("Authorization".to_string(), "Bearer deadbeef".to_string())]
+        );
+    }
 }
