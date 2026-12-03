@@ -910,6 +910,9 @@ function srvRow(s) {
   const stPill = s.state !== 'UP'
     ? `<span class="st ${esc(s.state)}">${esc(s.state)}</span>`
     : '';
+  const obsClosed = (s.id === 'store-obsidian' && s.state !== 'UP' && /^Obsidian n.est pas ouvert/.test(s.last_error || ''))
+    ? `<span class="srow-pill tone-warn" title="${esc(s.last_error)}">${ic('warn')} App Obsidian fermée</span>`
+    : '';
   const toolsTip = `${s.tools_count} outil${s.tools_count > 1 ? 's' : ''}`
     + (offCount ? ` (${offCount} coup\u00e9s)` : '');
   const isSel = selectedId === s.id;
@@ -931,7 +934,7 @@ function srvRow(s) {
     </div>
     <div class="l2">
       <div class="srow-meta">
-        ${stPill}<span class="srow-pill" title="${esc(endpoint)}">${endpoint}</span>${latPill}${verPill}${langChip(s)}${dockerBadge(s, false)}${swarmBadge(s)}${frameworkBadge(s)}${lockBadge(s)}${s.transport==='stdio'?'<span class="tag hybrid" title="Pont hybride natif : Streamable HTTP (/mcp/s/...) + auth Ed25519 LiteMCP">HTTP+AUTH</span>':''}
+        ${stPill}${obsClosed}<span class="srow-pill" title="${esc(endpoint)}">${endpoint}</span>${latPill}${verPill}${langChip(s)}${dockerBadge(s, false)}${swarmBadge(s)}${frameworkBadge(s)}${lockBadge(s)}${s.transport==='stdio'?'<span class="tag hybrid" title="Pont hybride natif : Streamable HTTP (/mcp/s/...) + auth Ed25519 LiteMCP">HTTP+AUTH</span>':''}
       </div>
       <div class="srow-acts">${rowFav(s)}${rowAuto(s)}${rowCtl(s)}</div>
     </div>
@@ -3045,7 +3048,7 @@ function ctxUrl(s) {
   if (s.transport === 'stdio') return hybridUrl(s);
   if (s.transport !== 'http') return '';
   const ti = s.transport_info || {};
-  return 'http://' + hostForUrl(ti.host || '127.0.0.1') + ':' + ti.port + (ti.path || '/mcp');
+  return (ti.tls ? 'https://' : 'http://') + hostForUrl(ti.host || '127.0.0.1') + ':' + ti.port + (ti.path || '/mcp');
 }
 function srvCmd(s) {
   const sc = s.start_cmd || {};
@@ -5685,7 +5688,7 @@ async function installStore(id, btn) {
     } else {
       btn.disabled = false;
       btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
-      toast(j.error || 'erreur', 'err', 4000);
+      toast(j.error || 'erreur', 'err', /antivirus/i.test(j.error || '') ? 12000 : 4000);
     }
     return;
   }
@@ -5775,7 +5778,7 @@ async function installStore(id, btn) {
   } else {
     btn.disabled = false;
     btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
-    toast(j.error || 'erreur', 'err', 4000);
+    toast(j.error || 'erreur', 'err', /antivirus/i.test(j.error || '') ? 12000 : 4000);
   }
 }
 async function openStoreToUpdate(storeId) {

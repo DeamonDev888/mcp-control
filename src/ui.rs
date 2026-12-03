@@ -2615,4 +2615,30 @@ mod tests {
             assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
         }
     }
+
+    /// Un serveur HTTPS (ex. Obsidian) doit afficher `https://` dans la fiche Infos
+    /// et dans les blocs copiables, jamais `http://` codé en dur.
+    #[test]
+    fn url_des_serveurs_http_respecte_le_schema_tls() {
+        let ctx = fn_body(APP_JS, "ctxUrl");
+        assert!(
+            ctx.contains("ti.tls ? 'https://' : 'http://'") && !ctx.contains("return 'http://'"),
+            "ctxUrl() doit tenir compte de transport_info.tls"
+        );
+    }
+
+    /// Obsidian fermé : la ligne du serveur affiche un badge dédié, déclenché par le
+    /// message du moteur (`obsidian_down_reason`) pour ne pas laisser croire à une panne.
+    #[test]
+    fn obsidian_app_fermee_est_signalee_dans_la_liste() {
+        let row = fn_body(APP_JS, "srvRow");
+        assert!(
+            row.contains("store-obsidian") && row.contains("App Obsidian ferm"),
+            "srvRow() doit afficher le badge « App Obsidian fermée »"
+        );
+        assert!(
+            row.contains("${obsClosed}"),
+            "le badge doit être rendu dans la ligne"
+        );
+    }
 }

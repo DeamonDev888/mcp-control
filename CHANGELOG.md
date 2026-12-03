@@ -3,6 +3,17 @@
 ### Essaim Swarm — `swarm-control 0.4.1`
 - **Catalogue Boutique & logos (`src/manage/store.rs`, `src/swarm/logos.rs`)** : `swarm-control` aligné sur `"0.4.1"`. Republication sans changement fonctionnel de swarm-control : l'exécutable Windows de la 0.4.0 (SHA-256 `8d371539…`) est classé `Trojan:Win32/Bearfoos.A!ml` par Microsoft Defender (heuristique `!ml`, faux positif sur binaire non signé) et mis en quarantaine à chaque lancement ou réinstallation depuis la Boutique, ce qui laissait l'instance en `DOWN`.
 
+### Boutique & lancement — blocage antivirus explicite
+- **Erreurs de la Boutique et de lancement enrichies (`src/probe.rs`, `src/manage/store.rs`, `src/ui/app.js`)** : un fichier refusé par Windows (« contient un virus ou un logiciel potentiellement indésirable », `os error 225`/`226`), un chemin absolu disparu ou un échec de `spawn` pour la même cause sont désormais expliqués — « bloqué ou supprimé par l'antivirus Windows (Historique de protection) ; faux positif probable sur un binaire non signé » — dans l'erreur du téléchargement (y compris le connecteur Obsidian), dans `last_error` du serveur et dans le journal, au lieu d'un « téléchargement impossible » brut ; le toast Boutique reste 12 s pour ces messages. Test unitaire `spawn_error_msg_explique_blocage_antivirus_et_fichier_disparu`.
+
+## [0.8.21] - 2026-11-29
+
+### Obsidian - version plugin reelle et URL HTTPS correcte
+- **Version plugin affichee correctement (src/manage/scans.rs, src/manage/obsidian.rs)** : la sonde MCP ne remplace plus la version `5.6.0` du plugin Obsidian (lue dans `manifest.json`) par le `serverInfo.version` interne `1.0.0` du serveur MCP embarque ; `sync_native_obsidian` resynchronise la version depuis le manifest a chaque scan. La Boutique n'affiche plus de badge mise a jour fantome pour Obsidian.
+- **URL HTTPS correcte dans la fiche Infos (src/ui/app.js)** : `ctxUrl()` respecte desormais `transport_info.tls` et affiche `https://` pour les serveurs TLS (Obsidian HTTPS) au lieu de forcer `http://`.
+- **Détection de l'application Obsidian (src/probe.rs, src/manage/obsidian.rs, src/manage/scans.rs, src/ui/app.js)** : quand le serveur MCP Obsidian ne répond pas, le moteur vérifie si le process Obsidian tourne et écrit une raison explicite dans `last_error` — « Obsidian n'est pas ouvert » (le serveur vit dans le plugin, donc dans l'app) ou « ouvert mais le plugin ne répond pas ». La liste affiche un badge « App Obsidian fermée » et le bandeau de détail reprend le message, au lieu d'un simple `DOWN` / `injoignable`. Tests `raison_distingue_app_fermee_et_plugin_muet` et `obsidian_app_fermee_est_signalee_dans_la_liste`.
+- **Test de contrat UI (src/ui.rs)** : `url_des_serveurs_http_respecte_le_schema_tls` verifie que `ctxUrl()` tient compte du drapeau TLS.
+
 ## [0.8.20] — 2026-11-29
 
 ### Essaim Swarm — Ergonomie, préservation des saisies & organisation de l'UI

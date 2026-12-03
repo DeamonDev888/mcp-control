@@ -418,7 +418,11 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                             mark_confirmed_up(state, id);
                             srv.bound_host = res.host.clone();
                             srv.server_name = res.name.clone();
-                            if res.version.is_some() {
+                            // Obsidian : `serverInfo.version` (1.0.0) est celle du serveur MCP
+                            // embarqué, pas celle du plugin (5.6.0, lue dans manifest.json) :
+                            // ne jamais écraser cette dernière, sinon la Boutique affiche
+                            // une mise à jour fantôme.
+                            if res.version.is_some() && id != "store-obsidian" {
                                 srv.version = res.version.clone();
                             }
                             srv.protocol = res.protocol.clone();
@@ -487,6 +491,12 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                                     }
                                 }
                                 srv.last_error = res.error.clone();
+                                // Obsidian : dire clairement si c'est l'application qui est fermée
+                                if id == "store-obsidian" && !res.port_open {
+                                    srv.last_error = Some(super::obsidian::obsidian_down_reason(
+                                        super::obsidian::obsidian_app_running(),
+                                    ));
+                                }
                                 srv.latency_ms = None;
                                 if !res.port_open && (host.is_none() || via_ssh) {
                                     srv.pid = None;
