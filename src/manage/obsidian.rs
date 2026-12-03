@@ -284,6 +284,36 @@ pub(crate) fn discover_local_vaults(check_ports: bool) -> (bool, Vec<ObsidianVau
     (false, Vec::new())
 }
 
+/// L'application Obsidian (pas seulement le plugin) est-elle lancée ?
+pub(crate) fn obsidian_app_running() -> bool {
+    #[cfg(windows)]
+    {
+        crate::probe::process_running("Obsidian.exe")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::probe::process_running("Obsidian")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        crate::probe::process_running("obsidian")
+    }
+}
+
+/// Message affiché (bandeau d'erreur + badge) quand le serveur MCP Obsidian ne répond
+/// pas : distingue « application fermée » (cas le plus courant, le serveur vit DANS
+/// Obsidian) de « application ouverte mais plugin muet ». Le préfixe
+/// [`OBSIDIAN_CLOSED_MARK`] est repéré par l'UI pour afficher le badge.
+pub(crate) const OBSIDIAN_CLOSED_MARK: &str = "Obsidian n'est pas ouvert";
+
+pub(crate) fn obsidian_down_reason(app_running: bool) -> String {
+    if app_running {
+        "Obsidian est ouvert mais le serveur MCP ne répond pas : vérifiez que le plugin « Local REST API with MCP » est activé dans le coffre ouvert (Paramètres → Plugins communautaires) et que le port correspond.".to_string()
+    } else {
+        format!("{OBSIDIAN_CLOSED_MARK} : le serveur MCP est fourni par le plugin à l'intérieur d'Obsidian. Lancez l'application Obsidian avec le coffre configuré, il repassera UP tout seul.")
+    }
+}
+
 pub(crate) fn pick_vault<'a>(
     vaults: &'a [ObsidianVaultInfo],
     requested_path: Option<&str>,
@@ -607,8 +637,11 @@ pub(crate) fn sync_native_obsidian(state: &Arc<AppState>) -> bool {
                     updated = true;
                 }
             }
-            if s.version.is_none() {
-                if let Some(ref v) = vault.plugin_version {
+            // La version affichée est celle du plugin (manifest.json) : on la
+            // resynchronise aussi quand elle diffère (ex. ancienne valeur 1.0.0
+            // issue de `serverInfo`, ou plugin mis à jour dans Obsidian).
+            if let Some(ref v) = vault.plugin_version {
+                if s.version.as_deref() != Some(v.as_str()) {
                     s.version = Some(v.clone());
                     updated = true;
                 }
@@ -713,4 +746,18 @@ pub(crate) fn sync_native_obsidian(state: &Arc<AppState>) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod down_reason_tests {
+    use super::*;
+
+    #[test]
+    fn raison_distingue_app_fermee_et_plugin_muet() {
+        let closed = obsidian_down_reason(false);
+        assert!(closed.starts_with(OBSIDIAN_CLOSED_MARK), "{closed}");
+        let open = obsidian_down_reason(true);
+        assert!(!open.contains(OBSIDIAN_CLOSED_MARK), "{open}");
+        assert!(open.contains("plugin"), "{open}");
+    }
 }

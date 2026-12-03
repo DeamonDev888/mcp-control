@@ -756,6 +756,32 @@ pub fn process_image_name(pid: u32) -> Option<String> {
     }
 }
 
+/// `true` si un process d'image `image` tourne (insensible à la casse) :
+/// `tasklist` sous Windows, `pgrep -x` ailleurs. Lecture seule, sans fenêtre.
+pub fn process_running(image: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let mut c = system_command("tasklist");
+        let Ok(out) = hidden(&mut c)
+            .args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"])
+            .output()
+        else {
+            return false;
+        };
+        String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+            l.trim_start().starts_with('"') && l.to_lowercase().contains(&image.to_lowercase())
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("pgrep")
+            .args(["-x", image])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+}
+
 /// Tue une liste de PID (taskkill /F sous Windows, kill -9 ailleurs).
 pub fn kill_pids(pids: &[u32]) {
     for pid in pids {
@@ -5604,7 +5630,7 @@ pub fn probe_stdio(
     if let Some(wd) = workdir {
         cmd.current_dir(wd);
     }
-    let mut child = cmd.spawn().map_err(|e| spawn_error_msg(&program, &e))?;
+    let mut child = cmd.spawn().map_err(|e| spawn_error_msg(program, &e))?;
     let pid = child.id();
     let mut stdin = child.stdin.take().ok_or("stdin indisponible")?;
     let stdout = child.stdout.take().ok_or("stdout indisponible")?;
