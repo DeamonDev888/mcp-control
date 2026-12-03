@@ -1,4 +1,8 @@
-## [Unreleased]
+## [0.8.22] — 2026-12-03
+
+### Documentation & captures d'écran (`README.md`, `assets/`)
+- **Refonte du `README.md`** : mise à jour complète des fonctionnalités (`Essaim Swarm` / `swarm-control 0.4.x`, Boutique à 96 serveurs avec versions vérifiées, mise à jour 1-clic et sélecteur de machine locale/SSH, assistant Obsidian 1-clic, connecteurs HTTPS/en-têtes HTTP, détection Docker/Podman, pont hybride `/mcp/s/<id>`, thème sombre/clair WCAG 2.2 AA, luminosité & palette de couleurs, dépannage Defender/Obsidian et plan du code).
+- **7 nouvelles captures haute définition (`1980×1185`)** : renouvellement des 6 captures existantes (`readme-accueil`, `readme-detail`, `readme-panne`, `readme-ajout`, `readme-boutique`, `readme-clair`) et ajout de `assets/readme-swarm.png` (topologie Essaim Swarm, KPI et logos animés).
 
 ### Essaim Swarm — `swarm-control 0.4.1`
 - **Catalogue Boutique & logos (`src/manage/store.rs`, `src/swarm/logos.rs`)** : `swarm-control` aligné sur `"0.4.1"`. Republication sans changement fonctionnel de swarm-control : l'exécutable Windows de la 0.4.0 (SHA-256 `8d371539…`) est classé `Trojan:Win32/Bearfoos.A!ml` par Microsoft Defender (heuristique `!ml`, faux positif sur binaire non signé) et mis en quarantaine à chaque lancement ou réinstallation depuis la Boutique, ce qui laissait l'instance en `DOWN`.
