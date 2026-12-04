@@ -148,6 +148,8 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 - **Vue d'ensemble en direct (`LIVE`)** : 4 tuiles KPI (Orchestrateur, Résidents MCP, Configurés, Activité A2A), topologie temps réel et **13 logos SVG animés officiels** par classe d'agent (`coordinator`, `coder`, `explorer`, `verifier`, `monitor`, `browser`, `discord`, `google`, `whatsapp`, `x`, `trading`, `custom`, `logo`).
 - **Studio de création & Agents** : création guidée d'agents natifs (`claude`, `hermes`, `antigravity`), démarrage/arrêt des résidents MCP (`agent_resident`) et suppression propre.
 
+![Studio de création d'agent : choix de l'archétype, du runner natif, de la classe SVG animée et du modèle IA](assets/readme-swarm-create.png)
+
 ![Onglet Agents : gestion des agents configurés, résidents MCP actifs, runners et classes](assets/readme-swarm-agents.png)
 
 - **Console, Config & câblage MCP** : fil de conversation direct (`ask`), édition des fichiers d'agent (`prompt.md`, `settings.json`, `.mcp.json`, `skill.md`, `config.yaml` Hermes) avec protection des secrets masqués et câblage 1-clic non destructif des serveurs MCP suivis, mémoire sémantique (`memory_store`/`search`/`forget`) et tiroir **Bridge HTTP**.
