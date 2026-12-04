@@ -3214,6 +3214,93 @@ fn mcp_remote_curl(hostport: &str, path: &str, payload: &str, curl_timeout: u64)
     mcp_remote_curl_opts(hostport, path, payload, curl_timeout, false, &[])
 }
 
+/// curl interne au format stateless 2026-07-28 (LiteMCP, swarm-control) : pas
+/// d'`initialize`, en-têtes `MCP-Protocol-Version` + `Mcp-Method` et `_meta`
+/// obligatoire dans les params. `method` est une constante interne
+/// (`server/discover`, `tools/list`), jamais une donnée distante.
+fn mcp_remote_stateless_curl(
+    hostport: &str,
+    path: &str,
+    method: &str,
+    id: u64,
+    curl_timeout: u64,
+    tls: bool,
+    headers: &[(String, String)],
+) -> String {
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": {"_meta": litemcp_strict_meta()}
+    })
+    .to_string();
+    let scheme = if tls { "https" } else { "http" };
+    let kflag = if tls { " -k" } else { "" };
+    let extra = ssh_custom_header_flags(headers);
+    format!(
+        "curl -s{kflag} -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
+         -H 'Content-Type: application/json' \
+         -H 'Accept: application/json, text/event-stream' \
+         -H 'MCP-Protocol-Version: {proto}' \
+         -H 'Mcp-Method: {method}'{extra} \
+         -d '{payload}'",
+        t = curl_timeout.clamp(1, 15),
+        path = mcp_path_safe(path),
+        proto = crate::LITEMCP_PROTOCOL,
+    )
+}
+
+/// Réponse `server/discover` (serverInfo sous `result._meta`) remise au format
+/// d'un `initialize` pour les appelants (serverInfo, protocolVersion,
+/// capabilities à la racine). `None` si elle ne prouve pas un serveur MCP :
+/// même règle stricte que la sonde locale (serverInfo.name non vide).
+fn discover_as_initialize(v: &Value) -> Option<Value> {
+    let res = v.get("result")?;
+    let si = res
+        .get("_meta")?
+        .get("io.modelcontextprotocol/serverInfo")?;
+    let name = si.get("name")?.as_str()?;
+    if name.trim().is_empty() {
+        return None;
+    }
+    Some(json!({
+        "jsonrpc": "2.0",
+        "id": v.get("id").cloned().unwrap_or(Value::Null),
+        "result": {
+            "protocolVersion": crate::LITEMCP_PROTOCOL,
+            "serverInfo": si,
+            "capabilities": res.get("capabilities").cloned().unwrap_or_else(|| json!({})),
+        }
+    }))
+}
+
+/// Découpe la sortie d'une boucle de sondes par lot en `(port, chemin, json)`
+/// (premier JSON par port et par chemin, dans l'ordre d'émission).
+fn parse_batch_output(out: &str, safe_paths: &[String]) -> Vec<(u16, String, Value)> {
+    let mut parsed = Vec::new();
+    for seg in out.split(MCC_PORT_MARKER).skip(1) {
+        let Some((pstr, rest)) = seg.split_once("__") else {
+            continue;
+        };
+        let Ok(port) = pstr.trim().parse::<u16>() else {
+            continue;
+        };
+        let Some((idx_str, body)) = rest.split_once("__") else {
+            continue;
+        };
+        let Ok(idx) = idx_str.trim().parse::<usize>() else {
+            continue;
+        };
+        let Some(path) = safe_paths.get(idx) else {
+            continue;
+        };
+        if let Some(v) = extract_json(body.as_bytes()) {
+            parsed.push((port, path.clone(), v));
+        }
+    }
+    parsed
+}
+
 pub const MCC_PORT_MARKER: &str = "__MCC_PORT_";
 
 /// Sonde par lot DEPUIS la machine distante (plusieurs chemins MCP candidats) :
@@ -3254,31 +3341,56 @@ pub fn ssh_probe_mcp_batch_target(
     let remote = format!("for p in {list}; do {inner}done");
     let out = ssh_exec_target(target, &remote, 8)?;
     let mut results: Vec<(u16, String, Value)> = Vec::new();
-    for seg in out.split(MCC_PORT_MARKER).skip(1) {
-        let Some((pstr, rest)) = seg.split_once("__") else {
-            continue;
-        };
-        let Ok(port) = pstr.trim().parse::<u16>() else {
-            continue;
-        };
-        let Some((idx_str, body)) = rest.split_once("__") else {
-            continue;
-        };
-        let Ok(idx) = idx_str.trim().parse::<usize>() else {
-            continue;
-        };
-        let Some(path) = safe_paths.get(idx) else {
-            continue;
-        };
+    // ports qui ont répondu du JSON sans être validés (ex. LiteMCP 2026-07-28 :
+    // `-32020 unsupported protocol version` à un initialize 2024-11-05)
+    let mut answered: Vec<u16> = Vec::new();
+    for (port, path, v) in parse_batch_output(&out, &safe_paths) {
         if results.iter().any(|(existing, _, _)| *existing == port) {
             continue;
         }
-        if let Some(v) = extract_json(body.as_bytes()) {
-            // VALIDATION STRICTE (même règle que la sonde locale/réseau) :
-            // serverInfo.name, protocolVersion ou capabilities. Un port qui
-            // répond `{"result":{}}` n'est PAS un serveur MCP.
-            if crate::validate::is_mcp(&v) {
-                results.push((port, path.clone(), v));
+        // VALIDATION STRICTE (même règle que la sonde locale/réseau) :
+        // serverInfo.name, protocolVersion ou capabilities. Un port qui
+        // répond `{"result":{}}` n'est PAS un serveur MCP.
+        if crate::validate::is_mcp(&v) {
+            results.push((port, path, v));
+        } else if !answered.contains(&port) {
+            answered.push(port);
+        }
+    }
+    answered.retain(|p| !results.iter().any(|(existing, _, _)| existing == p));
+    if !answered.is_empty() {
+        // 2e passe stateless (`server/discover`) limitée aux ports qui parlent
+        // JSON-RPC : swarm-control et les serveurs LiteMCP stricts refusent
+        // l'initialize 2024-11-05. Un échec ssh garde les résultats acquis.
+        let list = answered
+            .iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut inner = String::new();
+        for (idx, mp) in safe_paths.iter().enumerate() {
+            let curl = mcp_remote_stateless_curl(
+                "${p}",
+                mp,
+                "server/discover",
+                1,
+                curl_timeout,
+                false,
+                &[],
+            );
+            inner.push_str(&format!(
+                "echo \"{MCC_PORT_MARKER}${{p}}__{idx}__\"; {curl}; echo; "
+            ));
+        }
+        let remote = format!("for p in {list}; do {inner}done");
+        if let Ok(out) = ssh_exec_target(target, &remote, 8) {
+            for (port, path, v) in parse_batch_output(&out, &safe_paths) {
+                if results.iter().any(|(existing, _, _)| *existing == port) {
+                    continue;
+                }
+                if let Some(init) = discover_as_initialize(&v) {
+                    results.push((port, path, init));
+                }
             }
         }
     }
@@ -3329,7 +3441,8 @@ pub fn ssh_probe_server_target_opts(
     // session sanitisée (uuid) puis rejouée. AUCUNE double-quote dans la
     // commande distante (l'échappement Windows ssh les mutilerait) : l'en-tête
     // est toujours ajouté — vide quand le serveur n'en émet pas (ignoré).
-    let remote = format!(
+    let build_remote = |init_curl: String, tools_curl: String| {
+        format!(
         "tmp=$(mktemp /tmp/.mcc_session.XXXXXX 2>/dev/null || echo /tmp/.mcc_session_$$); \
          {init_curl} -D $tmp; sid=$(grep -i mcp-session-id $tmp | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
          rm -f $tmp; echo __MCC_SEP__; {tools_curl} -H 'Mcp-Session-Id:'$sid; echo; \
@@ -3342,14 +3455,56 @@ pub fn ssh_probe_server_target_opts(
          echo __MCC_SS__; \
          ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)'; \
          for p in $(ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | grep -o 'pid=[0-9]*' | cut -d= -f2); do cat /proc/$p/cgroup 2>/dev/null; done",
-        init_curl = mcp_remote_curl_opts(&port.to_string(), &path, &init, curl_timeout, tls, headers),
-        tools_curl = mcp_remote_curl_opts(&port.to_string(), &path, &tools, curl_timeout, tls, headers),
         port = port,
+    )
+    };
+    let remote = build_remote(
+        mcp_remote_curl_opts(&port.to_string(), &path, &init, curl_timeout, tls, headers),
+        mcp_remote_curl_opts(&port.to_string(), &path, &tools, curl_timeout, tls, headers),
     );
-    let out = match ssh_exec_target(target, &remote, 8) {
+    let mut out = match ssh_exec_target(target, &remote, 8) {
         Ok(o) => o,
         Err(e) => return McpProbe::fail(e, false),
     };
+    let first_init = out
+        .split_once("__MCC_SEP__")
+        .map_or(out.as_str(), |(a, _)| a);
+    let mut v = extract_json(first_init.as_bytes());
+    // Repli stateless 2026-07-28 (LiteMCP strict, swarm-control) : le port parle
+    // JSON-RPC mais refuse l'initialize 2024-11-05 → `server/discover` puis
+    // `tools/list` avec `Mcp-Method` et `_meta`.
+    if v.as_ref().is_some_and(|x| x.get("result").is_none()) {
+        let remote = build_remote(
+            mcp_remote_stateless_curl(
+                &port.to_string(),
+                &path,
+                "server/discover",
+                1,
+                curl_timeout,
+                tls,
+                headers,
+            ),
+            mcp_remote_stateless_curl(
+                &port.to_string(),
+                &path,
+                "tools/list",
+                2,
+                curl_timeout,
+                tls,
+                headers,
+            ),
+        );
+        if let Ok(o) = ssh_exec_target(target, &remote, 8) {
+            let init = o.split_once("__MCC_SEP__").map_or(o.as_str(), |(a, _)| a);
+            if let Some(d) = extract_json(init.as_bytes())
+                .as_ref()
+                .and_then(discover_as_initialize)
+            {
+                v = Some(d);
+                out = o;
+            }
+        }
+    }
     let latency = t0.elapsed().as_millis() as u64;
     let (init_body, rest) = out.split_once("__MCC_SEP__").unwrap_or((out.as_str(), ""));
     let (tools_body, container_rest) = rest.split_once("__MCC_DOCKER__").unwrap_or((rest, ""));
@@ -3357,7 +3512,7 @@ pub fn ssh_probe_server_target_opts(
         .split_once("__MCC_SS__")
         .unwrap_or((container_rest, ""));
     let remote_open = !init_body.trim().is_empty();
-    let Some(v) = extract_json(init_body.as_bytes()) else {
+    let Some(v) = v else {
         return McpProbe::fail(
             "via ssh : pas de réponse initialize".to_string(),
             remote_open,
@@ -7350,6 +7505,54 @@ tcp4       0      0  127.0.0.1.135          *.*                    LISTEN\n";
             vec![3166, 3167, 3168, 3169],
             "format BSD : ports MCP gardés, système écartés"
         );
+    }
+
+    #[test]
+    fn discover_stateless_remis_au_format_initialize() {
+        let v = json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": {"tools": {}},
+            "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "swarm-trade7", "version": "0.6.0"}}
+        }});
+        let init = discover_as_initialize(&v).expect("serverInfo sous _meta");
+        assert!(crate::validate::is_mcp(&init));
+        assert_eq!(init["result"]["serverInfo"]["name"], "swarm-trade7");
+        assert_eq!(init["result"]["protocolVersion"], crate::LITEMCP_PROTOCOL);
+        // pas de preuve MCP : refus (faux positif `{"result":{}}`)
+        assert!(discover_as_initialize(&json!({"result": {}})).is_none());
+        assert!(discover_as_initialize(&json!({"error": {"code": -32020}})).is_none());
+        let vide =
+            json!({"result": {"_meta": {"io.modelcontextprotocol/serverInfo": {"name": " "}}}});
+        assert!(discover_as_initialize(&vide).is_none());
+    }
+
+    #[test]
+    fn sonde_stateless_ssh_envoie_mcp_method_et_meta() {
+        let c = mcp_remote_stateless_curl("${p}", "/mcp", "server/discover", 1, 4, false, &[]);
+        assert!(c.contains("MCP-Protocol-Version: 2026-07-28"));
+        assert!(c.contains("Mcp-Method: server/discover"));
+        assert!(c.contains("io.modelcontextprotocol/clientInfo"));
+        assert!(c.contains("http://127.0.0.1:${p}/mcp"));
+    }
+
+    #[test]
+    fn sortie_par_lot_decoupee_par_port_et_chemin() {
+        let paths = vec!["/mcp".to_string(), "/rpc".to_string()];
+        let out = format!(
+            "{m}23085__0__
+{{\"id\":1,\"error\":{{\"code\":-32020}}}}
+{m}23086__1__
+
+{m}23087__0__
+{{\"id\":1,\"result\":{{}}}}
+",
+            m = MCC_PORT_MARKER
+        );
+        let parsed = parse_batch_output(&out, &paths);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0, 23085);
+        assert_eq!(parsed[0].1, "/mcp");
+        assert_eq!(parsed[1].0, 23087);
     }
 
     #[test]
