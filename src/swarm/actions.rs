@@ -359,7 +359,7 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity"];
+pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "arena"];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`

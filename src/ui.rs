@@ -2507,7 +2507,7 @@ mod tests {
     #[test]
     fn swarm_ui_runner_generique_champ_libre_et_creation_native() {
         // Suggestions : 3 natifs + 7 intégrés, rien d'autre (aucune requête inventée).
-        let natifs = "['claude', 'hermes', 'antigravity']";
+        let natifs = "['claude', 'hermes', 'antigravity', 'arena']";
         let generiques = "['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot']";
         assert!(SWARM_JS.contains(natifs) && SWARM_JS.contains(generiques));
         assert!(SWARM_JS.contains("const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;"));
