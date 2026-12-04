@@ -1,3 +1,9 @@
+## [0.8.24] — 2026-12-03
+
+### Documentation & captures (`README.md`, `assets/`)
+- **Studio de création d'agent (`assets/readme-swarm-create.png`)** : ajout de la capture HD du Studio de création d'agent Swarm dans le `README.md` (archétypes avec emblèmes SVG animés, moteurs natifs Hermes / Antigravity / Claude Code).
+- **Captures nettoyées (`assets/readme-*.png`)** : isolation du registre temporaire lors de la capture pour retirer l'annonce locale `swarm-control-1` non suivie.
+
 ## [0.8.23] — 2026-12-03
 
 ### Explorateur UI — Agents Swarm résidents exclusifs à l'onglet Swarm
