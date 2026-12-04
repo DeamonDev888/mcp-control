@@ -1,3 +1,8 @@
+## [0.8.26] — 2026-12-04
+
+### Machines SSH — serveurs LiteMCP stateless (swarm-control distant)
+- **Sonde SSH 2026-07-28 (`src/probe.rs`)** : la découverte d'une machine SSH et le poll de ses serveurs n'envoyaient qu'un `initialize` 2024-11-05, que swarm-control (LiteMCP strict) refuse (`-32020`). Les ports qui répondent du JSON-RPC sans être validés sont maintenant re-sondés en `server/discover` + `tools/list` (`Mcp-Method`, `_meta`) ; l'instance `swarm-control-N` et les résidents `swarm-<agent>` d'un serveur distant apparaissent dans l'onglet **Swarm** et leurs outils s'appellent via SSH en mode stateless.
+
 ## [0.8.25] — 2026-12-04
 
 ### Essaim Swarm — agents AgentArena (runner `arena`)
