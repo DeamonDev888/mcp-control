@@ -1,3 +1,8 @@
+## [0.8.25] — 2026-12-04
+
+### Essaim Swarm — agents AgentArena (runner `arena`)
+- **Runner natif `arena` (`src/swarm/actions.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : le runner `arena` de swarm-control 0.6.0 (agents de trading d'AgentArena, toujours résidents) rejoint les runners natifs : libellé, icône, carte du Studio de création d'agent (compteur d'agents configurés) et liste des suggestions de runner. Les agents créés et opérés par swarm-control apparaissent dans l'onglet **Swarm** comme tout résident `swarm-<agent>`.
+
 ## [0.8.24] — 2026-12-03
 
 ### Documentation & captures (`README.md`, `assets/`)
