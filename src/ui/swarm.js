@@ -189,11 +189,15 @@ function openSwarmView(subTab, focusTarget) {
   selectedId = null;
   detailCache = null;
   activeView = 'swarm';
+  if (explorerTab !== 'swarm') selectedServers.clear();
   explorerTab = 'swarm';
   if (subTab) swarmTab = subTab === 'overview' ? 'hive' : subTab;
   if (focusTarget) swarmConsoleTarget = focusTarget;
   updateSwarmTopbarActive();
+  _sigServers = '';
+  _sigAnn = '';
   renderServers();
+  if (typeof renderAnnouncements === 'function') renderAnnouncements();
   renderSwarmView();
   swarmRefresh(false).then(() => {
     if (swarmConsoleTarget.startsWith('res:')) {

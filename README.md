@@ -1,6 +1,6 @@
 # MCP Control
 
-**Le tableau de bord de tes serveurs MCP.** Il les trouve tout seul, te dit lequel marche et lequel est cassé (et pourquoi), et tout se pilote d'un clic — y compris tes essaims **Swarm Control**. Ton assistant IA peut aussi s'y brancher et faire ces gestes à ta place.
+**Le tableau de bord de tes serveurs MCP — et l'interface graphique (UI) officielle de [Swarm Control](https://github.com/DeamonDev888/swarm-control).** Il trouve tes serveurs MCP tout seul, te dit lequel marche et lequel est cassé (et pourquoi), et pilote d'un clic tes serveurs comme tes essaims d'agents **Swarm Control**. Ton assistant IA peut aussi s'y brancher et faire ces gestes à ta place.
 
 ![La fenêtre principale : explorateur Serveurs/Swarm à gauche, tableau de bord et indicateurs à droite](assets/readme-accueil.png)
 
@@ -135,14 +135,28 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 
 ## Essaim Swarm (`swarm-control`)
 
-MCP Control intègre un support natif de [**Swarm Control**](https://github.com/DeamonDev888/swarm-control) (`0.4.x` / `0.3.0` à 7 outils, avec rétrocompatibilité `0.2.x`). L'onglet **Swarm** placé à côté de **Serveurs** dans l'explorateur rassemble l'essaim, ses orchestrateurs et ses agents résidents MCP :
+**MCP Control est l'UI officielle de [Swarm Control](https://github.com/DeamonDev888/swarm-control)** (`0.4.x` / `0.3.0` à 7 outils, avec rétrocompatibilité `0.2.x`). L'onglet **Swarm** placé à côté de **Serveurs** dans l'explorateur rassemble l'essaim, ses orchestrateurs et ses agents résidents MCP (qui n'apparaissent que dans l'onglet Swarm, même s'ils restent des serveurs MCP complets) :
+
+### Télécharger Swarm Control
+
+- **🪟 Windows** → [exécutable .exe](https://github.com/DeamonDev888/swarm-control/releases/latest/download/swarm-control-windows-x86_64.exe)
+- **🍎 macOS** → [binaire Apple Silicon](https://github.com/DeamonDev888/swarm-control/releases/latest/download/swarm-control-macos-aarch64)
+- **🐧 Linux** → [binaire x86_64](https://github.com/DeamonDev888/swarm-control/releases/latest/download/swarm-control-linux-x86_64)
 
 ![Essaim Swarm : topologie en direct, indicateurs KPI, orchestrateurs et agents résidents](assets/readme-swarm.png)
 
 - **Vue d'ensemble en direct (`LIVE`)** : 4 tuiles KPI (Orchestrateur, Résidents MCP, Configurés, Activité A2A), topologie temps réel et **13 logos SVG animés officiels** par classe d'agent (`coordinator`, `coder`, `explorer`, `verifier`, `monitor`, `browser`, `discord`, `google`, `whatsapp`, `x`, `trading`, `custom`, `logo`).
 - **Studio de création & Agents** : création guidée d'agents natifs (`claude`, `hermes`, `antigravity`), démarrage/arrêt des résidents MCP (`agent_resident`) et suppression propre.
-- **Runs & Parallèle** : lancement d'un agent seul ou d'un lot parallèle `run_agent {tasks}` mêlant les 3 runners natifs, les 7 runners génériques intégrés (`opencode`, `kilo`, `gemini`, `qwen`, `cline`, `openclaw`, `grokbot`) ou un runner personnalisé `<workspace>/runners/<nom>.json`, avec suivi en direct (`Stream`, `Statut`, `Attendre`, `Kill`).
+
+![Onglet Agents : gestion des agents configurés, résidents MCP actifs, runners et classes](assets/readme-swarm-agents.png)
+
 - **Console, Config & câblage MCP** : fil de conversation direct (`ask`), édition des fichiers d'agent (`prompt.md`, `settings.json`, `.mcp.json`, `skill.md`, `config.yaml` Hermes) avec protection des secrets masqués et câblage 1-clic non destructif des serveurs MCP suivis, mémoire sémantique (`memory_store`/`search`/`forget`) et tiroir **Bridge HTTP**.
+
+![Console interactive et éditeur de configuration d'un agent résident Swarm](assets/readme-swarm-console.png)
+
+- **Runs & Parallèle** : lancement d'un agent seul ou d'un lot parallèle `run_agent {tasks}` mêlant les 3 runners natifs, les 7 runners génériques intégrés (`opencode`, `kilo`, `gemini`, `qwen`, `cline`, `openclaw`, `grokbot`) ou un runner personnalisé `<workspace>/runners/<nom>.json`, avec suivi en direct (`Stream`, `Statut`, `Attendre`, `Kill`).
+
+![Runs en arrière-plan et exécution parallèle multi-runners dans Swarm Control](assets/readme-swarm-runs.png)
 
 ## Brancher ton assistant IA (pont stdio `mcp-control bridge`)
 

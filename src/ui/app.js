@@ -723,16 +723,19 @@ function renderAnnouncements() {
   const sec = document.getElementById('annSec');
   const box = document.getElementById('annList');
   if (!sec || !box) return;
-  const sig = JSON.stringify(unfollowedAnnouncements);
+  const scoped = unfollowedAnnouncements.filter(a =>
+    explorerTab === 'swarm' ? a.swarm_kind === 'resident' : a.swarm_kind !== 'resident'
+  );
+  const sig = JSON.stringify([explorerTab, scoped]);
   if (sig === _sigAnn) return;
   _sigAnn = sig;
-  if (!unfollowedAnnouncements.length) {
+  if (!scoped.length) {
     setHidden(sec, true);
     box.innerHTML = '';
     return;
   }
   setHidden(sec, false);
-  box.innerHTML = unfollowedAnnouncements.map(a => {
+  box.innerHTML = scoped.map(a => {
     const portTxt = a.port ? `:${esc(a.port)}` : 'port inconnu';
     const verTxt = a.version ? ` &middot; v${esc(a.version)}` : '';
     const btn = a.port
@@ -1377,12 +1380,14 @@ function setExpStateFilter(mode) {
 
 function setExplorerTab(tab) {
   const next = tab === 'swarm' ? 'swarm' : 'mcp';
+  if (explorerTab !== next) selectedServers.clear();
   explorerTab = next;
   const bMcp = document.getElementById('explTabMcp');
   const bSw = document.getElementById('explTabSwarm');
   if (bMcp) { bMcp.classList.toggle('sel', next === 'mcp'); bMcp.setAttribute('aria-selected', next === 'mcp' ? 'true' : 'false'); }
   if (bSw) { bSw.classList.toggle('sel', next === 'swarm'); bSw.setAttribute('aria-selected', next === 'swarm' ? 'true' : 'false'); }
   _sigServers = '';
+  _sigAnn = '';
   if (next === 'swarm') {
     openSwarmView();
   } else {
@@ -1392,12 +1397,14 @@ function setExplorerTab(tab) {
       render();
     } else {
       renderServers();
+      renderAnnouncements();
     }
   }
 }
 function srvVisible(s, q) {
   if (hiddenServers.has(s.id)) return false;
   if (explorerTab === 'swarm' && s.swarm_kind !== 'resident') return false;
+  if (explorerTab !== 'swarm' && s.swarm_kind === 'resident') return false;
   if (overviewFilter === 'up' && s.state !== 'UP') return false;
   if (expStateFilter === 'up' && s.state !== 'UP') return false;
   if (expStateFilter === 'down' && !(s.enabled && (s.state === 'DOWN' || s.state === 'PORT-ONLY') && !(s.locked && !s.paired))) return false;
@@ -1493,21 +1500,22 @@ function renderServers() {
   localBox.classList.toggle('closed', locClosed);
   const localScope = explorerTab === 'swarm'
     ? localAll.filter(s => s.swarm_kind === 'resident')
-    : localAll;
+    : localAll.filter(s => s.swarm_kind !== 'resident');
   setText(count, upOf(localScope) + '/' + localScope.length);
   localBox.innerHTML = hiveHtml + (local.length ? favFirst(local).map(srvRow).join('')
     : (localScope.length ? (hiveHtml ? '' : noneMatch)
       : (explorerTab === 'swarm'
         ? (hiveHtml ? '' : '<div class="empty-sec" role="listitem">aucun agent Swarm r&eacute;sident</div>')
         : '<div class="empty-sec" role="listitem">aucun serveur \u2014 lance un scan</div>')));
+  const sshIpSet = new Set(((state.settings && state.settings.ssh_hosts) || []).map(h => h.ip));
   const visibleRemoteKeys = explorerTab === 'swarm'
     ? keys.filter(k => (byKey[k] || []).some(s => s.swarm_kind === 'resident'))
-    : keys;
+    : keys.filter(k => sshIpSet.has(k) || (byKey[k] || []).some(s => s.swarm_kind !== 'resident'));
   setHidden(label, !visibleRemoteKeys.length);
   groupsBox.innerHTML = visibleRemoteKeys.map((k, idx) => {
     const all = explorerTab === 'swarm'
       ? (byKey[k] || []).filter(s => s.swarm_kind === 'resident')
-      : (byKey[k] || []);
+      : (byKey[k] || []).filter(s => s.swarm_kind !== 'resident');
     const rows = all.filter(s => srvVisible(s, q));
     const bodyId = 'grpBody_' + idx;
     const body = rows.length ? favFirst(rows).map(srvRow).join('')
@@ -2864,6 +2872,16 @@ function goHome() {
 
 function select(id) {
   if (!id) { goHome(); return; }
+  const s = byId(id);
+  if (s) {
+    const wantTab = s.swarm_kind === 'resident' ? 'swarm' : 'mcp';
+    if (explorerTab !== wantTab) {
+      explorerTab = wantTab;
+      selectedServers.clear();
+      _sigServers = '';
+      _sigAnn = '';
+    }
+  }
   activeView = 'dashboard';
   if (typeof swarmStopPoll === 'function') swarmStopPoll();
   if (typeof updateSwarmTopbarActive === 'function') updateSwarmTopbarActive();
@@ -2882,7 +2900,7 @@ function select(id) {
     detailTab = 'outils';
   }
   renderServers();
-  const s = byId(id);
+  renderAnnouncements();
   const contentEl = document.getElementById('content');
   if (contentEl && s) {
     delete contentEl.dataset.srvId;

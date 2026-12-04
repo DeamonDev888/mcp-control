@@ -2342,6 +2342,10 @@ mod tests {
             "srvVisible() doit n'afficher que les agents résidents dans l'onglet Swarm"
         );
         assert!(
+            vis.contains("explorerTab !== 'swarm' && s.swarm_kind === 'resident'"),
+            "srvVisible() doit masquer les agents résidents de l'onglet Serveurs (MCP)"
+        );
+        assert!(
             !vis.contains("explorerTab === 'swarm' && !s.swarm_kind"),
             "srvVisible() ne doit pas inclure les orchestrateurs (swarm_kind === 'instance') dans l'onglet Swarm"
         );
@@ -2349,13 +2353,28 @@ mod tests {
         let rs = fn_body(APP_JS, "renderServers");
         assert!(
             rs.contains("localAll.filter(s => s.swarm_kind === 'resident')")
+                && rs.contains("localAll.filter(s => s.swarm_kind !== 'resident')")
                 && rs.contains(".some(s => s.swarm_kind === 'resident')")
-                && rs.contains(".filter(s => s.swarm_kind === 'resident')"),
-            "renderServers() doit filtrer les compteurs locaux et distants de l'onglet Swarm sur s.swarm_kind === 'resident'"
+                && rs.contains(".some(s => s.swarm_kind !== 'resident')")
+                && rs.contains(".filter(s => s.swarm_kind === 'resident')")
+                && rs.contains(".filter(s => s.swarm_kind !== 'resident')"),
+            "renderServers() doit séparer strictement les compteurs locaux et distants entre agents résidents (Swarm) et autres serveurs (MCP)"
         );
         assert!(
             !rs.contains("Boolean(s.swarm_kind)"),
             "renderServers() ne doit pas utiliser Boolean(s.swarm_kind) qui exposerait Swarm Control et Overmind dans l'onglet Swarm"
+        );
+
+        let ann = fn_body(APP_JS, "renderAnnouncements");
+        assert!(
+            ann.contains("explorerTab === 'swarm' ? a.swarm_kind === 'resident' : a.swarm_kind !== 'resident'"),
+            "renderAnnouncements() doit n'afficher les annonces d'agents résidents que dans l'onglet Swarm"
+        );
+
+        let sel = fn_body(APP_JS, "select");
+        assert!(
+            sel.contains("s.swarm_kind === 'resident' ? 'swarm' : 'mcp'"),
+            "select() doit synchroniser l'onglet de l'explorateur selon que le serveur est un agent résident ou non"
         );
 
         let hive = fn_body(APP_JS, "swarmHiveRow");

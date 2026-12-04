@@ -1,3 +1,12 @@
+## [0.8.23] — 2026-12-03
+
+### Explorateur UI — Agents Swarm résidents exclusifs à l'onglet Swarm
+- **Séparation stricte `Serveurs` / `Swarm` (`src/ui/app.js`, `src/ui/swarm.js`, `src/ui.rs`)** : les serveurs MCP détectés comme agents résidents Swarm (`swarm_kind === 'resident'`) n'apparaissent plus dans l'onglet **Serveurs** et sont désormais réservés à l'onglet **Swarm** (tout en restant des serveurs MCP complets — fiche détail, outils, passerelle, supervision). Les compteurs locaux/distants, les groupes distants et la section *Détectés, non suivis* respectent la même séparation ; `select()` synchronise automatiquement l'onglet actif et vide la multi-sélection au changement d'onglet. Test de contrat `onglet_swarm_affiche_uniquement_agents_residents_et_garde_instances_dans_mcp` enrichi.
+
+### Documentation & captures (`README.md`, `assets/`)
+- **Swarm Control UI & liens de release (`README.md`)** : mention explicite dès l'introduction et dans la section *Essaim Swarm* que MCP Control est l'interface graphique officielle de Swarm Control, avec les liens directs de téléchargement Windows (`.exe`), macOS (Apple Silicon) et Linux (`x86_64`).
+- **Captures HD mises à jour (`assets/`)** : ajout de 3 captures dédiées à l'onglet Swarm (`readme-swarm-agents.png`, `readme-swarm-console.png`, `readme-swarm-runs.png`) et renouvellement des 4 captures de l'onglet **Serveurs** (`readme-accueil.png`, `readme-detail.png`, `readme-panne.png`, `readme-clair.png`) sans agents résidents dans la liste MCP.
+
 ## [0.8.22] — 2026-12-03
 
 ### Documentation & captures d'écran (`README.md`, `assets/`)
