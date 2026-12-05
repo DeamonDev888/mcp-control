@@ -1,3 +1,8 @@
+## [0.8.27] — 2026-12-04
+
+### Machines SSH — badge LiteMCP et langage des serveurs distants
+- **`/health` sondé via SSH (`src/probe.rs`)** : la signature LiteMCP (protocole 2026-07-28 non négocié **et** `/health` « ok ») n'avait que le premier signal en SSH ; swarm-control et ses résidents distants s'affichaient sans badge LiteMCP ni langage Rust. Le `GET /health` est sondé depuis la machine dans le même exec ssh.
+
 ## [0.8.26] — 2026-12-04
 
 ### Machines SSH — serveurs LiteMCP stateless (swarm-control distant)
