@@ -204,7 +204,8 @@ function swarmEnsurePoll() {
         swarmFetchResLogs(sid, true);
       }
     }
-    if (activeView === 'swarm' && swarmLive && !swarmLoading && !swarmTypingInView()) {
+    if (activeView === 'swarm' && swarmLive && !swarmLoading && !swarmTypingInView()
+      && !swarmCreateOpen && !swarmCfgDirty && !swarmPromptDirty && !swarmSkillDirty) {
       swarmRefresh(false);
     }
   }, 5000);
@@ -488,23 +489,33 @@ async function swarmChangeAgentClass(el) {
   }
 }
 
-async function swarmFollowResidentUrl(url, agentName) {
+async function swarmFollowResidentUrl(url, agentName, instId) {
   if (!url) return;
   let port = 0;
   let path = '/mcp';
+  let urlHost = '';
   try {
     const u = new URL(url);
     port = Number(u.port);
     path = u.pathname || '/mcp';
+    urlHost = u.hostname || '';
   } catch (_) {}
   if (!port) { toast('URL r\u00e9sident invalide', 'err', 2500); return; }
-  const j = await postAction({
+  const payload = {
     action: 'add',
     label: 'swarm-' + (agentName || port),
     transport: 'http',
     port,
     path,
-  });
+  };
+  const instSrv = instId && typeof byId === 'function' ? byId(instId) : null;
+  if (instSrv && instSrv.via_ssh && instSrv.transport_info && instSrv.transport_info.host) {
+    payload.host = instSrv.transport_info.host;
+    payload.via_ssh = true;
+  } else if (urlHost && !isLoopbackHost(urlHost)) {
+    payload.host = urlHost;
+  }
+  const j = await postAction(payload);
   if (j && j.ok) {
     toast(`R\u00e9sident swarm-${agentName || port} suivi dans MCP Control`, 'ok', 2500);
     await load();
@@ -742,13 +753,22 @@ function swarmCaptureInputs(root) {
 
 function swarmRestoreInputs(root, snap) {
   if (!root || !snap) return;
+  const skipIds = new Set([
+    'swNewRunner', 'swCfgEditor', 'swConsoleTarget', 'swCfgAgentSel',
+    'swInstSel', 'swRunFilter', 'swStateFilter',
+  ]);
   for (const id of Object.keys(snap)) {
+    if (skipIds.has(id)) continue;
     const el = document.getElementById(id);
     if (!el) continue;
-    if (id === 'swCfgEditor' || id === 'swConsoleTarget' || id === 'swCfgAgentSel') continue;
     const s = snap[id];
-    if (el.type === 'checkbox' && typeof s.checked === 'boolean') el.checked = s.checked;
-    else if (typeof s.value === 'string' && !el.value && s.value) el.value = s.value;
+    if (el.type === 'checkbox' && typeof s.checked === 'boolean') {
+      el.checked = s.checked;
+    } else if (el.tagName === 'SELECT' && typeof s.value === 'string') {
+      if ([...el.options].some(o => o.value === s.value)) el.value = s.value;
+    } else if (typeof s.value === 'string' && s.value) {
+      el.value = s.value;
+    }
   }
 }
 
@@ -1732,6 +1752,12 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
         ${acBannerHtml}
         <div class="sw-tpl-hint"><span>Cr&eacute;ation limit&eacute;e aux runners natifs. Un runner g&eacute;n&eacute;rique (gemini, opencode&hellip; ou <code>runners/&lt;nom&gt;.json</code>) n'a ni profil, ni r&eacute;sidence, ni pairs : lancez-le depuis Console ou Runs.</span></div>
         <div class="sw-studio-grid">
+          ${upInsts.length > 1 ? `<div class="sw-field">
+            <label for="swNewInst"><span>Instance Swarm cible</span><span class="sw-lbl-hint">local / SSH</span></label>
+            <select id="swNewInst">
+              ${upInsts.map(i => `<option value="${esc(i.id)}"${activeUpInst && activeUpInst.id === i.id ? ' selected' : ''}>${esc(i.label)} (${esc(i.state)})</option>`).join('')}
+            </select>
+          </div>` : ''}
           <div class="sw-field">
             <label for="swNewName"><span>${defNewRunner === 'autoclaw' ? 'Nom de l\'agent / profil AutoClaw' : 'Identifiant de l\'agent'}</span><span class="sw-lbl-hint">${defNewRunner === 'hermes' ? '[a-z0-9_-]' : '[A-Za-z0-9_-]'}</span></label>
             <input id="swNewName"${defNewRunner === 'autoclaw' ? ' list="swAcProfilePresets"' : ''} placeholder="${defNewRunner === 'hermes' ? 'ex. analyste_ia, ops_bot' : (defNewRunner === 'autoclaw' ? (acProfiles[0] ? 'ex. ' + esc(acProfiles[0].name) + ' (profil existant ou neuf)' : 'ex. compte1, ops_zai') : 'ex. reviewer, architecte, ops')}" autocomplete="off">
@@ -1896,7 +1922,7 @@ function renderSwarmAgentsTab(insts, agents) {
           ${isRes
             ? `<button type="button" class="danger" data-act="swarm-agent-stop" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${ic('stop')} Stopper</button>`
             : `<button type="button" class="primary" data-act="swarm-agent-start" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${ic('play')} D&eacute;marrer</button>`}
-          ${unfollowedUrl ? `<button type="button" class="primary" data-act="swarm-follow-url" data-url="${esc(unfollowedUrl)}" data-name="${esc(a.name)}">Suivre</button>` : ''}
+          ${unfollowedUrl ? `<button type="button" class="primary" data-act="swarm-follow-url" data-url="${esc(unfollowedUrl)}" data-name="${esc(a.name)}" data-inst="${esc(a._instanceId)}">Suivre</button>` : ''}
           <button type="button" data-act="swarm-open-console" data-target="${esc(consoleTgt)}" data-agent="${esc(a.name)}" data-inst="${esc(a._instanceId)}">${ic('terminal')} Console</button>
           <button type="button" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${ic('gear')} G&eacute;rer</button>
           <button type="button" class="danger sw-btn-del" data-act="swarm-agent-delete" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}" aria-label="Supprimer ${esc(a.name)}" title="Supprimer l'agent">${ic('trash')}</button>
@@ -3836,7 +3862,11 @@ function swarmPickRunner(runner) {
 async function swarmCreateSubmit() {
   if (swarmCreating) return;
   const insts = (swarmData && swarmData.instances) || [];
-  const upInst = insts.find(i => i.id === swarmSelectedInst && i.state === 'UP') || insts.find(i => i.state === 'UP') || insts[0];
+  const pickedInstId = (document.getElementById('swNewInst')?.value || '').trim();
+  const upInst = (pickedInstId && insts.find(i => i.id === pickedInstId && i.state === 'UP'))
+    || insts.find(i => i.id === swarmSelectedInst && i.state === 'UP')
+    || insts.find(i => i.state === 'UP')
+    || insts[0];
   const inst = upInst ? upInst.id : '';
   const name = (document.getElementById('swNewName')?.value || '').trim();
   const template = (swarmNewTemplate || '').trim();
@@ -4239,7 +4269,7 @@ async function swarmCfgPick(el) {
     return;
   }
   const [instId, name, runner] = v.split('|');
-  swarmLoadConfig(instId, name, runner, activeView !== 'swarm');
+  swarmLoadConfig(instId, name, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
 }
 
 async function swarmCfgFileSwitch(file) {
@@ -4273,7 +4303,7 @@ async function swarmCfgSave() {
   if (j && j.ok) {
     swarmCfgDirty = false;
     toast(`${swarmCfgFile} enregistr\u00e9 pour ${swarmCfgAgent}`, 'ok', 2500);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 
@@ -4285,7 +4315,7 @@ async function swarmCfgSetModel() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, model});
   if (j && j.ok) {
     toast(`Mod\u00e8le mis \u00e0 jour : ${model}`, 'ok', 2200);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
     await swarmRefresh(false);
   }
 }
@@ -4318,7 +4348,7 @@ async function swarmCfgSetAgyProfile() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, env});
   if (j && j.ok) {
     toast('Profil Antigravity mis \u00e0 jour', 'ok', 2400);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 
@@ -4345,7 +4375,7 @@ async function swarmCfgSetAcMode() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, mode});
   if (j && j.ok) {
     toast(`Mode AutoClaw mis \u00e0 jour : ${mode}`, 'ok', 2400);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 
@@ -4362,7 +4392,7 @@ async function swarmCfgSetEnv() {
     if (kEl) kEl.value = '';
     if (vEl) vEl.value = '';
     toast(`Variable ${k} enregistr\u00e9e`, 'ok', 2200);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 
@@ -4382,7 +4412,7 @@ async function swarmCfgSetSched() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, file: 'settings.json', content: JSON.stringify(doc, null, 2)});
   if (j && j.ok) {
     toast(`T\u00e2che planifi\u00e9e (${every}) enregistr\u00e9e`, 'ok', 2400);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 
@@ -4398,7 +4428,7 @@ async function swarmCfgClearSched() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, file: 'settings.json', content: JSON.stringify(doc, null, 2)});
   if (j && j.ok) {
     toast('T\u00e2che planifi\u00e9e retir\u00e9e', 'ok', 2200);
-    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
 

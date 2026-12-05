@@ -482,7 +482,7 @@ fn scan_running_dirs() -> Vec<String> {
     let text = if cfg!(windows) {
         let script = "Get-CimInstance Win32_Process -Filter \"Name='AutoClaw2.exe'\" | \
                       Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress";
-        std::process::Command::new("powershell")
+        crate::probe::system_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

@@ -782,9 +782,10 @@ function byId(id) {
 function groupKeys() {
   // hosts des serveurs distants (ordre d'affichage) + machines enregistrées
   // (ssh_hosts) même sans serveur importé — le groupe vide montre où ranger.
+  if (!state) return [];
   const keys = [];
-  state.servers.forEach(s => { const k = hostOf(s); if (k !== 'local' && !keys.includes(k)) keys.push(k); });
-  (state.settings.ssh_hosts || []).forEach(h => { if (!keys.includes(h.ip)) keys.push(h.ip); });
+  (state.servers || []).forEach(s => { const k = hostOf(s); if (k !== 'local' && !keys.includes(k)) keys.push(k); });
+  ((state.settings && state.settings.ssh_hosts) || []).forEach(h => { if (!keys.includes(h.ip)) keys.push(h.ip); });
   return keys;
 }
 function hybridUrl(s) {
@@ -6826,7 +6827,7 @@ const ACT = {
   'swarm-res-sess-reset': el => swarmResSessionReset(el.dataset.id),
   'swarm-res-sess-set': el => swarmResSessionSet(el.dataset.id),
   'swarm-set-cls': el => swarmChangeAgentClass(el),
-  'swarm-follow-url': el => swarmFollowResidentUrl(el.dataset.url, el.dataset.name),
+  'swarm-follow-url': el => swarmFollowResidentUrl(el.dataset.url, el.dataset.name, el.dataset.inst),
   'swarm-bridge-op': el => swarmBridgeOp(el.dataset.id, el.dataset.port, el.dataset.op),
   'swarm-bridge-toggle': el => swarmToggleResBridge(el.dataset.id, el.dataset.port),
   'swarm-bridge-send': el => swarmBridgeSend(el.dataset.id, el.dataset.port),

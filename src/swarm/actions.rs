@@ -617,18 +617,62 @@ pub fn resolve_server_swarm_class<'a>(
 
 /// Enregistre automatiquement dans MCP Control l'URL HTTP d'un agent résident
 /// nouvellement démarré (s'il n'est pas déjà suivi sur ce port).
+/// Hôte effectif d'un serveur HTTP (`None` = local/loopback, `Some(ip)` = distant) + drapeau `via_ssh`.
+fn server_host_scope(s: &crate::types::Server) -> (Option<String>, bool) {
+    match &s.transport {
+        Transport::Http { host, .. } => {
+            let remote = host
+                .as_deref()
+                .filter(|h| !h.trim().is_empty() && !crate::is_loopback_bind(h))
+                .map(str::to_string);
+            (remote, s.via_ssh)
+        }
+        _ => (None, false),
+    }
+}
+
+fn instance_host_scope(state: &Arc<AppState>, inst_id: &str) -> (Option<String>, bool) {
+    let servers = lockv(&state.servers);
+    servers
+        .iter()
+        .find(|s| s.id == inst_id)
+        .map(server_host_scope)
+        .unwrap_or((None, false))
+}
+
 fn auto_follow_resident_url(
     state: &Arc<AppState>,
+    inst_id: &str,
     url: &str,
     fallback_agent: &str,
     explicit_label: Option<&str>,
     cls: Option<&str>,
 ) -> Option<String> {
-    let (host, port, path) = parse_http_url_parts(url)?;
+    let (raw_host, port, path) = parse_http_url_parts(url)?;
+    let (inst_host, inst_via_ssh) = instance_host_scope(state, inst_id);
+    let url_is_local = raw_host
+        .as_deref()
+        .map(crate::is_loopback_bind)
+        .unwrap_or(true);
+    let (eff_host, eff_via_ssh) = if url_is_local && inst_host.is_some() {
+        (inst_host, inst_via_ssh)
+    } else {
+        (
+            raw_host.filter(|h| !crate::is_loopback_bind(h)),
+            inst_via_ssh && url_is_local,
+        )
+    };
     let existing_id = {
         let servers = lockv(&state.servers);
         servers.iter().find_map(|s| match &s.transport {
-            Transport::Http { port: p, .. } if *p == port => Some(s.id.clone()),
+            Transport::Http { port: p, .. } if *p == port => {
+                let (sh, _) = server_host_scope(s);
+                if sh == eff_host {
+                    Some(s.id.clone())
+                } else {
+                    None
+                }
+            }
             _ => None,
         })
     };
@@ -650,8 +694,11 @@ fn auto_follow_resident_url(
         "port": port,
         "path": path,
     });
-    if let Some(h) = host {
+    if let Some(h) = eff_host {
         add_req["host"] = json!(h);
+        if eff_via_ssh {
+            add_req["via_ssh"] = json!(true);
+        }
     }
     let added = manage::handle_action(state, &add_req.to_string());
     if added.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -1426,7 +1473,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     let followed_id = data.get("resident").and_then(|r| {
                         let url = r.get("url")?.as_str()?;
                         let lbl = r.get("name").and_then(Value::as_str);
-                        auto_follow_resident_url(state, url, name, lbl, effective_cls.as_deref())
+                        auto_follow_resident_url(
+                            state,
+                            inst,
+                            url,
+                            name,
+                            lbl,
+                            effective_cls.as_deref(),
+                        )
                     });
                     json!({
                         "ok": true,
@@ -1480,14 +1534,17 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             match outcome {
                 Ok((data, elapsed_ms)) => {
                     set_agent_class_by_name(state, name, None);
-                    // Si un serveur résident suivi correspondait à cet agent supprimé, le retirer proprement.
+                    // Si un serveur résident suivi sur la MÊME machine correspondait à cet agent supprimé, le retirer proprement.
+                    let (inst_host, _) = instance_host_scope(state, inst);
                     let stale_ids: Vec<String> = {
                         let servers = lockv(&state.servers);
                         servers
                             .iter()
                             .filter_map(|s| {
                                 let m = detect_server(s)?;
-                                if m.kind == SwarmKind::Resident
+                                let (sh, _) = server_host_scope(s);
+                                if sh == inst_host
+                                    && m.kind == SwarmKind::Resident
                                     && m.agent
                                         .as_deref()
                                         .is_some_and(|a| a.eq_ignore_ascii_case(name))
@@ -1635,6 +1692,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         data.get("url").and_then(Value::as_str).and_then(|url| {
                             auto_follow_resident_url(
                                 state,
+                                inst,
                                 url,
                                 name,
                                 data.get("name").and_then(Value::as_str),
@@ -1680,13 +1738,16 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             );
             match call_and_unwrap(state, inst, res_tool, Value::Object(args), 15_000) {
                 Ok((data, elapsed_ms)) => {
+                    let (inst_host, _) = instance_host_scope(state, inst);
                     let matching_ids: Vec<String> = {
                         let servers = lockv(&state.servers);
                         servers
                             .iter()
                             .filter_map(|s| {
                                 let m = detect_server(s)?;
-                                if m.kind == SwarmKind::Resident
+                                let (sh, _) = server_host_scope(s);
+                                if sh == inst_host
+                                    && m.kind == SwarmKind::Resident
                                     && m.agent
                                         .as_deref()
                                         .is_some_and(|a| a.eq_ignore_ascii_case(name))
