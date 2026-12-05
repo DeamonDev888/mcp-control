@@ -1,3 +1,12 @@
+## [0.8.33] — 2026-12-05
+
+### Essaim Swarm & UI — Correctifs création/gestion d'agent et console Windows
+- **Suppression du popup console PowerShell (`src/swarm/autoclaw.rs`)** : `scan_running_dirs()` utilise désormais `probe::system_command("powershell")` (`CREATE_NO_WINDOW`) au lieu d'un `Command::new("powershell")` visible toutes les 2 minutes sous Windows.
+- **Gestion d'agent sans éjection vers Console (`src/ui/swarm.js`)** : toutes les actions d'édition/sauvegarde (`swarmCfgSave`, `swarmCfgSetModel`, `swarmCfgSetAgyProfile`, `swarmCfgSetAcMode`, `swarmCfgSetEnv`, `swarmCfgSetSched`, `swarmCfgClearSched`, `swarmCfgPick`) conservent désormais la fiche de gestion ouverte (`swarmInspectedAgent`) au lieu de renvoyer vers l'onglet Console.
+- **Studio de création stable & sélecteur d'instance cible (`src/ui/swarm.js`)** : mise en pause du poll de fond de 5 s pendant la saisie dans le Studio ou l'édition d'un agent, restauration fidèle des `<select>` et champs saisis dans `swarmRestoreInputs()`, et ajout d'un sélecteur **Instance Swarm cible** (`#swNewInst`) quand plusieurs instances (locales / SSH) sont actives.
+- **Suivi SSH natif des agents résidents distants (`src/swarm/actions.rs`, `src/ui/swarm.js`, `src/ui/app.js`)** : `auto_follow_resident_url()` et `swarmFollowResidentUrl()` héritent désormais de l'hôte distant et de `via_ssh: true` de l'instance parente au lieu d'ajouter `127.0.0.1` en local ; arrêt/suppression de résidents bornés à la même machine.
+- **Garde `state === null` dans `groupKeys()` (`src/ui/app.js`)** : élimine le `TypeError` si l'utilisateur clique sur l'onglet Swarm avant que la session ne soit chargée.
+
 ## [0.8.32] — 2026-12-05
 
 ### Machines SSH & Découverte — Synchronisation du label quand un port change d'identité
