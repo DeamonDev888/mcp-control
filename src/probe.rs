@@ -4104,13 +4104,16 @@ pub fn ssh_inspect_port_process(
 /// Télécharge un binaire depuis une URL GitHub Releases HTTPS sur la machine distante,
 /// vérifie son empreinte SHA-256 (si fournie) et remplace atomiquement `dest_path`
 /// en sauvegardant l'ancien fichier vers `<dest_path>.old`.
+/// Sous Unix, si le dossier cible (ex. `/usr/local/bin`) n'est pas inscriptible par
+/// l'utilisateur SSH, tente `sudo -n` puis se replie vers `$HOME/.local/bin/<nom>`.
+/// Renvoie le chemin effectif installé.
 pub fn ssh_replace_binary_verified(
     target: &SshTarget<'_>,
     os: &str,
     dest_path: &str,
     url: &str,
     expected_sha256: Option<&str>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let dest = dest_path.trim();
     if dest.is_empty() || dest.chars().any(|c| c.is_control()) {
         return Err("chemin binaire distant invalide".to_string());
@@ -4144,7 +4147,7 @@ pub fn ssh_replace_binary_verified(
              {sha_check}\
              if (Test-Path $bin) {{ $old = $bin + '.old'; Remove-Item -Force $old -ErrorAction SilentlyContinue; Move-Item -Force $bin $old -ErrorAction SilentlyContinue }}; \
              Move-Item -Force $tmp $bin; \
-             Write-Output '__MCC_REPLACED__'",
+             Write-Output ('__MCC_REPLACED__' + $bin)",
             dest_q = ps_quote(dest)?,
             url_q = ps_quote(url)?,
         );
@@ -4153,10 +4156,10 @@ pub fn ssh_replace_binary_verified(
             ps_quote(&ps_script)?
         );
         let out = ssh_exec_target(target, &cmd, 30)?;
-        if out.contains("__MCC_REPLACED__") {
-            return Ok(());
-        }
-        return Err("remplacement du binaire Windows distant incomplet".to_string());
+        return out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("__MCC_REPLACED__").map(String::from))
+            .ok_or_else(|| "remplacement du binaire Windows distant incomplet".to_string());
     }
     if os_norm != "linux" && os_norm != "macos" {
         return Err(format!("OS distant non pris en charge : {os}"));
@@ -4178,23 +4181,34 @@ pub fn ssh_replace_binary_verified(
     let cmd = format!(
         "set -e; \
          BIN={dest_q}; \
-         TMP=\"${{BIN}}.tmp.$$\"; \
+         DIR=$(dirname \"$BIN\"); \
+         BASE=$(basename \"$BIN\"); \
+         TMP=\"/tmp/.mcc-upd-${{BASE}}.$$\"; \
          rm -f \"$TMP\"; \
          if command -v curl >/dev/null 2>&1; then curl -fsSL --proto =https --tlsv1.2 -m 120 -o \"$TMP\" {url_q}; \
          elif command -v wget >/dev/null 2>&1; then wget -q -T 120 -O \"$TMP\" {url_q}; \
          else echo 'curl ou wget requis' >&2; exit 1; fi; \
          {sha_block}\
          chmod 755 \"$TMP\"; \
-         if [ -f \"$BIN\" ]; then cp -f \"$BIN\" \"${{BIN}}.old\" 2>/dev/null || true; fi; \
-         mv -f \"$TMP\" \"$BIN\"; \
-         echo '__MCC_REPLACED__'"
+         EFF=\"$BIN\"; \
+         if [ -w \"$DIR\" ]; then \
+           if [ -f \"$BIN\" ]; then cp -f \"$BIN\" \"${{BIN}}.old\" 2>/dev/null || true; fi; \
+           mv -f \"$TMP\" \"$BIN\"; \
+         elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then \
+           if [ -f \"$BIN\" ]; then sudo -n cp -f \"$BIN\" \"${{BIN}}.old\" 2>/dev/null || true; fi; \
+           sudo -n mv -f \"$TMP\" \"$BIN\"; \
+         else \
+           mkdir -p \"$HOME/.local/bin\"; \
+           EFF=\"$HOME/.local/bin/$BASE\"; \
+           if [ -f \"$EFF\" ]; then cp -f \"$EFF\" \"${{EFF}}.old\" 2>/dev/null || true; fi; \
+           mv -f \"$TMP\" \"$EFF\"; \
+         fi; \
+         echo \"__MCC_REPLACED__$EFF\""
     );
     let out = ssh_exec_target(target, &cmd, 30)?;
-    if out.contains("__MCC_REPLACED__") {
-        Ok(())
-    } else {
-        Err("remplacement du binaire distant incomplet".to_string())
-    }
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("__MCC_REPLACED__").map(String::from))
+        .ok_or_else(|| "remplacement du binaire distant incomplet".to_string())
 }
 
 /// Lit l'état assaini du pair `mcp-control` distant via SSH :

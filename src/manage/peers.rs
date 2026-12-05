@@ -786,8 +786,16 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
                 // le label fabriqué « ip:port » ou égal à l'ancien nom annoncé suit le
                 // nouveau nom (ex. port réutilisé par un autre serveur MCP) ; un label
                 // saisi par l'utilisateur est conservé.
+                let stale_swarm_resident =
+                    existing.label.to_ascii_lowercase().starts_with("swarm-")
+                        && !existing
+                            .label
+                            .to_ascii_lowercase()
+                            .starts_with("swarm-control")
+                        && n.to_ascii_lowercase().starts_with("swarm-control");
                 let label_was_auto = existing.label.trim().is_empty()
                     || existing.label.contains(':')
+                    || stale_swarm_resident
                     || prev_sn
                         .as_deref()
                         .is_some_and(|old| existing.label.eq_ignore_ascii_case(old));
@@ -1273,18 +1281,21 @@ pub fn ssh_update_server_binary(
             "[ssh {ip_trim}] mise à jour in-place de {server_id} ({exe_path}) vers v{new_ver}…"
         ),
     );
-    if let Err(e) = probe::ssh_replace_binary_verified(
+    let effective_exe = match probe::ssh_replace_binary_verified(
         &target,
         &os,
         &exe_path,
         &asset.download_url,
         asset.sha256.as_deref(),
     ) {
-        return json!({
-            "ok": false,
-            "error": format!("remplacement du binaire sur {ip_trim}:{port} échoué : {e}")
-        });
-    }
+        Ok(p) => p,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": format!("remplacement du binaire sur {ip_trim}:{port} échoué : {e}")
+            });
+        }
+    };
 
     // Arrêter l'ancien PID, puis vérifier si un superviseur (ex. systemd) l'a déjà
     // relancé sur le même port avant de lancer manuellement le nouveau binaire.
@@ -1306,7 +1317,7 @@ pub fn ssh_update_server_binary(
         Some(*restarted_pid)
     } else {
         let cmd = StartCmd {
-            program: exe_path.clone(),
+            program: effective_exe.clone(),
             args: launch_args.clone(),
             workdir: launch_cwd.clone(),
             env: Vec::new(),
@@ -1316,7 +1327,7 @@ pub fn ssh_update_server_binary(
             Err(e) => {
                 return json!({
                     "ok": false,
-                    "error": format!("binaire mis à jour ({exe_path}) mais relance échouée : {e}")
+                    "error": format!("binaire mis à jour ({effective_exe}) mais relance échouée : {e}")
                 });
             }
         }
@@ -1327,9 +1338,9 @@ pub fn ssh_update_server_binary(
         if let Some(s) = servers.iter_mut().find(|s| s.id == server_id) {
             s.version = Some(new_ver.clone());
             s.pid = new_pid;
-            if s.start_cmd.is_none() {
+            if s.start_cmd.is_none() || effective_exe != exe_path {
                 s.start_cmd = Some(StartCmd {
-                    program: exe_path.clone(),
+                    program: effective_exe.clone(),
                     args: launch_args,
                     workdir: launch_cwd,
                     env: Vec::new(),
@@ -1341,7 +1352,9 @@ pub fn ssh_update_server_binary(
     add_log(
         state,
         "info",
-        &format!("[ssh {ip_trim}] {server_id} mis à jour in-place vers v{new_ver} ({exe_path})"),
+        &format!(
+            "[ssh {ip_trim}] {server_id} mis à jour in-place vers v{new_ver} ({effective_exe})"
+        ),
     );
     #[cfg(not(test))]
     cycle_via_pool(state, &[server_id.to_string()]);
@@ -1350,7 +1363,7 @@ pub fn ssh_update_server_binary(
         "id": server_id,
         "host": ip_trim,
         "version": new_ver,
-        "binary": exe_path,
+        "binary": effective_exe,
         "in_place": true,
     })
 }

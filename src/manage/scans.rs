@@ -421,8 +421,18 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                             srv.server_name = res.name.clone();
                             if srv.origin == Origin::Discovered {
                                 if let Some(ref new_sn) = res.name {
+                                    let stale_swarm_resident = srv
+                                        .label
+                                        .to_ascii_lowercase()
+                                        .starts_with("swarm-")
+                                        && !srv
+                                            .label
+                                            .to_ascii_lowercase()
+                                            .starts_with("swarm-control")
+                                        && new_sn.to_ascii_lowercase().starts_with("swarm-control");
                                     let label_was_auto = srv.label.trim().is_empty()
                                         || srv.label.contains(':')
+                                        || stale_swarm_resident
                                         || prev_sn
                                             .as_deref()
                                             .is_some_and(|old| srv.label.eq_ignore_ascii_case(old));
