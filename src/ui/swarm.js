@@ -1414,6 +1414,27 @@ function swarmAgyAuthLabel(mode) {
   return 'Non authentifi\u00e9';
 }
 
+const SWARM_HERMES_MODELS = ['glm-5.4', 'glm-5.4-flash', 'deepseek-flash', 'deepseek-reasoner', 'MiniMax-M4'];
+
+function swarmHermesModels() {
+  const seen = new Set();
+  const out = [];
+  const add = (id) => {
+    const m = String(id || '').trim();
+    if (!m || m.toLowerCase().startsWith('claude')) return;
+    if (!seen.has(m)) {
+      seen.add(m);
+      out.push(m);
+    }
+  };
+  SWARM_HERMES_MODELS.forEach(add);
+  const hm = swarmHarnessMetaFor('hermes');
+  if (hm && Array.isArray(hm.profiles)) {
+    hm.profiles.forEach(p => add(p && p.model));
+  }
+  return out;
+}
+
 const SWARM_AUTOCLAW_MODES = [
   ['yolo', 'yolo (autonome)'],
   ['build', 'build (\u00e9dition + commandes)'],
@@ -1507,7 +1528,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
   const acProfiles = swarmAutoclawProfiles();
   const acModels = swarmAutoclawModels();
   const modelPresets = defNewRunner === 'hermes'
-    ? ['glm-5.3', 'deepseek-chat', 'deepseek-reasoner', 'claude-sonnet-4-5'].map(id => ({id, label: ''}))
+    ? swarmHermesModels().map(id => ({id, label: ''}))
     : (defNewRunner === 'antigravity'
         ? agyModels.map(m => ({
             id: m.id,
@@ -2584,7 +2605,7 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     : (activeRunner === 'autoclaw'
         ? swarmAutoclawModels().map(m => m.id)
         : (activeRunner === 'hermes'
-            ? ['glm-5.3', 'deepseek-chat', 'deepseek-reasoner', 'claude-sonnet-4-5']
+            ? swarmHermesModels()
             : ['sonnet', 'opus', 'haiku']));
   const quickModelDatalist = `<datalist id="swQuickModelPresets">${quickModels.map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist>`;
   const agyQuickRow = activeRunner === 'antigravity'
@@ -2875,7 +2896,7 @@ function renderSwarmAgentWorkspace(opts) {
     : (activeRunner === 'autoclaw'
         ? swarmAutoclawModels().map(m => m.id)
         : (activeRunner === 'hermes'
-            ? ['glm-5.3', 'deepseek-chat', 'deepseek-reasoner', 'claude-sonnet-4-5']
+            ? swarmHermesModels()
             : ['sonnet', 'opus', 'haiku']));
 
   const runnerDesc = activeRunner === 'hermes'

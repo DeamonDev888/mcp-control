@@ -102,7 +102,7 @@ pub fn probe_hermes_meta() -> Value {
                     "is_default": true,
                     "path": "C:\\Users\\u\\.hermes",
                     "provider": "zai",
-                    "model": "glm-5.3",
+                    "model": "glm-5.4",
                     "base_url": "https://api.z.ai/api/paas/v4",
                     "env_keys": ["ZAI_API_KEY", "OPENROUTER_API_KEY"]
                 },
