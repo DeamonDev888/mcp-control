@@ -1,3 +1,9 @@
+## [0.8.34] — 2026-12-05
+
+### Machines SSH — Mise à jour in-place des binaires `root` (`/usr/local/bin`) et labels résidents
+- **Remplacement binaire SSH compatible `root` (`src/probe.rs`, `src/manage/peers.rs`)** : `ssh_replace_binary_verified()` télécharge désormais le binaire vérifié dans `/tmp` au lieu du dossier cible, puis le place directement si le dossier est inscriptible, sinon via `sudo -n` (ex. `/usr/local/bin/swarm-control` détenu par `root:root`), ou se replie proprement dans `$HOME/.local/bin/<nom>` en mettant à jour `start_cmd` avec le chemin effectif.
+- **Auto-réparation des labels `swarm-<résident>` figés (`src/manage/peers.rs`, `src/manage/scans.rs`)** : un serveur découvert dont le label est resté `swarm-<nom>` alors que `server_name` est `swarm-control-*` se renomme automatiquement dès la sonde suivante.
+
 ## [0.8.33] — 2026-12-05
 
 ### Essaim Swarm & UI — Correctifs création/gestion d'agent et console Windows
