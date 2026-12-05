@@ -1159,8 +1159,10 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         "announcements": announcements,
         "jobs": jobs::list_jobs(state),
         "mcp_targets": mcp_targets,
-        "antigravity": probe_antigravity_meta(),
-        "autoclaw": super::autoclaw::probe_meta(),
+        "antigravity": super::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
+        "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
+        "hermes": super::harnesses::probe_hermes_meta(),
+        "claude": super::harnesses::probe_claude_meta(),
     })
 }
 
@@ -1170,8 +1172,83 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
 
         "swarm_refresh_antigravity" => json!({
             "ok": true,
-            "antigravity": refresh_antigravity_meta(),
+            "antigravity": super::harnesses::attach_update_info("antigravity", refresh_antigravity_meta()),
         }),
+
+        "swarm_harness_action" => {
+            let op = req_str(req, "op").unwrap_or("refresh").to_ascii_lowercase();
+            let harness = req_str(req, "harness")
+                .unwrap_or("all")
+                .to_ascii_lowercase();
+            match op.as_str() {
+                "refresh" => {
+                    if harness == "all" || harness == "antigravity" {
+                        let _ = refresh_antigravity_meta();
+                    }
+                    super::harnesses::invalidate_cache(&harness);
+                    json!({
+                        "ok": true,
+                        "antigravity": super::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
+                        "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
+                        "hermes": super::harnesses::probe_hermes_meta(),
+                        "claude": super::harnesses::probe_claude_meta(),
+                    })
+                }
+                "check_update" => {
+                    let targets: Vec<&str> = if harness == "all" {
+                        vec!["autoclaw", "hermes", "antigravity", "claude"]
+                    } else {
+                        vec![harness.as_str()]
+                    };
+                    let mut results = Map::new();
+                    for h in targets {
+                        let meta = match h {
+                            "autoclaw" => super::autoclaw::probe_meta(),
+                            "hermes" => super::harnesses::probe_hermes_meta(),
+                            "antigravity" => probe_antigravity_meta(),
+                            "claude" => super::harnesses::probe_claude_meta(),
+                            _ => continue,
+                        };
+                        let cur = meta.get("version").and_then(Value::as_str);
+                        results.insert(h.into(), super::harnesses::check_harness_update(h, cur));
+                    }
+                    json!({
+                        "ok": true,
+                        "results": results,
+                        "antigravity": super::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
+                        "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
+                        "hermes": super::harnesses::probe_hermes_meta(),
+                        "claude": super::harnesses::probe_claude_meta(),
+                    })
+                }
+                "update" => {
+                    manage::add_log(
+                        state,
+                        "info",
+                        &format!("[swarm] mise à jour du harnais {harness}"),
+                    );
+                    match super::harnesses::run_harness_update(&harness) {
+                        Ok(data) => {
+                            if harness == "antigravity" {
+                                let _ = refresh_antigravity_meta();
+                            }
+                            json!({
+                                "ok": true,
+                                "data": data,
+                                "antigravity": super::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
+                                "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
+                                "hermes": super::harnesses::probe_hermes_meta(),
+                                "claude": super::harnesses::probe_claude_meta(),
+                            })
+                        }
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
+                other => {
+                    json!({"ok": false, "error": format!("op inconnue '{other}' (refresh | check_update | update)")})
+                }
+            }
+        }
 
         "swarm_create_agent" => {
             let Some(inst) = req_str(req, "instance_id") else {
@@ -3044,6 +3121,33 @@ mod tests {
             .contains("instance_id"));
 
         assert!(crate::auth::ADMIN_ACTIONS.contains(&"swarm_autoclaw"));
+        assert!(crate::auth::ADMIN_ACTIONS.contains(&"swarm_harness_action"));
+
+        assert_eq!(ov["hermes"]["installed"], true);
+        assert!(ov["hermes"]["profiles"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2));
+        assert_eq!(ov["claude"]["installed"], true);
+        assert_eq!(ov["claude"]["auth_mode"], "both");
+
+        let chk = handle_swarm_action(
+            &state,
+            "swarm_harness_action",
+            &json!({"op": "check_update", "harness": "all"}),
+        )
+        .expect("action swarm_harness_action gérée");
+        assert_eq!(chk["ok"], true);
+        assert_eq!(chk["results"]["claude"]["update_available"], true);
+        assert_eq!(chk["results"]["hermes"]["update_available"], true);
+
+        let upd = handle_swarm_action(
+            &state,
+            "swarm_harness_action",
+            &json!({"op": "update", "harness": "claude"}),
+        )
+        .expect("action swarm_harness_action gérée");
+        assert_eq!(upd["ok"], true);
+        assert_eq!(upd["data"]["updated"], true);
     }
 }
 
