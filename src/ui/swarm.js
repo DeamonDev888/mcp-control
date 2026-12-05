@@ -1799,12 +1799,16 @@ function renderSwarmAgentsTab(insts, agents) {
   }
 
   const upInsts = insts.filter(i => i.state === 'UP');
-  const instOpts = insts.map(i =>
-    `<option value="${esc(i.id)}"${swarmSelectedInst === i.id ? ' selected' : ''}>${esc(i.label)} (${esc(i.state)})</option>`
-  ).join('');
+  const instOpts = `<option value=""${!swarmSelectedInst ? ' selected' : ''}>Toutes instances (${esc(String(agents.length))})</option>`
+    + insts.map(i =>
+      `<option value="${esc(i.id)}"${swarmSelectedInst === i.id ? ' selected' : ''}>${esc(i.label)} (${esc(i.state)} &middot; ${esc(String((i.agents || []).length))})</option>`
+    ).join('');
 
-  const filtered = agents.filter(a => {
-    if (swarmSelectedInst && insts.length > 1 && a._instanceId !== swarmSelectedInst) return false;
+  const instAgents = (swarmSelectedInst && insts.length > 1)
+    ? agents.filter(a => a._instanceId === swarmSelectedInst)
+    : agents;
+
+  const filtered = instAgents.filter(a => {
     if (swarmFilterRunner !== 'all' && (a.runner || '') !== swarmFilterRunner) return false;
     if (swarmFilterState === 'resident' && !a.resident) return false;
     if (swarmFilterState === 'running' && !a.running) return false;
@@ -1817,8 +1821,11 @@ function renderSwarmAgentsTab(insts, agents) {
   });
 
   const activeUpInst = upInsts.find(i => i.id === swarmSelectedInst) || upInsts[0] || null;
+  const studioAgents = activeUpInst
+    ? agents.filter(a => a._instanceId === activeUpInst.id)
+    : instAgents;
   const studioOpen = swarmCreateOpen || (upInsts.length > 0 && agents.length === 0);
-  const createHtml = studioOpen ? renderSwarmCreateStudio(activeUpInst, upInsts, agents) : '';
+  const createHtml = studioOpen ? renderSwarmCreateStudio(activeUpInst, upInsts, studioAgents) : '';
 
   let cardsHtml = '';
   const hasActiveFilter = swarmFilterRunner !== 'all' || swarmFilterState !== 'all' || Boolean(swarmSearch.trim());
@@ -1892,8 +1899,10 @@ function renderSwarmAgentsTab(insts, agents) {
   }
 
   const countText = hasActiveFilter
-    ? `${filtered.length} / ${agents.length}`
-    : `${agents.length} agent${agents.length > 1 ? 's' : ''}`;
+    ? `${filtered.length} / ${instAgents.length}`
+    : (instAgents.length !== agents.length
+        ? `${filtered.length} / ${agents.length} agents`
+        : `${filtered.length} agent${filtered.length > 1 ? 's' : ''}`);
 
   return `${createHtml}
     <div class="sw-filter-bar">
