@@ -180,7 +180,7 @@ function swarmTypingInView() {
   if (el.id.startsWith('swMem') || el.id.startsWith('swQuick') || el.id.startsWith('swBr')
     || el.id.startsWith('swTok') || el.id.startsWith('swComp') || el.id.startsWith('swHermes')
     || el.id.startsWith('swMcp') || el.id.startsWith('swSkill') || el.id.startsWith('swPrompt')
-    || el.id.startsWith('swAc')) {
+    || el.id.startsWith('swAc') || el.id.startsWith('swNewAgy')) {
     return true;
   }
   return [
@@ -1354,19 +1354,41 @@ function renderClassSelect(agentName, serverId, curCls) {
   return `<select class="sw-cls-sel" aria-label="Classe de ${esc(agentName || serverId)}" data-act="swarm-set-cls" data-agent="${esc(agentName || '')}" data-id="${esc(serverId || '')}" title="Changer la classe / le logo officiel de cet agent">${opts}</select>`;
 }
 
+const SWARM_AGY_EFFORTS = [
+  ['low', 'low (rapide / \u00e9co cr\u00e9dits)'],
+  ['medium', 'medium (\u00e9quilibr\u00e9)'],
+  ['high', 'high (approfondi)'],
+  ['xhigh', 'xhigh (tr\u00e8s approfondi)'],
+  ['max', 'max (maximum)'],
+];
+
+const SWARM_AGY_MODES = [
+  ['auto', 'auto (autonome)'],
+  ['accept-edits', 'accept-edits (\u00e9ditions auto)'],
+  ['plan', 'plan (lecture seule)'],
+];
+
 const SWARM_AGY_FALLBACK_MODELS = [
-  {id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)', tier: 'eco'},
-  {id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)', tier: 'eco'},
-  {id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', tier: 'eco'},
-  {id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)', tier: 'eco'},
   {id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)', tier: 'balanced'},
   {id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', tier: 'high'},
   {id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)', tier: 'high'},
+  {id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)', tier: 'eco'},
+  {id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)', tier: 'eco'},
+  {id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)', tier: 'eco'},
+  {id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', tier: 'eco'},
+  {id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', tier: 'eco'},
   {id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', tier: 'balanced'},
   {id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', tier: 'high'},
-  {id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)', tier: 'balanced'},
-  {id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)', tier: 'high'},
+  {id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', tier: 'high'},
   {id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', tier: 'orchestrator'},
+  {id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', tier: 'orchestrator'},
+  {id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', tier: 'orchestrator'},
+  {id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)', tier: 'eco'},
+  {id: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)', tier: 'balanced'},
+  {id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)', tier: 'high'},
+  {id: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)', tier: 'eco'},
+  {id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)', tier: 'high'},
+  {id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', tier: 'high'},
 ];
 
 function swarmAntigravityModels() {
@@ -1585,25 +1607,56 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
     <div class="sw-agy-banner-l">
       <span class="tag ${agyMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(swarmAgyAuthLabel(agyMeta.auth_mode))}</span>
       ${agyMeta.version ? `<span class="d-meta-pill">agy v${esc(agyMeta.version)}</span>` : ''}
-      <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le(s) &amp; paliers cr&eacute;dits</span>
+      <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le(s)${agyMeta.models_live ? ' (live)' : (agyMeta.probing ? ' (sync\u2026)' : '')}</span>
       ${(agyMeta.global_skills && agyMeta.global_skills.length) ? `<span class="d-meta-pill" title="${esc(agyMeta.global_skills.join(', '))}">${esc(String(agyMeta.global_skills.length))} skill(s) globaux</span>` : ''}
+      <button type="button" data-act="swarm-agy-refresh">Actualiser mod&egrave;les</button>
     </div>
-    <span class="sw-lbl-hint">Cr&eacute;dits &amp; mod&egrave;le : utilisez un palier <code>-low</code> / <code>carbon</code> pour &eacute;conomiser les cr&eacute;dits IA</span>
+    <span class="sw-lbl-hint">Mod&egrave;les &amp; cr&eacute;dits : <code>gemini-4-neon-medium</code> (&eacute;quilibr&eacute;), <code>-low</code> / <code>carbon</code> (&eacute;co), <code>orchestrator</code> / <code>claude-5.5</code></span>
   </div>` : '';
 
   const agyExtraFieldsHtml = defNewRunner === 'antigravity' ? `<div class="sw-field">
             <label for="swNewAgyEffort"><span>Effort de raisonnement (cr&eacute;dits)</span><span class="sw-lbl-hint">--effort</span></label>
             <select id="swNewAgyEffort">
               <option value="">D&eacute;faut du mod&egrave;le</option>
-              <option value="low">low (rapide / &eacute;co cr&eacute;dits)</option>
-              <option value="medium">medium (&eacute;quilibr&eacute;)</option>
-              <option value="high">high (approfondi)</option>
-              <option value="xhigh">xhigh (maximum)</option>
+              ${SWARM_AGY_EFFORTS.map(([id, lbl]) => `<option value="${esc(id)}">${esc(lbl)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="sw-field">
+            <label for="swNewAgyMode"><span>Mode d'ex&eacute;cution</span><span class="sw-lbl-hint">--mode</span></label>
+            <select id="swNewAgyMode">
+              <option value="">D&eacute;faut CLI</option>
+              ${SWARM_AGY_MODES.map(([id, lbl]) => `<option value="${esc(id)}">${esc(lbl)}</option>`).join('')}
             </select>
           </div>
           <div class="sw-field">
             <label for="swNewAgyAccount"><span>Profil / Compte (<code>AGY_ACCOUNT</code>)</span><span class="sw-lbl-hint">optionnel</span></label>
             <input id="swNewAgyAccount" placeholder="compte d\u00e9faut (ou nom de profil)" autocomplete="off">
+          </div>
+          <div class="sw-field">
+            <label for="swNewAgyProject"><span>Projet Antigravity</span><span class="sw-lbl-hint">--project</span></label>
+            <input id="swNewAgyProject" placeholder="ID ou nom de projet (opt.)" autocomplete="off">
+          </div>
+          <div class="sw-field">
+            <label for="swNewAgyAgent"><span>Agent natif agy</span><span class="sw-lbl-hint">--agent</span></label>
+            <input id="swNewAgyAgent" placeholder="d\u00e9finition agy agents (opt.)" autocomplete="off">
+          </div>
+          <div class="sw-field">
+            <label for="swNewAgyPrintTimeout"><span>D&eacute;lai par tour</span><span class="sw-lbl-hint">--print-timeout</span></label>
+            <input id="swNewAgyPrintTimeout" placeholder="ex. 5m, 120s (0 = illimit\u00e9)" autocomplete="off">
+          </div>
+          <div class="sw-field">
+            <label for="swNewAgyAddDirs"><span>Dossiers suppl&eacute;mentaires</span><span class="sw-lbl-hint">--add-dir (virgules)</span></label>
+            <input id="swNewAgyAddDirs" placeholder="ex. ../docs, ../shared (opt.)" autocomplete="off">
+          </div>
+          <div class="sw-field sw-agy-flags-wrap">
+            <label><span>Drapeaux CLI Antigravity</span><span class="sw-lbl-hint">agy 1.5+</span></label>
+            <div class="sw-agy-flags">
+              <label class="sw-agy-chk" for="swNewAgySkipPerms"><input type="checkbox" id="swNewAgySkipPerms" checked><span>Auto-approuver outils (<code>--dangerously-skip-permissions</code>)</span></label>
+              <label class="sw-agy-chk" for="swNewAgySandbox"><input type="checkbox" id="swNewAgySandbox"><span>Sandbox terminal (<code>--sandbox</code>)</span></label>
+              <label class="sw-agy-chk" for="swNewAgyDisableSlash"><input type="checkbox" id="swNewAgyDisableSlash"><span>D&eacute;sactiver slash/skills (<code>--disable-slash-commands</code>)</span></label>
+              <label class="sw-agy-chk" for="swNewAgyRemoteAgent"><input type="checkbox" id="swNewAgyRemoteAgent"><span>Agent distant (<code>--remote-agent</code>)</span></label>
+              <label class="sw-agy-chk" for="swNewAgyRemoteControl"><input type="checkbox" id="swNewAgyRemoteControl"><span>Remote control (<code>--remote-control</code>)</span></label>
+            </div>
           </div>` : '';
 
   const acBannerHtml = defNewRunner === 'autoclaw' ? `<div class="sw-ac-banner">
@@ -2282,7 +2335,17 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
   let envKeys = [];
   let schedule = null;
   let agyEffort = '';
+  let agyMode = '';
   let agyAccount = '';
+  let agyAgent = '';
+  let agyProject = '';
+  let agyPrintTimeout = '';
+  let agyAddDirs = '';
+  let agySandbox = false;
+  let agySkipPermissions = true;
+  let agyDisableSlash = false;
+  let agyRemoteAgent = false;
+  let agyRemoteControl = false;
   let acMode = '';
 
   if (runner === 'hermes') {
@@ -2319,7 +2382,26 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
     thinkingBudget = String(env.MAX_THINKING_TOKENS || '');
     contextLength = String((parsed && (parsed.contextLength || parsed.context_length)) || '');
     agyEffort = String((parsed && parsed.effort) || env.AGY_EFFORT || '');
+    agyMode = String((parsed && parsed.mode) || env.AGY_MODE || '');
     agyAccount = String((parsed && parsed.account) || env.AGY_ACCOUNT || '');
+    agyAgent = String((parsed && parsed.agyAgent) || env.AGY_AGENT || '');
+    agyProject = String((parsed && parsed.project) || env.AGY_PROJECT || '');
+    agyPrintTimeout = String((parsed && parsed.printTimeout) || env.AGY_PRINT_TIMEOUT || '');
+    agyAddDirs = Array.isArray(parsed && parsed.addDirs)
+      ? parsed.addDirs.join(', ')
+      : String(env.AGY_ADD_DIRS || '');
+    const agyBool = (topVal, envVal, defVal) => {
+      if (typeof topVal === 'boolean') return topVal;
+      const s = String(envVal ?? '').trim().toLowerCase();
+      if (s === '1' || s === 'true' || s === 'yes' || s === 'on') return true;
+      if (s === '0' || s === 'false' || s === 'no' || s === 'off') return false;
+      return defVal;
+    };
+    agySandbox = agyBool(parsed && parsed.sandbox, env.AGY_SANDBOX, false);
+    agySkipPermissions = agyBool(parsed && parsed.skipPermissions, env.AGY_SKIP_PERMISSIONS, true);
+    agyDisableSlash = agyBool(parsed && parsed.disableSlashCommands, env.AGY_DISABLE_SLASH_COMMANDS, false);
+    agyRemoteAgent = agyBool(parsed && parsed.remoteAgent, env.AGY_REMOTE_AGENT, false);
+    agyRemoteControl = agyBool(parsed && parsed.remoteControl, env.AGY_REMOTE_CONTROL, false);
     acMode = String((parsed && parsed.mode) || '');
     schedule = parsed && typeof parsed.schedule === 'object' ? parsed.schedule : null;
     if (runner === 'claude') {
@@ -2362,7 +2444,17 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
     provider,
     baseUrl,
     agyEffort,
+    agyMode,
     agyAccount,
+    agyAgent,
+    agyProject,
+    agyPrintTimeout,
+    agyAddDirs,
+    agySandbox,
+    agySkipPermissions,
+    agyDisableSlash,
+    agyRemoteAgent,
+    agyRemoteControl,
     acMode,
     promptText,
     skillText,
@@ -2466,6 +2558,7 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     : ((parsed && parsed.env && parsed.env.ANTHROPIC_MODEL) || (parsed && parsed.model) || fallbackModel || '');
   const sched = parsed && typeof parsed.schedule === 'object' ? parsed.schedule : null;
   const curEffort = (parsed && (parsed.effort || (parsed.env && parsed.env.AGY_EFFORT))) || '';
+  const curMode = (parsed && (parsed.mode || (parsed.env && parsed.env.AGY_MODE))) || '';
   const curAccount = (parsed && (parsed.account || (parsed.env && parsed.env.AGY_ACCOUNT))) || '';
   const curAcMode = (parsed && parsed.mode) || 'yolo';
   const acProf = activeRunner === 'autoclaw' ? swarmAutoclawProfileFor(swarmCfgAgent) : null;
@@ -2483,6 +2576,10 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
         <select id="swQuickAgyEffort" aria-label="Effort Antigravity">
           <option value=""${!curEffort ? ' selected' : ''}>Effort : d&eacute;faut</option>
           ${['low', 'medium', 'high', 'xhigh', 'max'].map(lv => `<option value="${lv}"${curEffort === lv ? ' selected' : ''}>effort : ${lv}</option>`).join('')}
+        </select>
+        <select id="swQuickAgyMode" aria-label="Mode Antigravity">
+          <option value=""${!curMode ? ' selected' : ''}>Mode : d&eacute;faut</option>
+          ${SWARM_AGY_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${curMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
         </select>
         <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(curAccount)}">
         <button type="button" data-act="swarm-cfg-set-agy-profile">Appliquer profil agy</button>
@@ -2774,7 +2871,7 @@ function renderSwarmAgentWorkspace(opts) {
             : 'Harnais Claude Code (prompt.md, settings.json, .mcp.json, skill.md)'));
 
   // --- Onglet Moteur & Budget (Harnais, Modèle, Tokens, Compression, ENV) ---
-  const modelPresetsHtml = quickModels.slice(0, 6).map(m =>
+  const modelPresetsHtml = quickModels.slice(0, activeRunner === 'antigravity' ? 8 : 6).map(m =>
     `<button type="button" class="sw-preset-chip ${model.model === m ? 'is-sel' : ''}" data-act="swarm-preset-model" data-model="${esc(m)}">${esc(m)}</button>`
   ).join('');
 
@@ -2791,13 +2888,32 @@ function renderSwarmAgentWorkspace(opts) {
     <div><button type="button" data-act="swarm-cfg-set-provider" ${isGlobalRo ? 'disabled' : ''}>Enregistrer fournisseur</button></div>` : '';
 
   const agyQuickRow = activeRunner === 'antigravity'
-    ? `<div class="sw-quick-agy">
-        <select id="swQuickAgyEffort" aria-label="Effort Antigravity">
-          <option value=""${!model.agyEffort ? ' selected' : ''}>Effort : d&eacute;faut</option>
-          ${['low', 'medium', 'high', 'xhigh', 'max'].map(lv => `<option value="${lv}"${model.agyEffort === lv ? ' selected' : ''}>effort : ${lv}</option>`).join('')}
-        </select>
-        <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(model.agyAccount)}">
-        <button type="button" data-act="swarm-cfg-set-agy-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil agy</button>
+    ? `<div class="sw-quick-agy-wrap">
+        <div class="sw-quick-agy">
+          <select id="swQuickAgyEffort" aria-label="Effort Antigravity">
+            <option value=""${!model.agyEffort ? ' selected' : ''}>Effort : d&eacute;faut</option>
+            ${['low', 'medium', 'high', 'xhigh', 'max'].map(lv => `<option value="${lv}"${model.agyEffort === lv ? ' selected' : ''}>effort : ${lv}</option>`).join('')}
+          </select>
+          <select id="swQuickAgyMode" aria-label="Mode Antigravity">
+            <option value=""${!model.agyMode ? ' selected' : ''}>Mode : d&eacute;faut</option>
+            ${SWARM_AGY_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${model.agyMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
+          </select>
+          <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(model.agyAccount)}">
+          <button type="button" data-act="swarm-cfg-set-agy-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil agy</button>
+        </div>
+        <div class="sw-quick-agy-adv">
+          <input id="swQuickAgyProject" placeholder="Projet (--project)" value="${esc(model.agyProject)}">
+          <input id="swQuickAgyAgent" placeholder="Agent natif (--agent)" value="${esc(model.agyAgent)}">
+          <input id="swQuickAgyPrintTimeout" placeholder="Timeout tour (--print-timeout)" value="${esc(model.agyPrintTimeout)}">
+          <input id="swQuickAgyAddDirs" placeholder="Dossiers (--add-dir, virgules)" value="${esc(model.agyAddDirs)}">
+        </div>
+        <div class="sw-agy-flags">
+          <label class="sw-agy-chk" for="swQuickAgySkipPerms"><input type="checkbox" id="swQuickAgySkipPerms"${model.agySkipPermissions ? ' checked' : ''}><span>Auto-approuver (<code>--dangerously-skip-permissions</code>)</span></label>
+          <label class="sw-agy-chk" for="swQuickAgySandbox"><input type="checkbox" id="swQuickAgySandbox"${model.agySandbox ? ' checked' : ''}><span>Sandbox (<code>--sandbox</code>)</span></label>
+          <label class="sw-agy-chk" for="swQuickAgyDisableSlash"><input type="checkbox" id="swQuickAgyDisableSlash"${model.agyDisableSlash ? ' checked' : ''}><span>Sans slash/skills (<code>--disable-slash-commands</code>)</span></label>
+          <label class="sw-agy-chk" for="swQuickAgyRemoteAgent"><input type="checkbox" id="swQuickAgyRemoteAgent"${model.agyRemoteAgent ? ' checked' : ''}><span>Agent distant (<code>--remote-agent</code>)</span></label>
+          <label class="sw-agy-chk" for="swQuickAgyRemoteControl"><input type="checkbox" id="swQuickAgyRemoteControl"${model.agyRemoteControl ? ' checked' : ''}><span>Remote control (<code>--remote-control</code>)</span></label>
+        </div>
       </div>`
     : '';
   const acCurMode = model.acMode || 'yolo';
@@ -3706,7 +3822,18 @@ async function swarmCreateSubmit() {
   const prompt = (document.getElementById('swNewPrompt')?.value || '').trim();
   const skill = (document.getElementById('swNewSkill')?.value || '').trim();
   const agyEffort = (document.getElementById('swNewAgyEffort')?.value || '').trim();
+  const agyMode = (document.getElementById('swNewAgyMode')?.value || '').trim();
   const agyAccount = (document.getElementById('swNewAgyAccount')?.value || '').trim();
+  const agyProject = (document.getElementById('swNewAgyProject')?.value || '').trim();
+  const agyAgent = (document.getElementById('swNewAgyAgent')?.value || '').trim();
+  const agyPrintTimeout = (document.getElementById('swNewAgyPrintTimeout')?.value || '').trim();
+  const agyAddDirs = (document.getElementById('swNewAgyAddDirs')?.value || '').trim();
+  const agySkipPermsEl = document.getElementById('swNewAgySkipPerms');
+  const agySkipPermissions = agySkipPermsEl ? !!agySkipPermsEl.checked : true;
+  const agySandbox = !!document.getElementById('swNewAgySandbox')?.checked;
+  const agyDisableSlash = !!document.getElementById('swNewAgyDisableSlash')?.checked;
+  const agyRemoteAgent = !!document.getElementById('swNewAgyRemoteAgent')?.checked;
+  const agyRemoteControl = !!document.getElementById('swNewAgyRemoteControl')?.checked;
   const acMode = (document.getElementById('swNewAcMode')?.value || '').trim();
   const resident = !!document.getElementById('swNewResident')?.checked;
   const executable = !!document.getElementById('swNewExe')?.checked;
@@ -3727,7 +3854,17 @@ async function swarmCreateSubmit() {
   if (model) payload.model = model;
   if (runner === 'antigravity') {
     if (agyEffort) payload.agyEffort = agyEffort;
+    if (agyMode) payload.agyMode = agyMode;
     if (agyAccount) payload.agyAccount = agyAccount;
+    if (agyProject) payload.agyProject = agyProject;
+    if (agyAgent) payload.agyAgent = agyAgent;
+    if (agyPrintTimeout) payload.agyPrintTimeout = agyPrintTimeout;
+    if (agyAddDirs) payload.agyAddDirs = agyAddDirs;
+    if (!agySkipPermissions) payload.agySkipPermissions = false;
+    if (agySandbox) payload.agySandbox = true;
+    if (agyDisableSlash) payload.agyDisableSlash = true;
+    if (agyRemoteAgent) payload.agyRemoteAgent = true;
+    if (agyRemoteControl) payload.agyRemoteControl = true;
   }
   if (runner === 'autoclaw' && acMode) {
     payload.autoclawMode = acMode;
@@ -4132,12 +4269,46 @@ async function swarmCfgSetAgyProfile() {
   if (!swarmCfgAgent || !swarmSelectedInst) return;
   const runner = swarmActiveCfgRunner();
   const effort = (document.getElementById('swQuickAgyEffort')?.value || '').trim();
+  const mode = (document.getElementById('swQuickAgyMode')?.value || '').trim();
   const account = (document.getElementById('swQuickAgyAccount')?.value || '').trim();
-  const env = {AGY_EFFORT: effort, AGY_ACCOUNT: account};
+  const env = {AGY_EFFORT: effort, AGY_MODE: mode, AGY_ACCOUNT: account};
+  const projEl = document.getElementById('swQuickAgyProject');
+  if (projEl) env.AGY_PROJECT = projEl.value.trim();
+  const agEl = document.getElementById('swQuickAgyAgent');
+  if (agEl) env.AGY_AGENT = agEl.value.trim();
+  const ptEl = document.getElementById('swQuickAgyPrintTimeout');
+  if (ptEl) env.AGY_PRINT_TIMEOUT = ptEl.value.trim();
+  const dirsEl = document.getElementById('swQuickAgyAddDirs');
+  if (dirsEl) env.AGY_ADD_DIRS = dirsEl.value.trim();
+  const skipEl = document.getElementById('swQuickAgySkipPerms');
+  if (skipEl) env.AGY_SKIP_PERMISSIONS = skipEl.checked ? '1' : '0';
+  const sbEl = document.getElementById('swQuickAgySandbox');
+  if (sbEl) env.AGY_SANDBOX = sbEl.checked ? '1' : '';
+  const dsEl = document.getElementById('swQuickAgyDisableSlash');
+  if (dsEl) env.AGY_DISABLE_SLASH_COMMANDS = dsEl.checked ? '1' : '';
+  const raEl = document.getElementById('swQuickAgyRemoteAgent');
+  if (raEl) env.AGY_REMOTE_AGENT = raEl.checked ? '1' : '';
+  const rcEl = document.getElementById('swQuickAgyRemoteControl');
+  if (rcEl) env.AGY_REMOTE_CONTROL = rcEl.checked ? '1' : '';
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, env});
   if (j && j.ok) {
-    toast('Profil Antigravity (effort / compte) mis \u00e0 jour', 'ok', 2400);
+    toast('Profil Antigravity mis \u00e0 jour', 'ok', 2400);
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm');
+  }
+}
+
+async function swarmAgyRefresh() {
+  const j = await postAction({action: 'swarm_refresh_antigravity'});
+  if (j && j.ok && j.antigravity) {
+    if (swarmData) swarmData.antigravity = j.antigravity;
+    renderSwarmView();
+    if (j.antigravity.probing) {
+      toast('Synchronisation des mod\u00e8les agy en cours\u2026', 'info', 2500);
+      setTimeout(() => { swarmRefresh(false); }, 6000);
+      setTimeout(() => { swarmRefresh(false); }, 18000);
+    } else {
+      toast(`${(j.antigravity.models || []).length} mod\u00e8le(s) Antigravity charg\u00e9s`, 'ok', 2200);
+    }
   }
 }
 

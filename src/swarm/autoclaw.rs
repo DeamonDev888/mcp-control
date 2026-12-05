@@ -102,11 +102,10 @@ fn build_meta() -> Value {
     let version = bin
         .as_deref()
         .and_then(|b| b.parent())
-        .map(|dir| std::fs::read_to_string(dir.join("version")).ok())
-        .flatten()
+        .and_then(|dir| std::fs::read_to_string(dir.join("version")).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let engine = bin.as_deref().map(|b| engine_path(b));
+    let engine = bin.as_deref().map(engine_path);
     let engine_installed = engine.as_deref().is_some_and(|e| e.is_file());
     let root = profiles_root();
     let running = scan_running_dirs();

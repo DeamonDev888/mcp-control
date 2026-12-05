@@ -142,20 +142,26 @@ fn agy_model_tier(id: &str) -> &'static str {
 
 fn antigravity_fallback_models() -> Vec<Value> {
     [
-        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
-        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
-        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
-        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
         ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
         ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
         ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
         ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
         ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
         ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
         ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
-        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
-        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
         ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+        ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
+        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
     ]
     .into_iter()
     .map(|(id, label)| json!({"id": id, "label": label, "tier": agy_model_tier(id)}))
@@ -166,12 +172,18 @@ fn antigravity_fallback_models() -> Vec<Value> {
 fn probe_antigravity_meta() -> Value {
     json!({
         "installed": true,
-        "version": "1.5.18",
+        "version": "1.5.24",
         "auth_mode": "google_account",
         "models": antigravity_fallback_models(),
         "models_live": false,
+        "probing": false,
         "global_skills": [],
     })
+}
+
+#[cfg(test)]
+fn refresh_antigravity_meta() -> Value {
+    probe_antigravity_meta()
 }
 
 #[cfg(not(test))]
@@ -340,44 +352,91 @@ fn parse_agy_models(raw: &str) -> Vec<Value> {
 }
 
 #[cfg(not(test))]
+fn agy_probing_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &FLAG
+}
+
+#[cfg(not(test))]
+fn spawn_agy_meta_refresh(bin: PathBuf) {
+    use std::sync::atomic::Ordering;
+    if agy_probing_flag()
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let version = run_agy_short(&bin, &["--version"], 15_000)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let live_models = run_agy_short(&bin, &["models"], 35_000)
+            .map(|s| parse_agy_models(&s))
+            .unwrap_or_default();
+        let models_live = !live_models.is_empty();
+        let models = if models_live {
+            live_models
+        } else {
+            antigravity_fallback_models()
+        };
+        let meta = json!({
+            "installed": true,
+            "version": version,
+            "auth_mode": detect_agy_auth_mode(),
+            "models": models,
+            "models_live": models_live,
+            "probing": false,
+            "global_skills": list_global_agy_skills(),
+        });
+        if let Ok(mut cache) = antigravity_meta_cache().lock() {
+            *cache = Some((Instant::now(), meta));
+        }
+        agy_probing_flag().store(false, Ordering::SeqCst);
+    });
+}
+
+#[cfg(not(test))]
 fn probe_antigravity_meta() -> Value {
-    if let Ok(cache) = antigravity_meta_cache().lock() {
+    let stale_cached = if let Ok(cache) = antigravity_meta_cache().lock() {
         if let Some((ts, ref val)) = *cache {
             if ts.elapsed() < ANTIGRAVITY_CACHE_TTL {
                 return val.clone();
             }
+            Some(val.clone())
+        } else {
+            None
         }
-    }
+    } else {
+        None
+    };
     let bin = find_agy_binary();
     let installed = bin.is_some();
-    let version = bin
-        .as_deref()
-        .and_then(|b| run_agy_short(b, &["--version"], 4_000))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let live_models = bin
-        .as_deref()
-        .and_then(|b| run_agy_short(b, &["models"], 5_000))
-        .map(|s| parse_agy_models(&s))
-        .unwrap_or_default();
-    let models_live = !live_models.is_empty();
-    let models = if models_live {
-        live_models
-    } else {
-        antigravity_fallback_models()
-    };
-    let meta = json!({
-        "installed": installed,
-        "version": version,
-        "auth_mode": detect_agy_auth_mode(),
-        "models": models,
-        "models_live": models_live,
-        "global_skills": list_global_agy_skills(),
-    });
-    if let Ok(mut cache) = antigravity_meta_cache().lock() {
-        *cache = Some((Instant::now(), meta.clone()));
+    if let Some(b) = bin {
+        spawn_agy_meta_refresh(b);
     }
-    meta
+    if let Some(mut prev) = stale_cached {
+        if let Some(obj) = prev.as_object_mut() {
+            obj.insert("probing".into(), json!(installed));
+        }
+        return prev;
+    }
+    json!({
+        "installed": installed,
+        "version": Value::Null,
+        "auth_mode": detect_agy_auth_mode(),
+        "models": antigravity_fallback_models(),
+        "models_live": false,
+        "probing": installed,
+        "global_skills": list_global_agy_skills(),
+    })
+}
+
+#[cfg(not(test))]
+fn refresh_antigravity_meta() -> Value {
+    if let Ok(mut cache) = antigravity_meta_cache().lock() {
+        *cache = None;
+    }
+    probe_antigravity_meta()
 }
 
 fn invalidate_templates_cache(inst_id: &str) {
@@ -1108,6 +1167,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
     let out = match action {
         "swarm_overview" => build_overview(state),
 
+        "swarm_refresh_antigravity" => json!({
+            "ok": true,
+            "antigravity": refresh_antigravity_meta(),
+        }),
+
         "swarm_create_agent" => {
             let Some(inst) = req_str(req, "instance_id") else {
                 return Some(json!({"ok": false, "error": "instance_id manquant"}));
@@ -1192,14 +1256,34 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     }
                     if runner_str == Some("antigravity") {
                         let mut agy_env = Map::new();
-                        if let Some(eff) = req_str(req, "agyEffort") {
-                            agy_env.insert("AGY_EFFORT".into(), json!(eff));
+                        for (req_k, env_k) in [
+                            ("agyEffort", "AGY_EFFORT"),
+                            ("agyMode", "AGY_MODE"),
+                            ("agyAccount", "AGY_ACCOUNT"),
+                            ("agyAgent", "AGY_AGENT"),
+                            ("agyProject", "AGY_PROJECT"),
+                            ("agyPrintTimeout", "AGY_PRINT_TIMEOUT"),
+                            ("agyJsonSchema", "AGY_JSON_SCHEMA"),
+                            ("agyAddDirs", "AGY_ADD_DIRS"),
+                        ] {
+                            if let Some(v) = req_str(req, req_k) {
+                                agy_env.insert(env_k.into(), json!(v));
+                            }
                         }
-                        if let Some(mode) = req_str(req, "agyMode") {
-                            agy_env.insert("AGY_MODE".into(), json!(mode));
+                        if req.get("agySandbox").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_SANDBOX".into(), json!("1"));
                         }
-                        if let Some(acc) = req_str(req, "agyAccount") {
-                            agy_env.insert("AGY_ACCOUNT".into(), json!(acc));
+                        if req.get("agySkipPermissions").and_then(Value::as_bool) == Some(false) {
+                            agy_env.insert("AGY_SKIP_PERMISSIONS".into(), json!("0"));
+                        }
+                        if req.get("agyDisableSlash").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_DISABLE_SLASH_COMMANDS".into(), json!("1"));
+                        }
+                        if req.get("agyRemoteAgent").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_REMOTE_AGENT".into(), json!("1"));
+                        }
+                        if req.get("agyRemoteControl").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_REMOTE_CONTROL".into(), json!("1"));
                         }
                         if !agy_env.is_empty() {
                             let mut cfg_args = Map::new();
