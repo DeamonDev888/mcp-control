@@ -43,12 +43,88 @@ fn effective_container(s: &Server) -> (bool, Option<String>) {
     (in_c, name)
 }
 
-#[cfg(test)]
-pub(super) fn server_json(s: &Server, managed: bool) -> Value {
-    server_json_with_class(s, managed, None)
+/// Résout `(store_id, remote_id)` pour un serveur local OU SSH.
+/// - Local : `s.id = "store-<id>"` → `(Some(<id>), None)`
+/// - SSH/distant : recherche dans l'instantané du pair `peers[host]` par port
+///   (ou nom annoncé), sinon correspondance heuristique (ex. `swarm-control`,
+///   nom exact d'un item de la Boutique).
+fn resolve_store_meta(
+    s: &Server,
+    peers: Option<&std::collections::HashMap<String, crate::types::Peer>>,
+    swarm: Option<&crate::swarm::SwarmMeta>,
+) -> (Option<String>, Option<String>) {
+    if let Some(sid) = s.id.strip_prefix("store-") {
+        return (Some(sid.to_string()), None);
+    }
+    if let Transport::Http {
+        host: Some(ref h),
+        port,
+        ..
+    } = s.transport
+    {
+        if !crate::is_loopback_bind(h) {
+            if let Some(peer_map) = peers {
+                if let Some(peer) = peer_map.get(h) {
+                    if let Some(arr) = peer.servers.get("servers").and_then(Value::as_array) {
+                        let matched = arr
+                            .iter()
+                            .find(|ps| {
+                                ps.get("transport").and_then(Value::as_str) == Some("http")
+                                    && ps
+                                        .get("transport_info")
+                                        .and_then(|t| t.get("port"))
+                                        .and_then(Value::as_u64)
+                                        == Some(port as u64)
+                            })
+                            .or_else(|| {
+                                let sn = s.server_name.as_deref()?;
+                                arr.iter().find(|ps| {
+                                    ps.get("server_name")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|n| n.eq_ignore_ascii_case(sn))
+                                })
+                            });
+                        if let Some(ps) = matched {
+                            if let Some(rid) = ps.get("id").and_then(Value::as_str) {
+                                if let Some(sid) = rid.strip_prefix("store-") {
+                                    return (Some(sid.to_string()), Some(rid.to_string()));
+                                }
+                                return (None, Some(rid.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if swarm.is_some_and(|m| m.kind == crate::swarm::SwarmKind::Instance) {
+        return (Some("swarm-control".to_string()), None);
+    }
+    if let Some(sn) = s
+        .server_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+    {
+        let sn_norm = sn.to_ascii_lowercase().replace('_', "-");
+        if let Some(it) = super::store::find_store_item(&sn_norm) {
+            return (Some(it.id.to_string()), None);
+        }
+    }
+    (None, None)
 }
 
-fn server_json_with_class(s: &Server, managed: bool, swarm_class: Option<&str>) -> Value {
+#[cfg(test)]
+pub(super) fn server_json(s: &Server, managed: bool) -> Value {
+    server_json_with_meta(s, managed, None, None)
+}
+
+fn server_json_with_meta(
+    s: &Server,
+    managed: bool,
+    swarm_class: Option<&str>,
+    peers: Option<&std::collections::HashMap<String, crate::types::Peer>>,
+) -> Value {
     let (ttype, extra) = match &s.transport {
         Transport::Http {
             host,
@@ -152,8 +228,11 @@ fn server_json_with_class(s: &Server, managed: bool, swarm_class: Option<&str>) 
         "swarm_workspace".into(),
         json!(swarm.as_ref().and_then(|m| m.workspace.as_deref())),
     );
-    if let Some(store_id) = s.id.strip_prefix("store-") {
-        if let Some(it) = super::store::find_store_item(store_id) {
+    let (store_id, remote_id) = resolve_store_meta(s, peers, swarm.as_ref());
+    obj.insert("store_id".into(), json!(store_id));
+    obj.insert("remote_id".into(), json!(remote_id));
+    if let Some(ref sid) = store_id {
+        if let Some(it) = super::store::find_store_item(sid) {
             obj.insert("store_env_vars".into(), json!(it.env_vars));
             let http_conn = super::store::find_http_store_spec(it.id).map(|c| {
                 json!({
@@ -249,6 +328,11 @@ pub fn refresh_lan_state(state: &Arc<AppState>) {
 
 pub fn state_json(state: &Arc<AppState>) -> Value {
     let managed = managed_ids(state);
+    let latest = lockv(&state.update_latest).clone();
+    let cli_target_ver = latest
+        .as_deref()
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_string();
     // chaque verrou est pris et relâché isolément pour éviter de maintenir
     // 5 mutex simultanément (réduit la contention et tout risque d'inversion d'ordre).
     let (order, autostart, settings_val) = {
@@ -269,6 +353,11 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
                 "ssh_hosts": settings.ssh_hosts.iter().map(|h| {
                     let mut v = ssh_host_json(h);
                     if let (Value::Object(ref mut o), Some(st)) = (&mut v, get_ssh_status(state, &h.ip)) {
+                        let cli_upd = st.cli_installed
+                            && st
+                                .cli_version
+                                .as_deref()
+                                .is_some_and(|cur| version_newer(&cli_target_ver, cur));
                         o.insert("status".into(), json!({
                             "os": st.os,
                             "arch": st.arch,
@@ -277,6 +366,8 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
                             "cli_version": st.cli_version,
                             "cli_running": st.cli_running,
                             "cli_port": st.cli_port,
+                            "cli_update_available": cli_upd,
+                            "cli_latest_version": if cli_upd { Some(cli_target_ver.as_str()) } else { None },
                             "last_check_ts": st.last_check_ts,
                             "last_error": st.last_error,
                         }));
@@ -300,6 +391,7 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
             }),
         )
     };
+    let peers_snapshot = lockv(&state.peers).clone();
     let swarm_classes = crate::swarm::snapshot_swarm_classes(state);
     let (list, up, total, tools, swarm_instances, swarm_residents, swarm_up) = {
         let servers = lockv(&state.servers);
@@ -309,7 +401,10 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
             .map(|s| {
                 let pos = order.iter().position(|x| x == &s.id).unwrap_or(usize::MAX);
                 let cls = crate::swarm::resolve_server_swarm_class(s, &swarm_classes);
-                (pos, server_json_with_class(s, managed.contains(&s.id), cls))
+                (
+                    pos,
+                    server_json_with_meta(s, managed.contains(&s.id), cls, Some(&peers_snapshot)),
+                )
             })
             .collect();
         list.sort_by_key(|(pos, _)| *pos);
@@ -363,21 +458,17 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
             })
             .collect()
     };
-    let peers_arr: Vec<Value> = {
-        let peers = lockv(&state.peers);
-        peers
-            .values()
-            .map(|p| {
-                json!({
-                    "ip": p.ip, "ui_port": p.ui_port, "last_seen": p.last_seen,
-                    "via_ssh": p.via_ssh,
-                    "stats": p.servers.get("stats"),
-                    "servers": p.servers.get("servers"),
-                })
+    let peers_arr: Vec<Value> = peers_snapshot
+        .values()
+        .map(|p| {
+            json!({
+                "ip": p.ip, "ui_port": p.ui_port, "last_seen": p.last_seen,
+                "via_ssh": p.via_ssh,
+                "stats": p.servers.get("stats"),
+                "servers": p.servers.get("servers"),
             })
-            .collect()
-    };
-    let latest = lockv(&state.update_latest).clone();
+        })
+        .collect();
     let lan = *lockv(&state.lan_ok);
     // Écran « Accès » (lot M3) : compteurs SEULEMENT — le bandeau de l'UI a
     // besoin de savoir qu'une demande attend, sans transporter de texte venu
@@ -431,15 +522,18 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
 
 pub fn detail_json(state: &Arc<AppState>, id: &str) -> Value {
     let managed = managed_ids(state);
+    let peers_snapshot = lockv(&state.peers).clone();
     let swarm_classes = crate::swarm::snapshot_swarm_classes(state);
     let servers = lockv(&state.servers);
     match servers.iter().find(|s| s.id == id) {
         Some(s) => {
             let cls = crate::swarm::resolve_server_swarm_class(s, &swarm_classes);
-            let mut o = match server_json_with_class(s, managed.contains(&s.id), cls) {
-                Value::Object(o) => o,
-                _ => Map::new(),
-            };
+            let mut o =
+                match server_json_with_meta(s, managed.contains(&s.id), cls, Some(&peers_snapshot))
+                {
+                    Value::Object(o) => o,
+                    _ => Map::new(),
+                };
             let tools: Vec<Value> = s
                 .tools
                 .iter()
@@ -491,7 +585,7 @@ pub fn servers_summary_json(state: &Arc<AppState>, state_filter: Option<&str>) -
             .into_iter()
             .map(|(_, s)| {
                 let cls = crate::swarm::resolve_server_swarm_class(s, &swarm_classes);
-                server_json_with_class(s, managed.contains(&s.id), cls)
+                server_json_with_meta(s, managed.contains(&s.id), cls, None)
             })
             .collect();
         (list, up, total, tools)

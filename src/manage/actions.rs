@@ -2643,7 +2643,10 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     return json!({"ok": false, "error": "serveur seed non modifiable"});
                 }
             }
-            if let Some((pid_lance, vivant)) = processus_lance(state, &id) {
+            if let Some((sh, _port, Some(pid), os_hint)) = ssh_server_context(state, &id) {
+                let target = probe::SshTarget::from_host(&sh);
+                let _ = probe::ssh_kill_pids(&target, os_hint.as_deref(), &[pid], false);
+            } else if let Some((pid_lance, vivant)) = processus_lance(state, &id) {
                 if vivant {
                     probe::kill_tree(pid_lance);
                 }
@@ -2825,15 +2828,25 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             if ip.is_empty() {
                 return json!({"ok": false, "error": "ip requise"});
             }
+            let force_update = req.get("update").and_then(Value::as_bool).unwrap_or(false);
             let host_cfg = match resolve_ssh_host_from_req(state, &req, ip, true) {
                 Ok(c) => c,
                 Err(err_json) => return err_json,
             };
             let st = state.clone();
             std::thread::spawn(move || {
-                ssh_bootstrap(&st, &host_cfg, true);
+                ssh_bootstrap_opts(&st, &host_cfg, true, force_update);
             });
-            json!({"ok": true, "started": true, "note": "bootstrap CLI SSH lancé — vois le journal, l'état se recharge"})
+            json!({
+                "ok": true,
+                "started": true,
+                "update": force_update,
+                "note": if force_update {
+                    "mise à jour CLI SSH lancée — vois le journal, l'état se recharge"
+                } else {
+                    "bootstrap CLI SSH lancé — vois le journal, l'état se recharge"
+                }
+            })
         }
         "import_peer" => {
             let ip = req.get("ip").and_then(|x| x.as_str()).unwrap_or("");

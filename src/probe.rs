@@ -3822,6 +3822,7 @@ pub fn ssh_install_cli(
             Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri {url_q} -OutFile $tmp; \
             $got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); \
             if ($got -ne {sha_q}) {{ Remove-Item -Force $tmp -ErrorAction SilentlyContinue; throw ('SHA-256 invalide : ' + $got) }}; \
+            if (Test-Path $bin) {{ $old = $bin + '.old'; Remove-Item -Force $old -ErrorAction SilentlyContinue; Move-Item -Force $bin $old -ErrorAction SilentlyContinue }}; \
             Move-Item -Force $tmp $bin; \
             Write-Output ('__MCC_INSTALLED__' + $bin)",
             url_q = ps_quote(url)?,
@@ -3935,6 +3936,39 @@ pub fn ssh_ensure_cli_running(
         .and_then(|s| s.parse::<u16>().ok())
         .filter(|&p| p > 0)
         .ok_or_else(|| "mcp-control distant non démarré".to_string())
+}
+
+/// Arrête l'instance `mcp-control` distante (si active sur le port connu ou 5090/5091)
+/// puis relance le nouveau binaire via `ssh_ensure_cli_running`.
+pub fn ssh_restart_cli(
+    target: &SshTarget<'_>,
+    os: &str,
+    cli_path: &str,
+    current_port: Option<u16>,
+) -> Result<u16, String> {
+    let os_norm = normalize_remote_os(os);
+    if let Some(port) = current_port {
+        let listeners = ssh_port_listeners(target, Some(os_norm.as_str()), port);
+        let pids: Vec<u32> = listeners.into_iter().map(|(p, _)| p).collect();
+        if !pids.is_empty() {
+            let _ = ssh_kill_pids(target, Some(os_norm.as_str()), &pids, false);
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    } else if os_norm == "windows" {
+        let ps = "Get-Process -Name 'mcp-control' -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue";
+        if let Ok(q) = ps_quote(ps) {
+            let _ = ssh_exec_target(
+                target,
+                &format!("powershell -NoProfile -NonInteractive -Command {q}"),
+                6,
+            );
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    } else {
+        let _ = ssh_exec_target(target, "pkill -TERM -x mcp-control 2>/dev/null || true", 6);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+    ssh_ensure_cli_running(target, os, cli_path)
 }
 
 /// Lit l'état assaini du pair `mcp-control` distant via SSH :
