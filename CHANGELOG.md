@@ -6,7 +6,13 @@
 - **Mise à jour du CLI `mcp-control` distant via SSH (`src/probe.rs`, `src/manage/peers.rs`, `src/manage/json.rs`, `src/ui/app.js`)** : détection `cli_update_available` sur les hôtes SSH, bouton **Mettre à jour CLI** (vérifié SHA-256 + redémarrage propre via `ssh_restart_cli`) dans l'en-tête du groupe SSH et dans **Machines**, et bouton de redécouverte rapide dans la barre latérale.
 
 ### Essaim Swarm — Onglet Harnais & Comptes unifié
-- **Harnais & Comptes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : gestion unifiée de Hermes, Antigravity, Claude Code et AutoClaw avec versions et état de mise à jour sur chaque carte du Studio, presets modèles Hermes à jour (`glm-5.4`, `deepseek-flash`, `MiniMax-M4`) et alignement des compteurs sur l'instance sélectionnée.
+- **Harnais & Comptes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : gestion unifiée de Hermes, Antigravity, Claude Code et AutoClaw avec versions et état de mise à jour sur chaque carte du Studio, presets modèles Hermes à jour (`glm-5.4`, `deepseek-flash`, `MiniMax-M4`, sans Claude) et alignement des compteurs sur l'instance sélectionnée.
+
+## [0.8.29] — 2026-12-05
+
+### Essaim Swarm — Hermes : modèles à jour, runner `arena` retiré
+- **Modèles Hermes (`src/ui/swarm.js`)** : les suggestions (création d'agent, fiche agent) passent d'une liste périmée à `MiniMax-M4`, `MiniMax-M3.1-Flash`, `MiniMax-M3`, `deepseek-v4-pro`, `deepseek-v4-flash`, `glm-5.4`, `glm-5.3`, `claude-sonnet-5-5` (le fournisseur est déduit du nom par swarm-control).
+- **Runner `arena` retiré** (`src/swarm/actions.rs`, `src/ui.rs`, `src/ui/swarm.js`) : swarm-control 0.7.1 n'a plus de runner maison ; les agents d'AgentArena sont opérés par Hermes/AutoClaw.
 
 ## [0.8.28] — 2026-12-04
 

@@ -60,7 +60,7 @@ let swarmParallelDraft = [
 // les 7 génériques intégrés et tout `<workspace>/runners/<nom>.json` n'en ont pas.
 // Ces listes ne sont que des suggestions : swarm-control ne publie pas encore les
 // runners qu'il connaît, c'est l'instance qui accepte ou refuse le nom saisi.
-const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'arena', 'autoclaw'];
+const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'autoclaw'];
 const SWARM_GENERIC_RUNNERS = ['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot'];
 const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
@@ -77,7 +77,7 @@ function swarmRunnerError(runner, where) {
 }
 
 function swarmRunnerInput(attrs, value) {
-  return `<input ${attrs} list="swRunnerList" value="${esc(value || '')}" placeholder="runner" autocomplete="off" spellcheck="false" title="Natif (claude, hermes, antigravity, arena, autoclaw), g&eacute;n&eacute;rique int&eacute;gr&eacute; ou runners/&lt;nom&gt;.json du workspace">`;
+  return `<input ${attrs} list="swRunnerList" value="${esc(value || '')}" placeholder="runner" autocomplete="off" spellcheck="false" title="Natif (claude, hermes, antigravity, autoclaw), g&eacute;n&eacute;rique int&eacute;gr&eacute; ou runners/&lt;nom&gt;.json du workspace">`;
 }
 
 const SWARM_CLASSES = [
@@ -114,11 +114,18 @@ function swarmIconSvg(cls, name, kind, agentCls) {
   return `<img class="${cls || 'ic-hornet'} swarm-img" src="${esc(src)}" alt="" aria-hidden="true">`;
 }
 
+// Modèles proposés pour Hermes (identifiants natifs ; le fournisseur est déduit du nom côté
+// swarm-control : MiniMax → minimax-cn, deepseek → deepseek, glm → zai, claude → anthropic…).
+const SWARM_HERMES_MODELS = [
+  'MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3',
+  'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro',
+  'glm-5.4', 'glm-5.4-flash',
+];
+
 const SWARM_RUNNER_META = {
   hermes: 'Hermes (Nous Research)',
   claude: 'Claude Code (Anthropic)',
   antigravity: 'Google Antigravity',
-  arena: 'AgentArena (trading)',
   autoclaw: 'AutoClaw (Z.AI · zcode)',
   gemini: 'Gemini CLI',
   codex: 'OpenAI Codex',
@@ -136,10 +143,6 @@ const SWARM_RUNNER_ICONS = {
   antigravity: {
     vb: '0 0 24 24',
     body: `<path fill="#4285F4" d="M12.006 3.02q1.736-.02 2.682 1.303q.945 1.323 1.648 2.985q.612 1.46 1.212 3.288q.6 1.829 1.256 3.683q.65 1.779 1.387 3.342q.736 1.564 1.703 2.643q.123.148.118.323t-.13.284q-.142.129-.31.135t-.31-.117q-1.745-1.627-2.933-3.434q-1.189-1.807-2.296-3.02q-.85-.95-1.823-1.51q-.972-.56-2.204-.54q-1.233-.02-2.205.54t-1.822 1.51q-1.108 1.213-2.296 3.02T2.75 20.889q-.14.123-.31.117t-.311-.135q-.123-.11-.129-.284t.117-.323q.967-1.06 1.704-2.633t1.387-3.352q.655-1.854 1.255-3.683t1.212-3.288q.704-1.662 1.649-2.985t2.682-1.304"/>`,
-  },
-  arena: {
-    vb: '0 0 24 24',
-    body: `<rect x="2" y="2" width="20" height="20" rx="4" fill="#0F172A"/><path fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 16l4-5 3 3 5-7"/><path fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" d="M14 7h3v3"/>`,
   },
   autoclaw: {
     vb: '0 0 24 24',
@@ -1414,8 +1417,6 @@ function swarmAgyAuthLabel(mode) {
   return 'Non authentifi\u00e9';
 }
 
-const SWARM_HERMES_MODELS = ['glm-5.4', 'glm-5.4-flash', 'deepseek-flash', 'deepseek-reasoner', 'MiniMax-M4'];
-
 function swarmHermesModels() {
   const seen = new Set();
   const out = [];
@@ -1509,7 +1510,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
     `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
   ).join('');
 
-  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0, arena: 0};
+  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0};
   agents.forEach(a => {
     const r = a.runner || 'claude';
     runnerCounts[r] = (runnerCounts[r] || 0) + 1;
@@ -1606,12 +1607,6 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
       title: 'Claude Code',
       badge: `${runnerVerBadge(claudeMeta, 'CLI absent')}${runnerCounts.claude ? `<span class="tag sw-idle">${esc(String(runnerCounts.claude))} configur&eacute;${runnerCounts.claude > 1 ? 's' : ''}</span>` : (!claudeMeta.version && claudeMeta.installed !== false ? '<span class="d-meta-pill">cl&eacute; API</span>' : '')}`,
       sub: 'Claude CLI avec settings.json, .mcp.json et ANTHROPIC_AUTH_TOKEN',
-    },
-    {
-      id: 'arena',
-      title: 'AgentArena',
-      badge: runnerCounts.arena ? `<span class="tag sw-idle">${esc(String(runnerCounts.arena))} configur&eacute;${runnerCounts.arena > 1 ? 's' : ''}</span>` : '<span class="d-meta-pill">trading</span>',
-      sub: 'Agent de trading de l’arène : clé Ed25519 + arena.toml, toujours résident, tours opérés par le conductor',
     },
   ];
   const runnerCards = runnerDefs.map(r => {
