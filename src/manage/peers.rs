@@ -154,6 +154,39 @@ pub fn discover_peers(state: &Arc<AppState>) {
     );
 }
 
+/// Extrait une commande de lancement (`start_cmd`) assainie depuis un instantané
+/// JSON de pair (sans jamais transporter de valeurs d'env secrètes).
+pub(crate) fn extract_peer_start_cmd(s: &Value) -> Option<StartCmd> {
+    let sc = s.get("start_cmd").and_then(Value::as_object)?;
+    let program = sc
+        .get("program")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())?
+        .to_string();
+    let args: Vec<String> = sc
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let workdir = sc
+        .get("workdir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(String::from);
+    Some(StartCmd {
+        program,
+        args,
+        workdir,
+        env: Vec::new(),
+    })
+}
+
 /// Importe depuis un pair tous les serveurs HTTP qu'on n'a pas encore (host:ip).
 #[allow(unused_must_use)]
 pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
@@ -204,6 +237,11 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
                 .get("container_name")
                 .and_then(|x| x.as_str())
                 .map(String::from);
+            let peer_start_cmd = if peer_via_ssh || in_ssh_hosts {
+                extract_peer_start_cmd(s)
+            } else {
+                None
+            };
             if port == 0 {
                 continue;
             }
@@ -265,7 +303,7 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
                 latency_ms: None,
                 last_seen_ts: None,
                 last_error: None,
-                start_cmd: None,
+                start_cmd: peer_start_cmd,
                 tools_disabled: vec![],
             });
             added += 1;
@@ -296,6 +334,17 @@ pub fn ssh_bootstrap(
     state: &Arc<AppState>,
     host_cfg: &crate::types::SshHost,
     force_install: bool,
+) -> Value {
+    ssh_bootstrap_opts(state, host_cfg, force_install, false)
+}
+
+/// Variante avec `force_update` : permet aussi de mettre à jour un CLI déjà installé
+/// vers la dernière release GitHub vérifiée par SHA-256 et de le redémarrer.
+pub fn ssh_bootstrap_opts(
+    state: &Arc<AppState>,
+    host_cfg: &crate::types::SshHost,
+    force_install: bool,
+    force_update: bool,
 ) -> Value {
     let ip = host_cfg.ip.as_str();
     let user = host_cfg.user.as_str();
@@ -332,48 +381,76 @@ pub fn ssh_bootstrap(
     };
     set_ssh_status(state, ip, status.clone());
 
-    if !status.cli_installed && (host_cfg.auto_install_cli || force_install) {
+    let was_running = status.cli_running;
+    let prev_port = status.cli_port;
+    let mut updated_cli = false;
+    if force_update || (!status.cli_installed && (host_cfg.auto_install_cli || force_install)) {
         add_log(
             state,
             "info",
             &format!(
-                "[ssh {ip}] CLI mcp-control absent ({}/{}) — recherche du binaire officiel…",
-                env.os, env.arch
+                "[ssh {ip}] {} ({}/{}) — recherche du binaire officiel…",
+                if force_update && status.cli_installed {
+                    "mise à jour du CLI mcp-control"
+                } else {
+                    "CLI mcp-control absent"
+                },
+                env.os,
+                env.arch
             ),
         );
         match latest_cli_download(&env.os, &env.arch) {
             Ok((tag, url, sha256)) => {
-                add_log(
-                    state,
-                    "info",
-                    &format!(
-                        "[ssh {ip}] installation du CLI mcp-control {tag} ({}/{}) avec vérification SHA-256…",
-                        env.os, env.arch
-                    ),
-                );
-                match probe::ssh_install_cli(&target, &env.os, &url, &sha256) {
-                    Ok(installed_path) => {
-                        status.cli_installed = true;
-                        status.cli_path = Some(installed_path);
-                        status.cli_version =
-                            Some(tag.strip_prefix('v').unwrap_or(&tag).to_string());
-                        status.last_error = None;
-                        add_log(
-                            state,
-                            "info",
-                            &format!(
-                                "[ssh {ip}] CLI mcp-control {tag} installé et vérifié ({})",
-                                status.cli_path.as_deref().unwrap_or("")
-                            ),
-                        );
-                    }
-                    Err(e) => {
-                        status.last_error = Some(e.clone());
-                        add_log(
-                            state,
-                            "warn",
-                            &format!("[ssh {ip}] installation auto du CLI échouée : {e}"),
-                        );
+                let target_ver = tag.strip_prefix('v').unwrap_or(&tag).to_string();
+                let already_latest = force_update
+                    && status.cli_installed
+                    && status
+                        .cli_version
+                        .as_deref()
+                        .is_some_and(|cur| !version_newer(&target_ver, cur));
+                if already_latest {
+                    add_log(
+                        state,
+                        "info",
+                        &format!("[ssh {ip}] CLI mcp-control déjà à jour (v{target_ver})"),
+                    );
+                } else {
+                    add_log(
+                        state,
+                        "info",
+                        &format!(
+                            "[ssh {ip}] {} du CLI mcp-control {tag} ({}/{}) avec vérification SHA-256…",
+                            if status.cli_installed { "mise à jour" } else { "installation" },
+                            env.os,
+                            env.arch
+                        ),
+                    );
+                    match probe::ssh_install_cli(&target, &env.os, &url, &sha256) {
+                        Ok(installed_path) => {
+                            status.cli_installed = true;
+                            status.cli_path = Some(installed_path);
+                            status.cli_version = Some(target_ver);
+                            status.last_error = None;
+                            updated_cli = true;
+                            add_log(
+                                state,
+                                "info",
+                                &format!(
+                                    "[ssh {ip}] CLI mcp-control {tag} installé et vérifié ({})",
+                                    status.cli_path.as_deref().unwrap_or("")
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            status.last_error = Some(e.clone());
+                            add_log(
+                                state,
+                                "warn",
+                                &format!(
+                                    "[ssh {ip}] installation/mise à jour auto du CLI échouée : {e}"
+                                ),
+                            );
+                        }
                     }
                 }
             }
@@ -382,7 +459,7 @@ pub fn ssh_bootstrap(
                 add_log(
                     state,
                     "info",
-                    &format!("[ssh {ip}] installation auto du CLI ignorée : {e}"),
+                    &format!("[ssh {ip}] installation/mise à jour auto du CLI ignorée : {e}"),
                 );
             }
         }
@@ -391,7 +468,32 @@ pub fn ssh_bootstrap(
     }
 
     if let Some(ref cli_path) = status.cli_path.clone() {
-        if !status.cli_running {
+        if updated_cli && was_running {
+            match probe::ssh_restart_cli(&target, &env.os, cli_path, prev_port) {
+                Ok(port) => {
+                    status.cli_running = true;
+                    status.cli_port = Some(port);
+                    status.last_error = None;
+                    add_log(
+                        state,
+                        "info",
+                        &format!(
+                            "[ssh {ip}] moteur CLI mcp-control redémarré sur 127.0.0.1:{port}"
+                        ),
+                    );
+                }
+                Err(e) => {
+                    status.last_error = Some(e.clone());
+                    add_log(
+                        state,
+                        "warn",
+                        &format!("[ssh {ip}] redémarrage du CLI distant impossible : {e}"),
+                    );
+                }
+            }
+            status.last_check_ts = Some(crate::types::now_ts());
+            set_ssh_status(state, ip, status.clone());
+        } else if !status.cli_running {
             match probe::ssh_ensure_cli_running(&target, &env.os, cli_path) {
                 Ok(port) => {
                     status.cli_running = true;
@@ -571,10 +673,36 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             return json!({"ok": false, "error": e});
         }
     };
+    let peer_snapshot_servers: Vec<Value> = {
+        let peers = lockv(&state.peers);
+        peers
+            .get(ip)
+            .and_then(|p| p.servers.get("servers"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     let mut serveurs: Vec<Value> = Vec::new();
     let mut imported = 0usize;
     let mut to_poll: Vec<String> = Vec::new();
     for (port, path, v) in &found {
+        let peer_match = peer_snapshot_servers.iter().find(|ps| {
+            ps.get("transport").and_then(Value::as_str) == Some("http")
+                && ps
+                    .get("transport_info")
+                    .and_then(|t| t.get("port"))
+                    .and_then(Value::as_u64)
+                    == Some(*port as u64)
+        });
+        let peer_start_cmd = peer_match.and_then(extract_peer_start_cmd);
+        let peer_in_container = peer_match
+            .and_then(|ps| ps.get("in_container"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let peer_container_name = peer_match
+            .and_then(|ps| ps.get("container_name"))
+            .and_then(Value::as_str)
+            .map(String::from);
         let res = v.get("result").cloned().unwrap_or(json!({}));
         let si = res.get("serverInfo").cloned().unwrap_or(json!({}));
         let raw_name = si.get("name").and_then(|x| x.as_str());
@@ -672,6 +800,15 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             if framework.is_some() {
                 existing.framework = framework.clone();
             }
+            if existing.start_cmd.is_none() && peer_start_cmd.is_some() {
+                existing.start_cmd = peer_start_cmd.clone();
+            }
+            if peer_in_container {
+                existing.in_container = true;
+                if existing.container_name.is_none() {
+                    existing.container_name = peer_container_name.clone();
+                }
+            }
             existing.last_seen_ts = Some(crate::types::now_ts());
             let should_poll = existing.via_ssh && existing.tools.is_empty();
             drop(servers);
@@ -706,14 +843,14 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             ws: false,
             lang,
             framework,
-            in_container: false,
-            container_name: None,
+            in_container: peer_in_container,
+            container_name: peer_container_name,
             via_ssh: true,
             tools: vec![],
             latency_ms: None,
             last_seen_ts: Some(crate::types::now_ts()),
             last_error: None,
-            start_cmd: None,
+            start_cmd: peer_start_cmd,
             tools_disabled: vec![],
         });
         drop(servers);
@@ -853,6 +990,7 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
             | "obsidian_install_plugin"
     );
     if is_mutating && rep.get("ok").and_then(Value::as_bool) == Some(true) {
+        let mut refreshed_snap: Option<Value> = None;
         if let Some(port) = status.cli_port {
             let cfg_dir_fallback = cli_path
                 .rsplit_once(['/', '\\'])
@@ -864,6 +1002,7 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
                 cfg_dir_fallback.as_deref(),
                 port,
             ) {
+                refreshed_snap = Some(snap.clone());
                 let mut peers = lockv(&state.peers);
                 peers.insert(
                     ip_trim.to_string(),
@@ -876,6 +1015,79 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
                     },
                 );
             }
+        }
+        // Synchroniser la version et re-sonder les serveurs via_ssh locaux qui
+        // correspondent à la machine distante modifiée (ex. update_store).
+        let new_ver = rep
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(String::from);
+        let remote_id = rep
+            .get("id")
+            .and_then(Value::as_str)
+            .or_else(|| forwarded.get("id").and_then(Value::as_str))
+            .map(|x| {
+                if x.starts_with("store-") {
+                    x.to_string()
+                } else {
+                    format!("store-{x}")
+                }
+            });
+        let remote_port = remote_id.as_deref().and_then(|rid| {
+            refreshed_snap
+                .as_ref()
+                .and_then(|sn| sn.get("servers"))
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|s| s.get("id").and_then(Value::as_str) == Some(rid))
+                })
+                .and_then(|s| s.get("transport_info"))
+                .and_then(|t| t.get("port"))
+                .and_then(Value::as_u64)
+                .map(|p| p as u16)
+        });
+        let mut to_repoll: Vec<String> = Vec::new();
+        {
+            let mut servers = lockv(&state.servers);
+            for s in servers.iter_mut() {
+                if !s.via_ssh {
+                    continue;
+                }
+                let Transport::Http {
+                    host: Some(ref h),
+                    port,
+                    ..
+                } = s.transport
+                else {
+                    continue;
+                };
+                if h != ip_trim {
+                    continue;
+                }
+                let matches_target = remote_port.is_some_and(|rp| rp == port)
+                    || remote_id.as_deref().is_some_and(|rid| {
+                        let base = rid.strip_prefix("store-").unwrap_or(rid);
+                        s.id == rid
+                            || s.server_name
+                                .as_deref()
+                                .is_some_and(|n| n.eq_ignore_ascii_case(base))
+                            || s.label.eq_ignore_ascii_case(base)
+                    });
+                if matches_target {
+                    if let Some(ref v) = new_ver {
+                        s.version = Some(v.clone());
+                    }
+                    to_repoll.push(s.id.clone());
+                }
+            }
+        }
+        if !to_repoll.is_empty() {
+            let _ = save_config_checked(state);
+            #[cfg(not(test))]
+            cycle_via_pool(state, &to_repoll);
         }
     }
     rep

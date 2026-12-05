@@ -6570,3 +6570,188 @@ fn boutique_choix_machine_distante_inconnue_est_refuse() {
     );
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn ssh_server_resolves_store_id_and_cli_update_available() {
+    let path = tmp_config("cfg_ssh_parity_state.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+    {
+        let mut st = lockv(&state.settings);
+        st.ssh_hosts.push(crate::types::SshHost {
+            ip: "192.168.1.42".to_string(),
+            user: "ubuntu".to_string(),
+            port: None,
+            identity_file: None,
+            auto_install_cli: true,
+        });
+    }
+    set_ssh_status(
+        &state,
+        "192.168.1.42",
+        crate::types::SshHostStatus {
+            os: Some("linux".to_string()),
+            arch: Some("x86_64".to_string()),
+            cli_installed: true,
+            cli_path: Some("/home/ubuntu/.local/share/mcp-control/mcp-control".to_string()),
+            cli_version: Some("0.1.0".to_string()),
+            cli_running: true,
+            cli_port: Some(5090),
+            last_check_ts: Some(crate::types::now_ts()),
+            last_error: None,
+        },
+    );
+    {
+        let mut peers = lockv(&state.peers);
+        peers.insert(
+            "192.168.1.42".to_string(),
+            crate::types::Peer {
+                ip: "192.168.1.42".to_string(),
+                ui_port: 5090,
+                last_seen: crate::types::now_ts(),
+                via_ssh: true,
+                servers: json!({
+                    "servers": [{
+                        "id": "store-swarm-control",
+                        "transport": "http",
+                        "transport_info": { "port": 4800, "path": "/mcp" },
+                        "server_name": "swarm-control",
+                        "version": "0.4.0",
+                        "start_cmd": {
+                            "program": "/home/ubuntu/.local/bin/swarm-control",
+                            "args": ["--port", "4800"],
+                            "workdir": "/home/ubuntu"
+                        }
+                    }]
+                }),
+            },
+        );
+    }
+    {
+        let mut srvs = lockv(&state.servers);
+        srvs.push(Server {
+            id: "net-192.168.1.42.4800".to_string(),
+            label: "swarm-control".to_string(),
+            transport: Transport::Http {
+                host: Some("192.168.1.42".to_string()),
+                port: 4800,
+                path: "/mcp".to_string(),
+                tls: false,
+                headers: vec![],
+            },
+            origin: Origin::Discovered,
+            enabled: true,
+            state: SState::Up,
+            auto_restart: true,
+            favorite: false,
+            pid: None,
+            bound_host: Some("192.168.1.42".to_string()),
+            server_name: Some("swarm-control".to_string()),
+            version: Some("0.4.0".to_string()),
+            protocol: Some("2026-07-28".to_string()),
+            sse: false,
+            sse_endpoint: false,
+            ws: false,
+            lang: Some("Rust".to_string()),
+            framework: Some("litemcp".to_string()),
+            in_container: false,
+            container_name: None,
+            via_ssh: true,
+            tools: vec![],
+            latency_ms: Some(12),
+            last_seen_ts: Some(crate::types::now_ts()),
+            last_error: None,
+            start_cmd: None,
+            tools_disabled: vec![],
+        });
+    }
+
+    let j = state_json(&state);
+    let srv = j["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "net-192.168.1.42.4800")
+        .expect("serveur ssh présent");
+    assert_eq!(srv["store_id"], json!("swarm-control"));
+    assert_eq!(srv["remote_id"], json!("store-swarm-control"));
+
+    let host = j["settings"]["ssh_hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["ip"] == "192.168.1.42")
+        .expect("hôte ssh présent");
+    assert_eq!(host["status"]["cli_update_available"], json!(true));
+    assert!(host["status"]["cli_latest_version"].is_string());
+
+    clear_ssh_status_all(&state);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn import_peer_ssh_copies_start_cmd_for_native_controls() {
+    let path = tmp_config("cfg_import_peer_ssh_cmd.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+    {
+        let mut st = lockv(&state.settings);
+        st.ssh_hosts.push(crate::types::SshHost {
+            ip: "192.168.1.55".to_string(),
+            user: "dev".to_string(),
+            port: None,
+            identity_file: None,
+            auto_install_cli: true,
+        });
+    }
+    {
+        let mut peers = lockv(&state.peers);
+        peers.insert(
+            "192.168.1.55".to_string(),
+            crate::types::Peer {
+                ip: "192.168.1.55".to_string(),
+                ui_port: 5090,
+                last_seen: crate::types::now_ts(),
+                via_ssh: true,
+                servers: json!({
+                    "servers": [{
+                        "id": "store-swarm-control",
+                        "transport": "http",
+                        "enabled": true,
+                        "transport_info": { "host": "127.0.0.1", "port": 4810, "path": "/mcp" },
+                        "server_name": "swarm-control",
+                        "version": "0.4.0",
+                        "start_cmd": {
+                            "program": "/home/dev/.local/bin/swarm-control",
+                            "args": ["--port", "4810"],
+                            "workdir": "/home/dev/swarm",
+                            "env": ["SECRET_NAME_ONLY"]
+                        }
+                    }]
+                }),
+            },
+        );
+    }
+
+    let rep = import_peer(&state, "192.168.1.55");
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+    assert_eq!(rep["added"], json!(1), "{rep}");
+
+    let srvs = lockv(&state.servers);
+    let srv = srvs
+        .iter()
+        .find(|s| s.id == "net-192.168.1.55.4810")
+        .expect("serveur importé");
+    assert!(srv.via_ssh);
+    let sc = srv
+        .start_cmd
+        .as_ref()
+        .expect("start_cmd importé depuis le pair SSH");
+    assert_eq!(sc.program, "/home/dev/.local/bin/swarm-control");
+    assert_eq!(sc.args, vec!["--port", "4810"]);
+    assert_eq!(sc.workdir.as_deref(), Some("/home/dev/swarm"));
+    assert!(
+        sc.env.is_empty(),
+        "aucune variable d'env ne doit être inventée"
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
