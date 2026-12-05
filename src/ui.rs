@@ -2796,14 +2796,24 @@ mod tests {
             );
         }
         let studio = fn_body(SWARM_JS, "renderSwarmCreateStudio");
-        for needle in ["id: 'autoclaw'", "swNewAcMode", "swAcProfilePresets", "sw-ac-banner"] {
+        for needle in [
+            "id: 'autoclaw'",
+            "swNewAcMode",
+            "swAcProfilePresets",
+            "sw-ac-banner",
+        ] {
             assert!(
                 studio.contains(needle),
                 "renderSwarmCreateStudio() doit contenir `{needle}`"
             );
         }
         let ws = fn_body(SWARM_JS, "renderSwarmAgentWorkspace");
-        for needle in ["swQuickAcMode", "swarm-cfg-set-ac-mode", "swarm-ac-launch", "swarm-ac-stop"] {
+        for needle in [
+            "swQuickAcMode",
+            "swarm-cfg-set-ac-mode",
+            "swarm-ac-launch",
+            "swarm-ac-stop",
+        ] {
             assert!(
                 ws.contains(needle),
                 "renderSwarmAgentWorkspace() doit contenir `{needle}`"

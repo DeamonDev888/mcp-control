@@ -679,7 +679,8 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "arena", "autoclaw"];
+pub(crate) const NATIVE_RUNNERS: &[&str] =
+    &["claude", "hermes", "antigravity", "arena", "autoclaw"];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
@@ -1208,7 +1209,14 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if let Some(t) = template {
                 args.insert("template".into(), json!(t));
             }
-            for k in ["runner", "model", "provider", "copyEnvFrom", "cloneFrom", "config"] {
+            for k in [
+                "runner",
+                "model",
+                "provider",
+                "copyEnvFrom",
+                "cloneFrom",
+                "config",
+            ] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
@@ -2031,7 +2039,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 "info",
                 &format!("[swarm] {ac_tool} {{{} }} sur {inst}", op),
             );
-            let timeout = if op == "list" || op == "doctor" { 15_000 } else { 30_000 };
+            let timeout = if op == "list" || op == "doctor" {
+                15_000
+            } else {
+                30_000
+            };
             match call_and_unwrap(state, &inst, ac_tool, Value::Object(args), timeout) {
                 Ok((data, elapsed_ms)) => {
                     if op == "list" || op == "launch" || op == "stop" || op == "purge" {
@@ -3011,8 +3023,12 @@ mod tests {
         let state = test_state();
         let ov = build_overview(&state);
         assert_eq!(ov["autoclaw"]["installed"], true);
-        assert!(ov["autoclaw"]["profiles"].as_array().is_some_and(|a| a.len() == 2));
-        assert!(ov["autoclaw"]["models"].as_array().is_some_and(|a| !a.is_empty()));
+        assert!(ov["autoclaw"]["profiles"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2));
+        assert!(ov["autoclaw"]["models"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()));
 
         let meta = handle_swarm_action(&state, "swarm_autoclaw", &json!({"op": "meta"}))
             .expect("action swarm_autoclaw gérée");

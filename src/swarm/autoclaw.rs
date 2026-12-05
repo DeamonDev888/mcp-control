@@ -110,7 +110,14 @@ fn build_meta() -> Value {
     let root = profiles_root();
     let running = scan_running_dirs();
     let profiles = list_profiles(&root, &running);
-    let connected = profiles.iter().filter(|p| p.get("account").and_then(Value::as_str).is_some_and(|s| !s.is_empty())).count();
+    let connected = profiles
+        .iter()
+        .filter(|p| {
+            p.get("account")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        })
+        .count();
     let models = union_models(&profiles);
     let models_live = !models.is_empty();
     json!({
@@ -143,14 +150,20 @@ fn list_profiles(root: &Path, running: &[String]) -> Vec<Value> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             let ok = (2..=40).contains(&name.len())
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
             if !ok {
                 return None;
             }
             let path = entry.path();
             let accounts_dir = path.join("accounts");
             let active = read_json(&path.join("device").join("active-product-account.json"))
-                .and_then(|d| d.get("accountKey").and_then(Value::as_str).map(String::from));
+                .and_then(|d| {
+                    d.get("accountKey")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                });
             let account_dir = active
                 .map(|key| accounts_dir.join(key))
                 .or_else(|| first_dir(&accounts_dir));
@@ -161,17 +174,23 @@ fn list_profiles(root: &Path, running: &[String]) -> Vec<Value> {
                         .as_ref()
                         .and_then(|p| p.pointer("/profile/email").and_then(Value::as_str))
                         .or_else(|| {
-                            profile
-                                .as_ref()
-                                .and_then(|p| p.pointer("/profile/displayName").and_then(Value::as_str))
+                            profile.as_ref().and_then(|p| {
+                                p.pointer("/profile/displayName").and_then(Value::as_str)
+                            })
                         })
                         .map(String::from);
-                    let prov = profile
-                        .as_ref()
-                        .and_then(|p| p.get("lastOAuthProvider").and_then(Value::as_str).map(String::from));
-                    let count = read_json(&dir.join("runtime").join("model-catalog").join("remote-snapshot.json"))
-                        .and_then(|s| s.get("models").and_then(Value::as_array).map(Vec::len))
-                        .unwrap_or(0);
+                    let prov = profile.as_ref().and_then(|p| {
+                        p.get("lastOAuthProvider")
+                            .and_then(Value::as_str)
+                            .map(String::from)
+                    });
+                    let count = read_json(
+                        &dir.join("runtime")
+                            .join("model-catalog")
+                            .join("remote-snapshot.json"),
+                    )
+                    .and_then(|s| s.get("models").and_then(Value::as_array).map(Vec::len))
+                    .unwrap_or(0);
                     (acc, prov, count)
                 })
                 .unwrap_or((None, None, 0));
@@ -187,7 +206,11 @@ fn list_profiles(root: &Path, running: &[String]) -> Vec<Value> {
             }))
         })
         .collect();
-    out.sort_by(|a, b| a.get("name").and_then(Value::as_str).cmp(&b.get("name").and_then(Value::as_str)));
+    out.sort_by(|a, b| {
+        a.get("name")
+            .and_then(Value::as_str)
+            .cmp(&b.get("name").and_then(Value::as_str))
+    });
     out
 }
 
@@ -218,7 +241,9 @@ fn union_models(_profiles: &[Value]) -> Vec<Value> {
                     for m in models {
                         let id = m.get("id").and_then(Value::as_str).unwrap_or_default();
                         if id.is_empty()
-                            || out.iter().any(|v| v.get("id").and_then(Value::as_str) == Some(id))
+                            || out
+                                .iter()
+                                .any(|v| v.get("id").and_then(Value::as_str) == Some(id))
                         {
                             continue;
                         }
@@ -245,12 +270,18 @@ fn read_json(path: &Path) -> Option<Value> {
 
 #[cfg(not(test))]
 fn first_dir(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_type().ok().is_some_and(|t| t.is_dir())).map(|e| e.path())
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .find(|e| e.file_type().ok().is_some_and(|t| t.is_dir()))
+        .map(|e| e.path())
 }
 
 #[cfg(not(test))]
 fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from)
+    std::env::var_os(name)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 #[cfg(not(test))]
@@ -258,14 +289,26 @@ fn find_binary() -> Option<PathBuf> {
     if let Some(p) = env_path("AUTOCLAW_BIN") {
         return Some(p);
     }
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| {
-        env_path("USERPROFILE").or_else(|| env_path("HOME")).map(|h| h.join("AppData").join("Local"))
-    });
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env_path("USERPROFILE")
+                .or_else(|| env_path("HOME"))
+                .map(|h| h.join("AppData").join("Local"))
+        });
     let candidates = [
         local.map(|l| l.join("Programs").join("AutoClaw2").join("AutoClaw2.exe")),
         env_path("ProgramFiles").map(|p| p.join("AutoClaw2").join("AutoClaw2.exe")),
         env_path("ProgramFiles(x86)").map(|p| p.join("AutoClaw2").join("AutoClaw2.exe")),
-        env_path("USERPROFILE").or_else(|| env_path("HOME")).map(|h| h.join("Applications").join("AutoClaw2.app").join("Contents").join("MacOS").join("AutoClaw2")),
+        env_path("USERPROFILE")
+            .or_else(|| env_path("HOME"))
+            .map(|h| {
+                h.join("Applications")
+                    .join("AutoClaw2.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("AutoClaw2")
+            }),
     ];
     candidates.into_iter().flatten().find(|c| c.is_file())
 }
@@ -277,7 +320,12 @@ fn engine_path(binary: &Path) -> PathBuf {
     }
     binary
         .parent()
-        .map(|dir| dir.join("resources").join("vendor").join("zcode").join("zcode.cjs"))
+        .map(|dir| {
+            dir.join("resources")
+                .join("vendor")
+                .join("zcode")
+                .join("zcode.cjs")
+        })
         .unwrap_or_default()
 }
 
@@ -286,7 +334,9 @@ fn profiles_root() -> PathBuf {
     if let Some(p) = env_path("AUTOCLAW_PROFILES_ROOT") {
         return p;
     }
-    let home = env_path("USERPROFILE").or_else(|| env_path("HOME")).unwrap_or_default();
+    let home = env_path("USERPROFILE")
+        .or_else(|| env_path("HOME"))
+        .unwrap_or_default();
     home.join("AutoClaw-profils")
 }
 
@@ -311,7 +361,10 @@ fn scan_running_dirs() -> Vec<String> {
     };
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {
-        let cmd = line.rfind("--user-data-dir=").map(|at| &line[at..]).unwrap_or("");
+        let cmd = line
+            .rfind("--user-data-dir=")
+            .map(|at| &line[at..])
+            .unwrap_or("");
         if let Some(dir) = user_data_dir(cmd) {
             if !out.iter().any(|d| same_path(d, Path::new(&dir))) {
                 out.push(dir);
