@@ -3250,6 +3250,12 @@ fn mcp_remote_stateless_curl(
     )
 }
 
+/// Corps d'un `GET /health` distant (curl -f : vide hors 2xx) : « ok » attendu,
+/// même règle que [`health_ok_host`].
+fn health_ok_body(body: &str) -> bool {
+    body.to_lowercase().contains("ok")
+}
+
 /// Réponse `server/discover` (serverInfo sous `result._meta`) remise au format
 /// d'un `initialize` pour les appelants (serverInfo, protocolVersion,
 /// capabilities à la racine). `None` si elle ne prouve pas un serveur MCP :
@@ -3454,8 +3460,10 @@ pub fn ssh_probe_server_target_opts(
          fi; \
          echo __MCC_SS__; \
          ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)'; \
-         for p in $(ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | grep -o 'pid=[0-9]*' | cut -d= -f2); do cat /proc/$p/cgroup 2>/dev/null; done",
+         for p in $(ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | grep -o 'pid=[0-9]*' | cut -d= -f2); do cat /proc/$p/cgroup 2>/dev/null; done;          echo __MCC_HEALTH__; curl -sf{kflag} -m 2 {scheme}://127.0.0.1:{port}/health 2>/dev/null",
         port = port,
+        kflag = if tls { " -k" } else { "" },
+        scheme = if tls { "https" } else { "http" },
     )
     };
     let remote = build_remote(
@@ -3508,9 +3516,16 @@ pub fn ssh_probe_server_target_opts(
     let latency = t0.elapsed().as_millis() as u64;
     let (init_body, rest) = out.split_once("__MCC_SEP__").unwrap_or((out.as_str(), ""));
     let (tools_body, container_rest) = rest.split_once("__MCC_DOCKER__").unwrap_or((rest, ""));
-    let (docker_out, ss_out) = container_rest
+    let (docker_out, ss_rest) = container_rest
         .split_once("__MCC_SS__")
         .unwrap_or((container_rest, ""));
+    let (ss_out, health_out) = ss_rest
+        .split_once("__MCC_HEALTH__")
+        .unwrap_or((ss_rest, ""));
+    // `/health` « ok » (2xx, curl -f) : 2e signal de la signature LiteMCP,
+    // comme la sonde locale — sans lui un serveur LiteMCP distant n'avait ni
+    // badge framework ni langage.
+    let health = health_ok_body(health_out);
     let remote_open = !init_body.trim().is_empty();
     let Some(v) = v else {
         return McpProbe::fail(
@@ -3538,7 +3553,7 @@ pub fn ssh_probe_server_target_opts(
     let fw = crate::frameworks::detect(
         name.as_deref(),
         protocol.as_deref(),
-        false,
+        health,
         false,
         false,
         lang_hint.as_deref(),
@@ -7524,6 +7539,26 @@ tcp4       0      0  127.0.0.1.135          *.*                    LISTEN\n";
         let vide =
             json!({"result": {"_meta": {"io.modelcontextprotocol/serverInfo": {"name": " "}}}});
         assert!(discover_as_initialize(&vide).is_none());
+    }
+
+    #[test]
+    fn health_ssh_et_signature_litemcp() {
+        assert!(health_ok_body(
+            "ok
+"
+        ));
+        assert!(!health_ok_body(""));
+        let fw = crate::frameworks::detect(
+            Some("swarm-trade7"),
+            Some(crate::LITEMCP_PROTOCOL),
+            health_ok_body("ok"),
+            false,
+            false,
+            None,
+        )
+        .expect("signature LiteMCP");
+        assert_eq!(fw.id, "litemcp");
+        assert_eq!(fw.lang, "rust");
     }
 
     #[test]

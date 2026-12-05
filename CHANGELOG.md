@@ -6,6 +6,11 @@
 - **Toutes les options Antigravity dans le Studio et la fiche agent (`src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui/app.js`)** : `--effort` (jusqu'à `max`), `--mode` (`auto`, `accept-edits`, `plan`), `AGY_ACCOUNT`, `--project`, `--agent`, `--print-timeout`, `--add-dir` et drapeaux (`--dangerously-skip-permissions`, `--sandbox`, `--disable-slash-commands`, `--remote-agent`, `--remote-control`).
 - **Intégration AutoClaw (`src/swarm/autoclaw.rs`, `src/swarm/actions.rs`, `src/ui/swarm.js`)** : sonde des profils Z.AI, actions MCP `swarm_autoclaw`, création/édition et corrections Clippy.
 
+## [0.8.27] — 2026-12-04
+
+### Machines SSH — badge LiteMCP et langage des serveurs distants
+- **`/health` sondé via SSH (`src/probe.rs`)** : la signature LiteMCP (protocole 2026-07-28 non négocié **et** `/health` « ok ») n'avait que le premier signal en SSH ; swarm-control et ses résidents distants s'affichaient sans badge LiteMCP ni langage Rust. Le `GET /health` est sondé depuis la machine dans le même exec ssh.
+
 ## [0.8.26] — 2026-12-04
 
 ### Machines SSH — serveurs LiteMCP stateless (swarm-control distant)
