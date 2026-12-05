@@ -1,3 +1,13 @@
+## [0.8.30] — 2026-12-05
+
+### Machines SSH — Parité complète avec la gestion locale
+- **Mises à jour sur les cartes et fiches SSH (`src/manage/json.rs`, `src/manage/peers.rs`, `src/ui/app.js`)** : résolution automatique de `store_id` / `remote_id` pour les serveurs distants (`via_ssh`), affichage du logo Boutique et de la pastille de mise à jour (`vX → vY`) directement sur les cartes SSH, ouverture de la Boutique ciblée sur la bonne machine SSH, et mise à jour en 1 clic depuis l'en-tête détail et le menu contextuel avec synchronisation + re-sonde automatique.
+- **Contrôles natifs complets en SSH (`src/manage/peers.rs`, `src/manage/actions.rs`, `src/ui/app.js`)** : `import_peer` et `ssh_discover_host` récupèrent `start_cmd` et les métadonnées conteneur depuis le pair SSH (activant Play/Stop/Autoboot dès l'import) ; bouton Stop accessible sur la carte et au clic droit pour tout serveur SSH `UP` ; boutons **Configurer** et **Variables d'environnement…** activés en SSH (avec arrêt propre du PID distant avant relance sur `set_env`).
+- **Mise à jour du CLI `mcp-control` distant via SSH (`src/probe.rs`, `src/manage/peers.rs`, `src/manage/json.rs`, `src/ui/app.js`)** : détection `cli_update_available` sur les hôtes SSH, bouton **Mettre à jour CLI** (vérifié SHA-256 + redémarrage propre via `ssh_restart_cli`) dans l'en-tête du groupe SSH et dans **Machines**, et bouton de redécouverte rapide dans la barre latérale.
+
+### Essaim Swarm — Onglet Harnais & Comptes unifié
+- **Harnais & Comptes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : gestion unifiée de Hermes, Antigravity, Claude Code et AutoClaw avec versions et état de mise à jour sur chaque carte du Studio, presets modèles Hermes à jour (`glm-5.4`, `deepseek-flash`, `MiniMax-M4`) et alignement des compteurs sur l'instance sélectionnée.
+
 ## [0.8.28] — 2026-12-04
 
 ### Essaim Swarm — Intégration complète Antigravity (`agy` 1.5.24) & AutoClaw
