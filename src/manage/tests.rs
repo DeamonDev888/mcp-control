@@ -6854,7 +6854,7 @@ fn ssh_update_routing_distinguishes_store_port_from_external_instance() {
         "swarm-control"
     ));
 
-    let raw = b"/usr/local/bin/swarm-control\0--port\023085\0--headless\0";
+    let raw = b"/usr/local/bin/swarm-control\0--port\x0023085\0--headless\0";
     let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         crate::probe::parse_proc_cmdline_args(&crate::probe::decode_hex_bytes(&hex)),

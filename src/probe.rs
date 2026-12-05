@@ -3994,6 +3994,8 @@ pub(crate) fn parse_proc_cmdline_args(raw: &[u8]) -> Vec<String> {
 pub(crate) fn decode_hex_bytes(hex: &str) -> Vec<u8> {
     let clean: Vec<u8> = hex.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
     let mut out = Vec::with_capacity(clean.len() / 2);
+    #[allow(clippy::chunks_exact_to_as_chunks)]
+    // `as_chunks` exige une Rust plus récente que le MSRV
     for pair in clean.chunks_exact(2) {
         if let Ok(s) = std::str::from_utf8(pair) {
             if let Ok(b) = u8::from_str_radix(s, 16) {
