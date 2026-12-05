@@ -20,6 +20,8 @@ pub const RUN_AGENT: &str = "run_agent";
 pub const AGENT_RESIDENT: &str = "agent_resident";
 pub const AGENT_CONFIG: &str = "agent_config";
 pub const RUN_CONTROL: &str = "run_control";
+/// Outil du harnais AutoClaw (swarm-control ≥ 0.7.0) : profils, fenêtres, modèles.
+pub const AUTOCLAW_PROFILE: &str = "autoclaw_profile";
 
 // --- Outils d'instance historiques 0.2.x ---
 pub const AGENT_START: &str = "agent_start";
@@ -57,6 +59,7 @@ pub enum Tool {
     ResidentStop,
     ConfigGet,
     ConfigSet,
+    AutoclawProfile,
 }
 
 /// Indique si le serveur annonce l'outil `tool_name` dans `tools/list`.
@@ -148,6 +151,7 @@ pub fn resolve_for_server(s: Option<&Server>, tool: Tool) -> &'static str {
             Tool::ResidentStop => AGENT_STOP,
             Tool::ConfigGet => GET_AGENT_CONFIGS,
             Tool::ConfigSet => UPDATE_AGENT_CONFIG,
+            Tool::AutoclawProfile => AUTOCLAW_PROFILE,
         };
     };
     let v030 = server_is_v030(s);
@@ -184,6 +188,7 @@ pub fn resolve_for_server(s: Option<&Server>, tool: Tool) -> &'static str {
                 UPDATE_AGENT_CONFIG
             }
         }
+        Tool::AutoclawProfile => AUTOCLAW_PROFILE,
         Tool::Control => {
             if has_tool(s, RUN_CONTROL) || (v030 && !has_tool(s, AGENT_CONTROL)) {
                 RUN_CONTROL

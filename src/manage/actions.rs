@@ -78,6 +78,7 @@ pub const ACTIONS: &[&str] = &[
     "server_auth_env",
     // Swarm-control (instances admin + agents résidents persistants, local admin uniquement)
     "swarm_overview",
+    "swarm_refresh_antigravity",
     "swarm_create_agent",
     "swarm_delete_agent",
     "swarm_get_configs",
@@ -93,6 +94,7 @@ pub const ACTIONS: &[&str] = &[
     "swarm_bridge_action",
     "swarm_job_status",
     "swarm_sync_logos",
+    "swarm_autoclaw",
     "swarm_resident_history",
     "swarm_resident_logs",
     "swarm_resident_session",

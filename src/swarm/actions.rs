@@ -118,6 +118,326 @@ fn templates_cache() -> &'static Mutex<HashMap<String, TplCacheEntry>> {
 }
 
 const TEMPLATES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(not(test))]
+const ANTIGRAVITY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+#[cfg(not(test))]
+fn antigravity_meta_cache() -> &'static Mutex<Option<(Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn agy_model_tier(id: &str) -> &'static str {
+    let low = id.to_ascii_lowercase();
+    if low.contains("orchestrator") {
+        "orchestrator"
+    } else if low.contains("-low") || low.contains("carbon") || low.contains("flash") {
+        "eco"
+    } else if low.contains("-xhigh") || low.contains("-high") || low.contains("opus") {
+        "high"
+    } else {
+        "balanced"
+    }
+}
+
+fn antigravity_fallback_models() -> Vec<Value> {
+    [
+        ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+        ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+        ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+        ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+        ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+        ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+        ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
+        ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+        ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
+        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ]
+    .into_iter()
+    .map(|(id, label)| json!({"id": id, "label": label, "tier": agy_model_tier(id)}))
+    .collect()
+}
+
+#[cfg(test)]
+fn probe_antigravity_meta() -> Value {
+    json!({
+        "installed": true,
+        "version": "1.5.24",
+        "auth_mode": "google_account",
+        "models": antigravity_fallback_models(),
+        "models_live": false,
+        "probing": false,
+        "global_skills": [],
+    })
+}
+
+#[cfg(test)]
+fn refresh_antigravity_meta() -> Value {
+    probe_antigravity_meta()
+}
+
+#[cfg(not(test))]
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+#[cfg(not(test))]
+fn find_agy_binary() -> Option<PathBuf> {
+    for var in ["AGY_BIN", "ANTIGRAVITY_BIN"] {
+        if let Ok(v) = std::env::var(var) {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| user_home_dir().map(|h| h.join("AppData").join("Local")))
+    {
+        let p = local.join("agy").join("bin").join("agy.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(home) = user_home_dir() {
+        let p = home.join(".local").join("bin").join("agy");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let path_var = std::env::var_os("PATH")?;
+    let names: &[&str] = if cfg!(windows) {
+        &["agy.exe", "agy.cmd", "agy"]
+    } else {
+        &["agy"]
+    };
+    for dir in std::env::split_paths(&path_var) {
+        for n in names {
+            let cand = dir.join(n);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(test))]
+fn run_agy_short(bin: &Path, args: &[&str], timeout_ms: u64) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut out_pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = out_pipe.read_to_string(&mut buf);
+        buf
+    });
+    let deadline = Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                let txt = reader.join().unwrap_or_default();
+                return st.success().then_some(txt);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn detect_agy_auth_mode() -> &'static str {
+    if std::env::var("GOOGLE_APPLICATION_CREDENTIALS").is_ok_and(|v| !v.trim().is_empty()) {
+        return "adc";
+    }
+    if std::env::var("GEMINI_API_KEY").is_ok_and(|v| !v.trim().is_empty()) {
+        return "api_key";
+    }
+    if let Some(home) = user_home_dir() {
+        let cli_dir = home.join(".gemini").join("antigravity-cli");
+        let oauth = home.join(".gemini").join("oauth_creds.json");
+        if cli_dir.join("installation_id").is_file() || oauth.is_file() || cli_dir.is_dir() {
+            return "google_account";
+        }
+    }
+    "unconfigured"
+}
+
+#[cfg(not(test))]
+fn list_global_agy_skills() -> Vec<String> {
+    let Some(home) = user_home_dir() else {
+        return Vec::new();
+    };
+    let dir = home.join(".agents").join("skills");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.is_dir() && p.join("SKILL.md").is_file() {
+                p.file_name().and_then(|n| n.to_str()).map(String::from)
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(not(test))]
+fn parse_agy_models(raw: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (id, label) = match trimmed.split_once('\t') {
+            Some((a, b)) => (a.trim(), b.trim()),
+            None => continue,
+        };
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        {
+            continue;
+        }
+        out.push(json!({
+            "id": id,
+            "label": if label.is_empty() { id } else { label },
+            "tier": agy_model_tier(id),
+        }));
+    }
+    out
+}
+
+#[cfg(not(test))]
+fn agy_probing_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &FLAG
+}
+
+#[cfg(not(test))]
+fn spawn_agy_meta_refresh(bin: PathBuf) {
+    use std::sync::atomic::Ordering;
+    if agy_probing_flag()
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let version = run_agy_short(&bin, &["--version"], 15_000)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let live_models = run_agy_short(&bin, &["models"], 35_000)
+            .map(|s| parse_agy_models(&s))
+            .unwrap_or_default();
+        let models_live = !live_models.is_empty();
+        let models = if models_live {
+            live_models
+        } else {
+            antigravity_fallback_models()
+        };
+        let meta = json!({
+            "installed": true,
+            "version": version,
+            "auth_mode": detect_agy_auth_mode(),
+            "models": models,
+            "models_live": models_live,
+            "probing": false,
+            "global_skills": list_global_agy_skills(),
+        });
+        if let Ok(mut cache) = antigravity_meta_cache().lock() {
+            *cache = Some((Instant::now(), meta));
+        }
+        agy_probing_flag().store(false, Ordering::SeqCst);
+    });
+}
+
+#[cfg(not(test))]
+fn probe_antigravity_meta() -> Value {
+    let stale_cached = if let Ok(cache) = antigravity_meta_cache().lock() {
+        if let Some((ts, ref val)) = *cache {
+            if ts.elapsed() < ANTIGRAVITY_CACHE_TTL {
+                return val.clone();
+            }
+            Some(val.clone())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let bin = find_agy_binary();
+    let installed = bin.is_some();
+    if let Some(b) = bin {
+        spawn_agy_meta_refresh(b);
+    }
+    if let Some(mut prev) = stale_cached {
+        if let Some(obj) = prev.as_object_mut() {
+            obj.insert("probing".into(), json!(installed));
+        }
+        return prev;
+    }
+    json!({
+        "installed": installed,
+        "version": Value::Null,
+        "auth_mode": detect_agy_auth_mode(),
+        "models": antigravity_fallback_models(),
+        "models_live": false,
+        "probing": installed,
+        "global_skills": list_global_agy_skills(),
+    })
+}
+
+#[cfg(not(test))]
+fn refresh_antigravity_meta() -> Value {
+    if let Ok(mut cache) = antigravity_meta_cache().lock() {
+        *cache = None;
+    }
+    probe_antigravity_meta()
+}
 
 fn invalidate_templates_cache(inst_id: &str) {
     if let Ok(mut cache) = templates_cache().lock() {
@@ -359,7 +679,7 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "arena"];
+pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "arena", "autoclaw"];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
@@ -516,7 +836,10 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         let mut targets = Vec::new();
         for s in servers.iter() {
             let url = server_url_str(&s.transport, s.bound_host.as_deref());
-            let hybrid_path = if matches!(s.transport, Transport::Stdio { .. }) || s.via_ssh {
+            let hybrid_path = if matches!(s.transport, Transport::Stdio { .. })
+                || s.via_ssh
+                || matches!(&s.transport, Transport::Http { tls, headers, .. } if *tls || !headers.is_empty())
+            {
                 Some(format!("/mcp/s/{}", s.id))
             } else {
                 None
@@ -835,12 +1158,19 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         "announcements": announcements,
         "jobs": jobs::list_jobs(state),
         "mcp_targets": mcp_targets,
+        "antigravity": probe_antigravity_meta(),
+        "autoclaw": super::autoclaw::probe_meta(),
     })
 }
 
 pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> Option<Value> {
     let out = match action {
         "swarm_overview" => build_overview(state),
+
+        "swarm_refresh_antigravity" => json!({
+            "ok": true,
+            "antigravity": refresh_antigravity_meta(),
+        }),
 
         "swarm_create_agent" => {
             let Some(inst) = req_str(req, "instance_id") else {
@@ -863,8 +1193,8 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "ok": false,
                         "error": format!(
                             "runner « {r} » : create_agent n'accepte que les runners natifs \
-                             (claude, hermes, antigravity) ; un runner générique se lance par \
-                             run_agent, sans profil ni résidence"
+                             (claude, hermes, antigravity, arena, autoclaw) ; un runner générique \
+                             se lance par run_agent, sans profil ni résidence"
                         )
                     }));
                 }
@@ -878,7 +1208,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if let Some(t) = template {
                 args.insert("template".into(), json!(t));
             }
-            for k in ["runner", "model", "copyEnvFrom", "cloneFrom", "config"] {
+            for k in ["runner", "model", "provider", "copyEnvFrom", "cloneFrom", "config"] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
@@ -901,8 +1231,104 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 &format!("[swarm] {create_tool} '{name}' sur {inst}"),
             );
             match call_and_unwrap(state, inst, create_tool, Value::Object(args), 25_000) {
-                Ok((data, elapsed_ms)) => {
+                Ok((mut data, elapsed_ms)) => {
                     invalidate_templates_cache(inst);
+                    let runner_str = req_str(req, "runner");
+                    let cfg_tool = tools::name(state, inst, Tool::ConfigSet);
+                    if let Some(skill_md) = req_str(req, "skill") {
+                        let mut cfg_args = Map::new();
+                        if cfg_tool == tools::AGENT_CONFIG {
+                            cfg_args.insert("action".into(), json!("set"));
+                        }
+                        cfg_args.insert("name".into(), json!(name));
+                        if let Some(r) = runner_str {
+                            cfg_args.insert("runner".into(), json!(r));
+                        }
+                        cfg_args.insert("file".into(), json!("skill.md"));
+                        cfg_args.insert("content".into(), json!(skill_md));
+                        if let Err(e) =
+                            call_and_unwrap(state, inst, cfg_tool, Value::Object(cfg_args), 10_000)
+                        {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.insert("skillError".into(), json!(e));
+                            }
+                        }
+                    }
+                    if runner_str == Some("antigravity") {
+                        let mut agy_env = Map::new();
+                        for (req_k, env_k) in [
+                            ("agyEffort", "AGY_EFFORT"),
+                            ("agyMode", "AGY_MODE"),
+                            ("agyAccount", "AGY_ACCOUNT"),
+                            ("agyAgent", "AGY_AGENT"),
+                            ("agyProject", "AGY_PROJECT"),
+                            ("agyPrintTimeout", "AGY_PRINT_TIMEOUT"),
+                            ("agyJsonSchema", "AGY_JSON_SCHEMA"),
+                            ("agyAddDirs", "AGY_ADD_DIRS"),
+                        ] {
+                            if let Some(v) = req_str(req, req_k) {
+                                agy_env.insert(env_k.into(), json!(v));
+                            }
+                        }
+                        if req.get("agySandbox").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_SANDBOX".into(), json!("1"));
+                        }
+                        if req.get("agySkipPermissions").and_then(Value::as_bool) == Some(false) {
+                            agy_env.insert("AGY_SKIP_PERMISSIONS".into(), json!("0"));
+                        }
+                        if req.get("agyDisableSlash").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_DISABLE_SLASH_COMMANDS".into(), json!("1"));
+                        }
+                        if req.get("agyRemoteAgent").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_REMOTE_AGENT".into(), json!("1"));
+                        }
+                        if req.get("agyRemoteControl").and_then(Value::as_bool) == Some(true) {
+                            agy_env.insert("AGY_REMOTE_CONTROL".into(), json!("1"));
+                        }
+                        if !agy_env.is_empty() {
+                            let mut cfg_args = Map::new();
+                            if cfg_tool == tools::AGENT_CONFIG {
+                                cfg_args.insert("action".into(), json!("set"));
+                            }
+                            cfg_args.insert("name".into(), json!(name));
+                            cfg_args.insert("runner".into(), json!("antigravity"));
+                            cfg_args.insert("env".into(), Value::Object(agy_env));
+                            if let Err(e) = call_and_unwrap(
+                                state,
+                                inst,
+                                cfg_tool,
+                                Value::Object(cfg_args),
+                                10_000,
+                            ) {
+                                if let Some(obj) = data.as_object_mut() {
+                                    obj.insert("profileError".into(), json!(e));
+                                }
+                            }
+                        }
+                    }
+                    if runner_str == Some("autoclaw") {
+                        if let Some(ac_mode) = req_str(req, "autoclawMode") {
+                            let mut cfg_args = Map::new();
+                            if cfg_tool == tools::AGENT_CONFIG {
+                                cfg_args.insert("action".into(), json!("set"));
+                            }
+                            cfg_args.insert("name".into(), json!(name));
+                            cfg_args.insert("runner".into(), json!("autoclaw"));
+                            cfg_args.insert("mode".into(), json!(ac_mode));
+                            if let Err(e) = call_and_unwrap(
+                                state,
+                                inst,
+                                cfg_tool,
+                                Value::Object(cfg_args),
+                                10_000,
+                            ) {
+                                if let Some(obj) = data.as_object_mut() {
+                                    obj.insert("profileError".into(), json!(e));
+                                }
+                            }
+                        }
+                        super::autoclaw::invalidate_cache();
+                    }
                     let effective_cls = wanted_class.or_else(|| {
                         normalize_swarm_class(
                             data.get("class")
@@ -1045,7 +1471,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 args.insert("action".into(), json!("set"));
             }
             args.insert("name".into(), json!(name));
-            for k in ["runner", "model", "prompt", "file", "config"] {
+            for k in ["runner", "model", "prompt", "mode", "file", "config"] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
                 }
@@ -1556,6 +1982,64 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     "errors": rep.errors,
                     "rev": rep.rev,
                 })
+            }
+        }
+
+        "swarm_autoclaw" => {
+            // Harnais AutoClaw : relais vers l'outil `autoclaw_profile` de l'instance
+            // (list · inspect · launch · stop · adopt · purge · models · doctor).
+            // `op:"meta"` rend la sonde locale sans instance (binaire, moteur,
+            // racine, profils, catalogue) ; `op:"list"` rafraîchit aussi le cache.
+            let op = req_str(req, "op").unwrap_or("list").to_ascii_lowercase();
+            if op == "meta" {
+                return Some(json!({"ok": true, "data": super::autoclaw::probe_meta()}));
+            }
+            let Some(inst) = req_str(req, "instance_id").map(ToOwned::to_owned) else {
+                return Some(json!({
+                    "ok": false,
+                    "error": "instance_id manquant (ou op:\"meta\" pour la sonde locale du harnais)"
+                }));
+            };
+            let known_tools = {
+                let servers = lockv(&state.servers);
+                servers
+                    .iter()
+                    .find(|s| s.id == inst)
+                    .map(|s| !s.tools.is_empty() && !tools::has_tool(s, tools::AUTOCLAW_PROFILE))
+                    .unwrap_or(true)
+            };
+            if known_tools {
+                return Some(json!({
+                    "ok": false,
+                    "error": "l'instance n'expose pas l'outil autoclaw_profile (swarm-control 0.7.0 \
+                             requis) : mettez à jour l'instance, ou op:\"meta\" pour la sonde locale"
+                }));
+            }
+            let mut args = Map::new();
+            args.insert("action".into(), json!(op));
+            if let Some(p) = req_str(req, "profile") {
+                if !p.is_empty() {
+                    args.insert("profile".into(), json!(p));
+                }
+            }
+            if req.get("force").and_then(Value::as_bool).unwrap_or(false) {
+                args.insert("force".into(), json!(true));
+            }
+            let ac_tool = tools::name(state, &inst, Tool::AutoclawProfile);
+            manage::add_log(
+                state,
+                "info",
+                &format!("[swarm] {ac_tool} {{{} }} sur {inst}", op),
+            );
+            let timeout = if op == "list" || op == "doctor" { 15_000 } else { 30_000 };
+            match call_and_unwrap(state, &inst, ac_tool, Value::Object(args), timeout) {
+                Ok((data, elapsed_ms)) => {
+                    if op == "list" || op == "launch" || op == "stop" || op == "purge" {
+                        super::autoclaw::invalidate_cache();
+                    }
+                    json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
             }
         }
 
@@ -2231,7 +2715,18 @@ mod tests {
                 headers: Vec::new(),
             },
         );
-        *lockv(&state.servers) = vec![inst, stdio_srv, http_srv];
+        let tls_srv = mk_server(
+            "obs-tls",
+            "Obsidian",
+            Transport::Http {
+                host: Some("127.0.0.1".into()),
+                port: 27124,
+                path: "/mcp".into(),
+                tls: true,
+                headers: vec![("Authorization".into(), "Bearer tok".into())],
+            },
+        );
+        *lockv(&state.servers) = vec![inst, stdio_srv, http_srv, tls_srv];
 
         if let Ok(mut cache) = templates_cache().lock() {
             cache.insert(
@@ -2252,13 +2747,17 @@ mod tests {
 
         let ov = build_overview(&state);
         let targets = ov["mcp_targets"].as_array().unwrap();
-        assert_eq!(targets.len(), 2, "instance Swarm exclue des mcp_targets");
+        assert_eq!(targets.len(), 3, "instance Swarm exclue des mcp_targets");
         let pg = targets.iter().find(|t| t["id"] == "pg-stdio").unwrap();
         assert_eq!(pg["transport"], "stdio");
         assert_eq!(pg["hybrid_path"], "/mcp/s/pg-stdio");
         let gh = targets.iter().find(|t| t["id"] == "gh-http").unwrap();
         assert_eq!(gh["transport"], "http");
         assert_eq!(gh["url"], "http://127.0.0.1:9999/mcp");
+        assert!(gh["hybrid_path"].is_null());
+        let obs = targets.iter().find(|t| t["id"] == "obs-tls").unwrap();
+        assert_eq!(obs["transport"], "http");
+        assert_eq!(obs["hybrid_path"], "/mcp/s/obs-tls");
     }
 
     #[test]
@@ -2495,6 +2994,40 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("runners natifs"));
+        let res = handle_swarm_action(
+            &state,
+            "swarm_create_agent",
+            &json!({"instance_id": "x", "name": "compte9", "prompt": "p", "runner": "autoclaw"}),
+        )
+        .expect("action gérée");
+        assert!(!res["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("runners natifs"));
+    }
+
+    #[test]
+    fn swarm_autoclaw_meta_et_garde_outil() {
+        let state = test_state();
+        let ov = build_overview(&state);
+        assert_eq!(ov["autoclaw"]["installed"], true);
+        assert!(ov["autoclaw"]["profiles"].as_array().is_some_and(|a| a.len() == 2));
+        assert!(ov["autoclaw"]["models"].as_array().is_some_and(|a| !a.is_empty()));
+
+        let meta = handle_swarm_action(&state, "swarm_autoclaw", &json!({"op": "meta"}))
+            .expect("action swarm_autoclaw gérée");
+        assert_eq!(meta["ok"], true);
+        assert_eq!(meta["data"]["count"], 2);
+
+        let missing = handle_swarm_action(&state, "swarm_autoclaw", &json!({"op": "list"}))
+            .expect("action swarm_autoclaw gérée");
+        assert_eq!(missing["ok"], false);
+        assert!(missing["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("instance_id"));
+
+        assert!(crate::auth::ADMIN_ACTIONS.contains(&"swarm_autoclaw"));
     }
 }
 

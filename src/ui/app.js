@@ -596,6 +596,9 @@ async function load() {
           _detailEtag = r2.headers.get('ETag') || null;
           detailCache = await r2.json();
           if (reqSeq === _detailReqSeq && selectedId === targetId) renderDetail();
+          if (needFreshDetail && detailCache && detailCache.swarm_kind === 'resident' && typeof swarmOnDetailTab === 'function') {
+            swarmOnDetailTab(detailTab, detailCache);
+          }
         }
       }
     }
@@ -1676,8 +1679,8 @@ function lockBadge(s, verbose) {
   if (s.locked || s.paired) {
     const paired = !!s.paired;
     const tip = paired
-      ? 'Auth MCP Control active (signature RFC 9421, cl\u00e9 ' + (s.auth_keyid || 'mcc-server') + ')'
-      : 'Serveur verrouill\u00e9 (401 Signature) \u2014 clic droit ou bouton Appairer pour l\u2019associer \u00e0 MCP Control';
+      ? 'Ce serveur est verrouill\u00e9 : il n\u2019ob\u00e9it qu\u2019\u00e0 MCP Control (signature RFC 9421, cl\u00e9 ' + (s.auth_keyid || 'mcc-server') + '). R\u00e9glage propre \u00e0 CE serveur : clic droit pour le modifier.'
+      : 'Ce serveur exige une signature (401) \u2014 clic droit \u2192 \u00ab Verrouiller ce serveur \u00bb pour l\u2019associer \u00e0 MCP Control';
     const lbl = verbose ? (paired ? ' Appair&eacute;' : ' Verrouill&eacute;') : '';
     out += `<span class="tag lock ${paired ? 'paired' : 'unpaired'}" title="${esc(tip)}">${ic('lock')}${lbl}</span>`;
   }
@@ -2658,6 +2661,7 @@ function renderDetail() {
   const aEl = document.activeElement;
   if (aEl && (aEl.id === 'scProgram' || aEl.id === 'scArgs' || aEl.id === 'scWorkdir' || aEl.id === 'toolSearch'
     || aEl.id === 'swAskPrompt' || aEl.id === 'swAskFrom' || aEl.id === 'swAskModel' || aEl.id === 'swCfgEditor'
+    || (typeof swarmTypingInView === 'function' && swarmTypingInView())
     || (aEl.classList && aEl.classList.contains('tool-args-ta')))) return;
   const sig = JSON.stringify([s, detailTab, toolSearchQuery, Object.keys(FRAMEWORKS).length]);
   const contentEl = document.getElementById('content');
@@ -2897,7 +2901,7 @@ function select(id) {
     toolSearchQuery = '';
     selectedTools.clear();
     lastToolAnchor = null;
-    detailTab = 'outils';
+    detailTab = (s && s.swarm_kind === 'resident') ? 'swarm-cfg' : 'outils';
   }
   renderServers();
   renderAnnouncements();
@@ -3267,28 +3271,34 @@ function rowCtxSingle(ev, id) {
     add(ic('zap') + (s.auto_restart ? ' D\u00e9sactiver l\u2019autoboot' : ' Activer l\u2019autoboot'),
         () => setAuto(s.id, !s.auto_restart));
   }
-  // Section Auth MCP Control (RFC 9421 / Ed25519 + variables d'env)
+  // Section « Sécurité de CE serveur » : auth MCP Control -> CE serveur seul
+  // (RFC 9421 / Ed25519 + variables d'env). À ne pas confondre avec l'écran
+  // Accès, qui protège la passerelle (clients IA -> TOUS les serveurs).
   add('—', null, false);
+  items.push({lbl: ic('lock') + ' S\u00e9curit\u00e9 de CE serveur uniquement', fn: () => {}, dis: true, hdr: true});
   if (s.transport === 'http') {
     if (s.paired) {
-      add(ic('shield') + ' Auth MCP Control active \u2713 (' + esc(s.auth_keyid || 'mcc-server') + ')', null, true);
-      add(ic('copy') + ' Copier la cl\u00e9 publique appair\u00e9e', () => copyMcpIdentity(s));
-      add(ic('refresh') + ' R\u00e9-appairer l\u2019auth MCP Control', () => serverRepair(s.id));
-      add(ic('trash') + ' Retirer l\u2019auth de ce serveur', () => serverUnpair(s.id));
+      add(ic('check') + ' Verrouill\u00e9 : n\u2019ob\u00e9it qu\u2019\u00e0 MCP Control (cl\u00e9 ' + esc(s.auth_keyid || 'mcc-server') + ')', null, true);
+      add(ic('copy') + ' Copier la cl\u00e9 de ce serveur', () => copyMcpIdentity(s));
+      add(ic('refresh') + ' Changer la cl\u00e9 de ce serveur (r\u00e9-appairer)', () => serverRepair(s.id));
+      add(ic('trash') + ' D\u00e9verrouiller ce serveur (retirer l\u2019auth)', () => serverUnpair(s.id));
     } else {
-      add(ic('shield') + ' Appairer l\u2019auth MCP Control (Ed25519)', () => serverPair(s.id));
-      add(ic('copy') + ' Copier l\u2019identit\u00e9 Ed25519 (cl\u00e9 publique)', () => copyMcpIdentity(s));
+      add(ic('shield') + ' Verrouiller ce serveur (n\u2019accepter que MCP Control)', () => serverPair(s.id));
+      add(ic('copy') + ' Copier la cl\u00e9 MCP Control (\u00e0 coller dans ce serveur)', () => copyMcpIdentity(s));
     }
   } else {
-    add(ic('copy') + ' Copier l\u2019identit\u00e9 Ed25519 (cl\u00e9 publique)', () => copyMcpIdentity(s));
+    add(ic('copy') + ' Copier la cl\u00e9 MCP Control (\u00e0 coller dans ce serveur)', () => copyMcpIdentity(s));
   }
   if (s.transport === 'stdio' || s.can_start) {
     const envOn = hasAuthEnv(s);
     add(
-      ic('terminal') + (envOn ? ' Retirer l\u2019env d\u2019auth MCP Control' : ' Injecter l\u2019env d\u2019auth MCP Control'),
+      ic('terminal') + (envOn
+        ? ' Ne plus donner la cl\u00e9 \u00e0 ce serveur au d\u00e9marrage'
+        : ' Donner la cl\u00e9 \u00e0 ce serveur au d\u00e9marrage (env)'),
       () => toggleServerAuthEnv(s.id, !envOn)
     );
   }
+  add(ic('shield') + ' Acc\u00e8s de TOUS les serveurs (passerelle)\u2026', () => openAccessDlg(false));
   add('—', null, false);
   add(ic('eyeOff') + ' Masquer', () => hideServer(s.id));
   add(ic('trash') + ' Supprimer', () => (s.origin === 'seed' ? removeSeedForever(s.id) : removeSrv(s.id)));
@@ -3764,9 +3774,9 @@ async function serverPair(id) {
     const kid = j.keyid || 'mcc-server';
     if (j.public_key) {
       copyText('LITEMCP_TRUSTED_KEYS=' + kid + '=' + j.public_key);
-      toast('Appair\u00e9 (' + kid + ') \u2014 LITEMCP_TRUSTED_KEYS copi\u00e9e', 'ok');
+      toast('Serveur verrouill\u00e9 (' + kid + ') \u2014 cl\u00e9 LITEMCP_TRUSTED_KEYS copi\u00e9e', 'ok');
     } else {
-      toast('Serveur appair\u00e9 (' + kid + ')', 'ok');
+      toast('Serveur verrouill\u00e9 (' + kid + ')', 'ok');
     }
     await postAction({action: 'refresh', id}, {quiet: true});
   }
@@ -3779,15 +3789,15 @@ async function serverPair(id) {
 
 async function serverUnpair(id) {
   const ok = await askConfirm({
-    title: 'Retirer l\u2019auth MCP Control',
-    msg: 'Supprimer la cl\u00e9 Ed25519 appair\u00e9e pour ce serveur ? Les requ\u00eates ne seront plus sign\u00e9es RFC 9421.',
-    okLabel: 'Retirer l\u2019auth',
+    title: 'D\u00e9verrouiller ce serveur',
+    msg: 'Retirer la cl\u00e9 Ed25519 de CE serveur uniquement ? MCP Control ne signera plus ses requ\u00eates vers lui (RFC 9421). Les autres serveurs et les clients autoris\u00e9s dans l\u2019\u00e9cran Acc\u00e8s ne changent pas.',
+    okLabel: 'D\u00e9verrouiller',
     danger: true,
   });
   if (!ok) return;
   const j = await postAction({action: 'server_unpair', id});
   if (j && j.ok) {
-    toast('Auth MCP Control retir\u00e9e', 'ok');
+    toast('Serveur d\u00e9verrouill\u00e9 (auth retir\u00e9e pour ce serveur seulement)', 'ok');
     await postAction({action: 'refresh', id}, {quiet: true});
   }
   await load();
@@ -3799,8 +3809,8 @@ async function serverUnpair(id) {
 
 async function serverRepair(id) {
   const ok = await askConfirm({
-    title: 'R\u00e9-appairer l\u2019auth MCP Control',
-    msg: 'G\u00e9n\u00e9rer une nouvelle paire de cl\u00e9s Ed25519 pour ce serveur ? L\u2019ancienne cl\u00e9 sera remplac\u00e9e.',
+    title: 'Changer la cl\u00e9 de ce serveur',
+    msg: 'G\u00e9n\u00e9rer une nouvelle cl\u00e9 Ed25519 pour CE serveur uniquement ? L\u2019ancienne sera remplac\u00e9e. Les autres serveurs ne sont pas touch\u00e9s.',
     okLabel: 'R\u00e9-appairer',
   });
   if (!ok) return;
@@ -6388,6 +6398,7 @@ function renderAccClients() {
     '<button type="button" class="exp-pill' + (clientFilterMode === 'active' ? ' sel' : '') + '" aria-pressed="' + (clientFilterMode === 'active' ? 'true' : 'false') + '" data-act="client-filter" data-mode="active">Actifs (' + esc(allClients.filter(c => c.status !== 'revoked').length) + ')</button>' +
     '<button type="button" class="exp-pill' + (clientFilterMode === 'revoked' ? ' sel' : '') + '" aria-pressed="' + (clientFilterMode === 'revoked' ? 'true' : 'false') + '" data-act="client-filter" data-mode="revoked">R\u00e9voqu\u00e9s (' + esc(allClients.filter(c => c.status === 'revoked').length) + ')</button>' +
     '</div>';
+  html = '<div class="acc-intro">Clients IA autoris\u00e9s \u00e0 passer par la passerelle. Leurs droits valent pour <b>tous les serveurs</b> : <b>lecture</b> = voir, <b>pilotage</b> = sonder, arr\u00eater, r\u00e9organiser, <b>ex\u00e9cution</b> = d\u00e9marrer un serveur ou appeler ses outils (toujours avec votre confirmation).</div>' + html;
   html += clients.length ? '' : '<div class="empty-sec">aucun client appair\u00e9 dans cette vue</div>';
   html += clients.map(c => {
     const droits = c.rights || [];
@@ -6457,7 +6468,7 @@ function renderAccPairs() {
     </div>`;
   }).join('');
   html += pairGuideHtml(accessState.ui_url);
-  box.innerHTML = html;
+  box.innerHTML = '<div class="acc-intro">L\u2019<b>appairage</b> pr\u00e9sente un nouveau client IA (Claude Code, Cursor\u2026) \u00e0 MCP Control. Une fois accept\u00e9, il atteint <b>tous vos serveurs</b> via la passerelle, avec les droits coch\u00e9s.</div>' + html;
 }
 function setDecisionFilter(el) {
   decisionFilterQuery = (el && el.value ? el.value : '').trim().toLowerCase();
@@ -6715,15 +6726,27 @@ const ACT = {
   'swarm-send-ask': el => swarmSendAsk(el.dataset.target),
   'swarm-clear-feed': el => swarmClearFeed(el.dataset.target),
   'swarm-copy-msg': el => swarmCopyMsg(el.dataset.idx, el.dataset.target),
-  'swarm-load-cfg': el => swarmLoadConfig(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'swarm-cfg-pick': el => swarmCfgPick(el),
   'swarm-cfg-file': el => swarmCfgFileSwitch(el.dataset.file),
   'swarm-cfg-save': () => swarmCfgSave(),
   'swarm-cfg-set-model': () => swarmCfgSetModel(),
+  'swarm-cfg-set-agy-profile': () => swarmCfgSetAgyProfile(),
+  'swarm-agy-refresh': () => swarmAgyRefresh(),
+  'swarm-cfg-set-ac-mode': () => swarmCfgSetAcMode(),
+  'swarm-ac-refresh': () => swarmAcRefresh(),
+  'swarm-ac-doctor': () => swarmAcDoctor(),
+  'swarm-ac-doctor-close': () => swarmAcDoctorClose(),
+  'swarm-ac-inspect': el => swarmAcInspect(el.dataset.profile),
+  'swarm-ac-inspect-close': () => swarmAcInspectClose(),
+  'swarm-ac-filter': el => swarmAcSetFilter(el.dataset.mode),
+  'swarm-ac-search': () => swarmAcSearchChange(),
+  'swarm-ac-launch': el => swarmAcAction('launch', el.dataset.profile),
+  'swarm-ac-stop': el => swarmAcAction('stop', el.dataset.profile),
+  'swarm-ac-adopt': el => swarmAcAction('adopt', el.dataset.profile),
+  'swarm-ac-purge': el => swarmAcPurge(el.dataset.profile),
   'swarm-cfg-set-env': () => swarmCfgSetEnv(),
   'swarm-cfg-set-sched': () => swarmCfgSetSched(),
   'swarm-cfg-clr-sched': () => swarmCfgClearSched(),
-  'swarm-cfg-wire-mcp': () => swarmCfgWireMcp(),
   'swarm-par-add': () => swarmParAdd(),
   'swarm-par-del': el => swarmParDel(el.dataset.idx),
   'swarm-par-run': () => swarmParRun(),
@@ -6731,6 +6754,29 @@ const ACT = {
   'swarm-run-ctrl': el => swarmRunCtrl(el.dataset.inst, el.dataset.op, el.dataset.runid, el.dataset.agent),
   'swarm-stream-more': () => swarmStreamMore(),
   'swarm-stream-close': () => swarmStreamClose(),
+  'swarm-inspect-agent': el => swarmInspectAgent(el.dataset.inst, el.dataset.name, el.dataset.runner),
+  'swarm-inspect-close': () => swarmInspectClose(),
+  'swarm-agent-tab': el => swarmSetAgentTab(el.dataset.tab),
+  'swarm-preset-model': el => swarmPresetModel(el.dataset.model),
+  'swarm-preset-tok': el => swarmPresetTok(el.dataset.target, el.dataset.val),
+  'swarm-preset-env': el => swarmPresetEnv(el.dataset.key),
+  'swarm-cfg-set-provider': () => swarmCfgSetProvider(),
+  'swarm-cfg-set-tokens': () => swarmCfgSetTokens(),
+  'swarm-cfg-set-compress': () => swarmCfgSetCompress(),
+  'swarm-save-prompt': () => swarmSavePrompt(),
+  'swarm-copy-prompt': () => swarmCopyPrompt(),
+  'swarm-revert-prompt': () => swarmRevertPrompt(),
+  'swarm-save-skill': () => swarmSaveSkill(),
+  'swarm-skill-add-toggle': () => swarmSkillAddToggle(),
+  'swarm-skill-add-submit': () => swarmSkillAddSubmit(),
+  'swarm-mcp-search': () => swarmMcpSearchChange(),
+  'swarm-mcp-custom-toggle': () => swarmMcpCustomToggle(),
+  'swarm-mcp-custom-type': el => swarmMcpCustomTypeChange(el),
+  'swarm-mcp-add-mcc': el => swarmAgentMcpAddFromMcc(el.dataset.sid),
+  'swarm-mcp-add-gw': () => swarmAgentMcpAddGateway(),
+  'swarm-mcp-add-custom': () => swarmAgentMcpAddCustom(),
+  'swarm-mcp-remove': el => swarmAgentMcpRemove(el.dataset.key),
+  'swarm-clone-harness': el => swarmAgentCloneHarness(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'store': () => openStore(),
   'access-open': el => openAccessDlg(el.dataset.pending === '1'),
   'settings-open': () => openSettingsDlg(),

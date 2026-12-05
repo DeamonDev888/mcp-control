@@ -11,6 +11,7 @@
 //! - `actions` : dispatcher des actions locales `swarm_*` (réservées `ADMIN_ACTIONS`).
 
 pub mod actions;
+pub mod autoclaw;
 pub mod detect;
 pub mod jobs;
 pub mod logos;

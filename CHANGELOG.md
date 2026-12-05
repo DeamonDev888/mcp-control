@@ -1,3 +1,11 @@
+## [0.8.28] — 2026-12-04
+
+### Essaim Swarm — Intégration complète Antigravity (`agy` 1.5.24) & AutoClaw
+- **Catalogue complet des 20 modèles Antigravity (`src/swarm/actions.rs`, `src/ui/swarm.js`)** : ajout de tous les modèles `agy models` (Gemini 4 Neon Low/Medium/High/XHigh, Carbon Low/Medium/High, Hydrogen Low/Medium/High/XHigh, Orchestrator Neon/Carbon/Argon, Claude Sonnet 5.5 et Claude Opus 5.5 Low/Medium/High).
+- **Sonde `agy` asynchrone non bloquante (`src/swarm/actions.rs`, `src/manage/actions.rs`)** : `probe_antigravity_meta()` répond instantanément et rafraîchit `agy --version` (15 s) + `agy models` (35 s) en arrière-plan ; nouvelle action `swarm_refresh_antigravity` et bouton *Actualiser modèles* dans le Studio.
+- **Toutes les options Antigravity dans le Studio et la fiche agent (`src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui/app.js`)** : `--effort` (jusqu'à `max`), `--mode` (`auto`, `accept-edits`, `plan`), `AGY_ACCOUNT`, `--project`, `--agent`, `--print-timeout`, `--add-dir` et drapeaux (`--dangerously-skip-permissions`, `--sandbox`, `--disable-slash-commands`, `--remote-agent`, `--remote-control`).
+- **Intégration AutoClaw (`src/swarm/autoclaw.rs`, `src/swarm/actions.rs`, `src/ui/swarm.js`)** : sonde des profils Z.AI, actions MCP `swarm_autoclaw`, création/édition et corrections Clippy.
+
 ## [0.8.27] — 2026-12-04
 
 ### Machines SSH — badge LiteMCP et langage des serveurs distants
