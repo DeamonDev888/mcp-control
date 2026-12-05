@@ -937,8 +937,11 @@ function srvRow(s) {
     : '';
   const upd = srvUpdateInfo(s);
   const srvVer = upd.currentVer;
+  const directSshUpd = Boolean(s.via_ssh && !s.remote_id);
   const verPill = upd.hasUpdate
-    ? `<button type="button" class="srow-ver srow-ver-upd srow-ver-btn" data-act="open-store-update" data-store-id="${esc(upd.storeId)}" data-host="${esc(upd.host)}" title="Mise \u00e0 jour disponible (${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))})${upd.host !== 'local' ? ' sur ' + esc(upd.host) : ''} \u2014 ouvrir la boutique">${ic('download')} ${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))}</button>`
+    ? (directSshUpd
+        ? `<button type="button" class="srow-ver srow-ver-upd srow-ver-btn" data-act="update-server" data-store-id="${esc(upd.storeId)}" data-host="${esc(upd.host)}" data-id="${esc(s.id)}" title="Mise \u00e0 jour disponible (${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))}) sur ${esc(upd.host)} \u2014 mettre \u00e0 jour cette instance via SSH">${ic('download')} ${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))}</button>`
+        : `<button type="button" class="srow-ver srow-ver-upd srow-ver-btn" data-act="open-store-update" data-store-id="${esc(upd.storeId)}" data-host="${esc(upd.host)}" title="Mise \u00e0 jour disponible (${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))})${upd.host !== 'local' ? ' sur ' + esc(upd.host) : ''} \u2014 ouvrir la boutique">${ic('download')} ${esc(fmtStoreVer(srvVer))} \u2192 ${esc(fmtStoreVer(upd.latestVer))}</button>`)
     : srvVer
       ? `<span class="srow-ver" title="Version du serveur MCP">${esc(fmtStoreVer(srvVer))}</span>`
       : '';
@@ -5920,6 +5923,7 @@ async function updateServerDirect(storeId, targetHost, srvId, btn) {
   }
   const body = {action: 'update_store', id: storeId};
   if (host !== 'local') body.host = host;
+  if (srvId) body.server_id = srvId;
   const j = await postAction(body, {quiet: true});
   if (j.ok) {
     if (j.version) {
@@ -6967,7 +6971,7 @@ const ACT = {
   'store-machine': () => setStoreTargetHost(),
   'store-check-versions': el => checkStoreVersions(el),
   'open-store-update': (el, ev) => { if (ev) ev.stopPropagation(); openStoreToUpdate(el.dataset.storeId, el.dataset.host); },
-  'update-server': el => updateServerDirect(el.dataset.storeId, el.dataset.host, el.dataset.id, el),
+  'update-server': (el, ev) => { if (ev) ev.stopPropagation(); updateServerDirect(el.dataset.storeId, el.dataset.host, el.dataset.id, el); },
   'update-store': el => updateStore(el.dataset.id, el),
   'toggle-env-eye': el => toggleEnvEye(el),
   'install-store': el => installStore(el.dataset.id, el),

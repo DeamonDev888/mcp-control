@@ -6755,3 +6755,111 @@ fn import_peer_ssh_copies_start_cmd_for_native_controls() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn ssh_update_routing_distinguishes_store_port_from_external_instance() {
+    let path = tmp_config("cfg_ssh_update_routing.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+    {
+        let mut peers = lockv(&state.peers);
+        peers.insert(
+            "192.168.40.9".to_string(),
+            crate::types::Peer {
+                ip: "192.168.40.9".to_string(),
+                ui_port: 5090,
+                last_seen: crate::types::now_ts(),
+                via_ssh: true,
+                servers: json!({
+                    "servers": [{
+                        "id": "store-swarm-control",
+                        "transport": "http",
+                        "transport_info": { "port": 23081, "path": "/mcp" },
+                        "server_name": "swarm-control-2",
+                        "version": "0.7.1"
+                    }]
+                }),
+            },
+        );
+    }
+    let mk_srv = |id: &str, port: u16, name: &str| Server {
+        id: id.to_string(),
+        label: name.to_string(),
+        transport: Transport::Http {
+            host: Some("192.168.40.9".to_string()),
+            port,
+            path: "/mcp".to_string(),
+            tls: false,
+            headers: vec![],
+        },
+        origin: Origin::Discovered,
+        enabled: true,
+        state: SState::Up,
+        auto_restart: true,
+        favorite: false,
+        pid: None,
+        bound_host: Some("192.168.40.9".to_string()),
+        server_name: Some(name.to_string()),
+        version: Some("0.6.1".to_string()),
+        protocol: Some("2026-07-28".to_string()),
+        sse: false,
+        sse_endpoint: false,
+        ws: false,
+        lang: Some("rust".to_string()),
+        framework: Some("litemcp".to_string()),
+        in_container: false,
+        container_name: None,
+        via_ssh: true,
+        tools: vec![],
+        latency_ms: Some(10),
+        last_seen_ts: Some(crate::types::now_ts()),
+        last_error: None,
+        start_cmd: None,
+        tools_disabled: vec![],
+    };
+    {
+        let mut srvs = lockv(&state.servers);
+        srvs.push(mk_srv("net-192.168.40.9.23081", 23081, "swarm-control-2"));
+        srvs.push(mk_srv("net-192.168.40.9.23085", 23085, "swarm-control-1"));
+    }
+
+    assert!(
+        super::peers::ssh_server_matches_remote_store(
+            &state,
+            "192.168.40.9",
+            "net-192.168.40.9.23081",
+            "swarm-control"
+        ),
+        "le port 23081 correspond à store-swarm-control sur le pair"
+    );
+    assert!(
+        !super::peers::ssh_server_matches_remote_store(
+            &state,
+            "192.168.40.9",
+            "net-192.168.40.9.23085",
+            "swarm-control"
+        ),
+        "le port 23085 est une instance externe et ne doit PAS router vers store-swarm-control (23081)"
+    );
+
+    assert!(super::peers::binary_filename_matches_spec(
+        "/usr/local/bin/swarm-control",
+        "swarm-control"
+    ));
+    assert!(super::peers::binary_filename_matches_spec(
+        r"C:\Tools\swarm-control.exe",
+        "swarm-control"
+    ));
+    assert!(!super::peers::binary_filename_matches_spec(
+        "/usr/bin/python3",
+        "swarm-control"
+    ));
+
+    let raw = b"/usr/local/bin/swarm-control\0--port\023085\0--headless\0";
+    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        crate::probe::parse_proc_cmdline_args(&crate::probe::decode_hex_bytes(&hex)),
+        vec!["--port", "23085", "--headless"]
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
