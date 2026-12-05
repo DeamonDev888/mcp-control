@@ -63,7 +63,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </div>
     </div>
     <button type="button" data-act="store" aria-label="Boutique de serveurs MCP" title="Catalogue de serveurs MCP pr&ecirc;ts &agrave; installer"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx='9' cy='20' r='1.4'/><circle cx='17' cy='20' r='1.4'/><path d='M2.5 3.5h2.2l2.5 11.5h10.3l2-8H6'/></svg><span class="tb-lbl">Boutique</span></button>
-    <button type="button" id="tbAccess" data-act="access-open" aria-label="Acc&egrave;s et s&eacute;curit&eacute;" title="Acc&egrave;s &mdash; clients appair&eacute;s, demandes d'appairage et confirmations avant ex&eacute;cution"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 3 4.5 6v5.5c0 4.4 3.1 8.3 7.5 9.5 4.4-1.2 7.5-5.1 7.5-9.5V6L12 3Z'/><path d='m8.8 11.8 2.2 2.2 4.2-4.4'/></svg><span class="tb-lbl">Acc&egrave;s</span><span id="tbAccessN" class="tb-count" hidden>0</span></button>
+    <button type="button" id="tbAccess" data-act="access-open" aria-label="Acc&egrave;s et s&eacute;curit&eacute;" title="Acc&egrave;s (passerelle, tous les serveurs) &mdash; clients IA autoris&eacute;s, demandes d'appairage et confirmations avant ex&eacute;cution. Pour UN seul serveur : clic droit sur ce serveur."><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 3 4.5 6v5.5c0 4.4 3.1 8.3 7.5 9.5 4.4-1.2 7.5-5.1 7.5-9.5V6L12 3Z'/><path d='m8.8 11.8 2.2 2.2 4.2-4.4'/></svg><span class="tb-lbl">Acc&egrave;s</span><span id="tbAccessN" class="tb-count" hidden>0</span></button>
     <button type="button" data-act="settings-open" aria-label="R&eacute;glages du client" title="R&eacute;glages du client"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx='12' cy='12' r='3.1'/><path d='M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9'/></svg><span class="tb-lbl">R&eacute;glages</span></button>
     <button type="button" data-act="refresh-all" aria-label="Re-sonder tous les serveurs connus et d&eacute;couvrir les nouveaux" title="Re-sonder tous les serveurs connus et d&eacute;couvrir les nouveaux (tous ports en &eacute;coute)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M21 12a9 9 0 1 1-2.6-6.4L21 8'/><path d='M21 3v5h-5'/></svg></button>
   </div>
@@ -576,10 +576,20 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </svg>
       <div>
         <h2 id="dlgAccessTitle">Acc&egrave;s &amp; S&eacute;curit&eacute;</h2>
-        <p>Clients appair&eacute;s, demandes d'appairage, confirmations, identit&eacute; et journal d'audit</p>
+        <p>La porte d'entr&eacute;e de MCP Control : qui peut se connecter &agrave; <b>tous</b> vos serveurs</p>
       </div>
     </div>
     <button type="button" class="close" data-act="access-close" aria-label="Fermer" title="Fermer">&times;</button>
+  </div>
+  <div class="acc-scope" role="note" aria-label="Deux niveaux de s&eacute;curit&eacute;">
+    <div class="acc-scope-col here">
+      <div class="acc-scope-t"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 3 4.5 6v5.5c0 4.4 3.1 8.3 7.5 9.5 4.4-1.2 7.5-5.1 7.5-9.5V6L12 3Z'/></svg>Vous &ecirc;tes ici : la passerelle &rarr; TOUS les serveurs</div>
+      <div class="acc-scope-d">Vous d&eacute;cidez quels <b>clients IA</b> (Claude Code, Cursor, Hermes&hellip;) ont le droit de parler &agrave; MCP Control. Un client accept&eacute; ici atteint <b>tous vos serveurs</b>, selon ses droits : <i>lecture</i>, <i>pilotage</i>, <i>ex&eacute;cution</i>.</div>
+    </div>
+    <div class="acc-scope-col">
+      <div class="acc-scope-t"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x='4.5' y='10.5' width='15' height='10' rx='2'/><path d='M8 10.5V7a4 4 0 0 1 8 0v3.5'/></svg>Un seul serveur ? &rarr; clic droit dessus</div>
+      <div class="acc-scope-d">Dans la liste des serveurs, <b>clic droit</b> sur un serveur &rarr; section <b>&laquo;&nbsp;S&eacute;curit&eacute; de CE serveur&nbsp;&raquo;</b> : le verrouille pour qu'il n'ob&eacute;isse qu'&agrave; MCP Control. Les autres serveurs ne changent pas.</div>
+    </div>
   </div>
   <div class="set-shell">
     <nav class="set-nav" id="accessNav" role="tablist" aria-orientation="vertical" aria-label="Sections de l'&eacute;cran Acc&egrave;s">
@@ -2409,6 +2419,9 @@ mod tests {
             "renderResMemoryDrawer",
             "renderSwarmQuickCfg",
             "renderSwarmMcpSection",
+            "swarmAntigravityModels",
+            "swarmAgyAuthLabel",
+            "swarmCfgSetAgyProfile",
             "swarmPickTemplate",
             "swarmPickRunner",
             "swarmHermesYamlModel",
@@ -2506,8 +2519,8 @@ mod tests {
     /// pour run_agent et les tâches du lot ; création d'agent limitée aux natifs.
     #[test]
     fn swarm_ui_runner_generique_champ_libre_et_creation_native() {
-        // Suggestions : 3 natifs + 7 intégrés, rien d'autre (aucune requête inventée).
-        let natifs = "['claude', 'hermes', 'antigravity']";
+        // Suggestions : 5 natifs + 7 intégrés, rien d'autre (aucune requête inventée).
+        let natifs = "['claude', 'hermes', 'antigravity', 'arena', 'autoclaw']";
         let generiques = "['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot']";
         assert!(SWARM_JS.contains(natifs) && SWARM_JS.contains(generiques));
         assert!(SWARM_JS.contains("const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;"));
@@ -2555,6 +2568,23 @@ mod tests {
         assert!(studio.contains("id=\"swNewRunner\""));
         assert!(!studio.contains("swRunnerList"));
         assert!(studio.contains("Cr&eacute;ation limit&eacute;e aux runners natifs"));
+        assert!(!studio.contains("gemini-2.5-pro"));
+        assert!(
+            studio.contains("swNewSkill")
+                && studio.contains("swNewAgyEffort")
+                && studio.contains("swNewAgyAccount")
+                && studio.contains("sw-agy-banner"),
+            "renderSwarmCreateStudio() doit exposer skill.md, effort/compte et bandeau Antigravity"
+        );
+        let writable = fn_body(SWARM_JS, "swarmIsCfgFileWritable");
+        assert!(
+            writable.contains("'skill.md'") && writable.contains("runner === 'antigravity'"),
+            "swarmIsCfgFileWritable() doit autoriser skill.md pour antigravity"
+        );
+        assert!(
+            SWARM_CSS.contains(".sw-agy-banner") && SWARM_CSS.contains(".sw-quick-agy"),
+            "SWARM_CSS doit définir .sw-agy-banner et .sw-quick-agy"
+        );
     }
 
     #[test]
@@ -2630,9 +2660,24 @@ mod tests {
             ".sw-status-acts",
             ".sw-status-danger",
             ".sw-bg-opts",
+            ".sw-live-btn",
+            ".sw-search-wrap",
+            ".sw-agent-avatar",
+            ".sw-status-pill",
+            ".sw-btn-del",
+            ".dot.PAUSED",
         ] {
             assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
         }
+        assert!(
+            SWARM_CSS.contains(".sw-toolbar select,.sw-toolbar input{width:auto;"),
+            "SWARM_CSS doit contraindre .sw-toolbar select/input à width:auto pour éviter l'empilement sur 100%"
+        );
+        let filter_change = fn_body(SWARM_JS, "swarmFilterChange");
+        assert!(
+            filter_change.contains("swAgentSearch") && filter_change.contains("setSelectionRange"),
+            "swarmFilterChange() doit préserver le focus et le curseur dans #swAgentSearch"
+        );
     }
 
     /// Un serveur HTTPS (ex. Obsidian) doit afficher `https://` dans la fiche Infos
@@ -2659,5 +2704,139 @@ mod tests {
             row.contains("${obsClosed}"),
             "le badge doit être rendu dans la ligne"
         );
+    }
+
+    #[test]
+    fn swarm_agent_workspace_prompt_skill_harnais_tokens_compress_et_mcp() {
+        for fname in [
+            "renderSwarmAgentWorkspace",
+            "swarmParseHermesYamlSection",
+            "swarmUpdateHermesYamlSection",
+            "swarmParseHermesMcpServers",
+            "swarmParseMcpEntries",
+            "swarmAgentMcpAddFromMcc",
+            "swarmAgentMcpAddCustom",
+            "swarmAgentMcpRemove",
+            "swarmCfgSetTokens",
+            "swarmCfgSetCompress",
+        ] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(!body.is_empty(), "{fname}() doit être défini dans swarm.js");
+            assert!(
+                !body.contains("style=") && !body.contains(".style.") && !body.contains("onclick="),
+                "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
+            );
+        }
+
+        let sel = fn_body(APP_JS, "select");
+        assert!(
+            sel.contains("s.swarm_kind === 'resident') ? 'swarm-cfg' : 'outils'"),
+            "select() doit ouvrir directement la fiche d'un agent résident sur 'swarm-cfg'"
+        );
+        let ld = fn_body(APP_JS, "load");
+        assert!(
+            ld.contains("swarmOnDetailTab(detailTab, detailCache)"),
+            "load() doit charger automatiquement la configuration et le statut de l'agent résident"
+        );
+        let ws = fn_body(SWARM_JS, "renderSwarmAgentWorkspace");
+        for needle in [
+            "swPromptEditor",
+            "swSkillEditor",
+            "swTokMax",
+            "swCompEnabled",
+            "swQuickModel",
+            "swarm-clone-harness",
+            "renderSwarmMcpSection",
+        ] {
+            assert!(
+                ws.contains(needle),
+                "renderSwarmAgentWorkspace() doit contenir `{needle}`"
+            );
+        }
+        for cls in [
+            ".sw-card.is-clickable",
+            ".sw-agent-ws",
+            ".sw-agent-hero",
+            ".sw-agent-kpis",
+            ".sw-agent-grid",
+            ".sw-panel",
+            ".sw-preset-chip",
+            ".sw-mcp-mgr",
+            ".sw-mcp-row",
+            ".sw-mcp-custom-form",
+        ] {
+            assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
+        }
+    }
+
+    #[test]
+    fn swarm_autoclaw_harnais_studio_fiche_et_onglet() {
+        assert!(
+            SWARM_JS.contains("'autoclaw'"),
+            "SWARM_NATIVE_RUNNERS doit inclure `autoclaw`"
+        );
+        for fname in [
+            "renderSwarmAutoclawTab",
+            "swarmAutoclawMeta",
+            "swarmAutoclawProfiles",
+            "swarmAutoclawModels",
+            "swarmCfgSetAcMode",
+            "swarmAcRefresh",
+            "swarmAcDoctor",
+            "swarmAcInspect",
+            "swarmAcAction",
+            "swarmAcPurge",
+            "swarmAcSearchChange",
+        ] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(!body.is_empty(), "{fname}() doit être défini dans swarm.js");
+            assert!(
+                !body.contains("style=") && !body.contains(".style.") && !body.contains("onclick="),
+                "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
+            );
+        }
+        let studio = fn_body(SWARM_JS, "renderSwarmCreateStudio");
+        for needle in ["id: 'autoclaw'", "swNewAcMode", "swAcProfilePresets", "sw-ac-banner"] {
+            assert!(
+                studio.contains(needle),
+                "renderSwarmCreateStudio() doit contenir `{needle}`"
+            );
+        }
+        let ws = fn_body(SWARM_JS, "renderSwarmAgentWorkspace");
+        for needle in ["swQuickAcMode", "swarm-cfg-set-ac-mode", "swarm-ac-launch", "swarm-ac-stop"] {
+            assert!(
+                ws.contains(needle),
+                "renderSwarmAgentWorkspace() doit contenir `{needle}`"
+            );
+        }
+        for act in [
+            "'swarm-cfg-set-ac-mode'",
+            "'swarm-ac-refresh'",
+            "'swarm-ac-doctor'",
+            "'swarm-ac-doctor-close'",
+            "'swarm-ac-inspect'",
+            "'swarm-ac-inspect-close'",
+            "'swarm-ac-filter'",
+            "'swarm-ac-search'",
+            "'swarm-ac-launch'",
+            "'swarm-ac-stop'",
+            "'swarm-ac-adopt'",
+            "'swarm-ac-purge'",
+        ] {
+            assert!(
+                APP_JS.contains(act),
+                "APP_JS doit enregistrer l'action `{act}`"
+            );
+        }
+        for cls in [
+            ".tag.sw-runner-autoclaw",
+            ".sw-quick-ac",
+            ".sw-ac-banner",
+            ".sw-ac-wrap",
+            ".sw-ac-grid",
+            ".sw-ac-card",
+        ] {
+            assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
+        }
     }
 }

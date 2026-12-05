@@ -93,6 +93,7 @@ pub const ACTIONS: &[&str] = &[
     "swarm_bridge_action",
     "swarm_job_status",
     "swarm_sync_logos",
+    "swarm_autoclaw",
     "swarm_resident_history",
     "swarm_resident_logs",
     "swarm_resident_session",
