@@ -1,3 +1,9 @@
+## [0.8.29] — 2026-12-05
+
+### Essaim Swarm — Hermes : modèles à jour, runner `arena` retiré
+- **Modèles Hermes (`src/ui/swarm.js`)** : les suggestions (création d'agent, fiche agent) passent d'une liste périmée à `MiniMax-M4`, `MiniMax-M3.1-Flash`, `MiniMax-M3`, `deepseek-v4-pro`, `deepseek-v4-flash`, `glm-5.4`, `glm-5.3`, `claude-sonnet-5-5` (le fournisseur est déduit du nom par swarm-control).
+- **Runner `arena` retiré** (`src/swarm/actions.rs`, `src/ui.rs`, `src/ui/swarm.js`) : swarm-control 0.7.1 n'a plus de runner maison ; les agents d'AgentArena sont opérés par Hermes/AutoClaw.
+
 ## [0.8.28] — 2026-12-04
 
 ### Essaim Swarm — Intégration complète Antigravity (`agy` 1.5.24) & AutoClaw
