@@ -417,7 +417,20 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                             srv.state = SState::Up;
                             mark_confirmed_up(state, id);
                             srv.bound_host = res.host.clone();
+                            let prev_sn = srv.server_name.clone();
                             srv.server_name = res.name.clone();
+                            if srv.origin == Origin::Discovered {
+                                if let Some(ref new_sn) = res.name {
+                                    let label_was_auto = srv.label.trim().is_empty()
+                                        || srv.label.contains(':')
+                                        || prev_sn
+                                            .as_deref()
+                                            .is_some_and(|old| srv.label.eq_ignore_ascii_case(old));
+                                    if label_was_auto {
+                                        srv.label = new_sn.clone();
+                                    }
+                                }
+                            }
                             // Obsidian : `serverInfo.version` (1.0.0) est celle du serveur MCP
                             // embarqué, pas celle du plugin (5.6.0, lue dans manifest.json) :
                             // ne jamais écraser cette dernière, sinon la Boutique affiche

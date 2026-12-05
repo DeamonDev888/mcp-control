@@ -781,10 +781,17 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             // surcharge CONDITIONNELLE (audit 2026-10-26) : une sonde validée
             // sans serverInfo/version ne doit pas effacer ce qu'on savait déjà
             if let Some(n) = raw_name {
+                let prev_sn = existing.server_name.clone();
                 existing.server_name = Some(n.to_string());
-                // le label fabriqué « ip:port » suit le nom annoncé ; un label
-                // saisi par l'utilisateur est conservé
-                if existing.label.trim().is_empty() || existing.label.contains(':') {
+                // le label fabriqué « ip:port » ou égal à l'ancien nom annoncé suit le
+                // nouveau nom (ex. port réutilisé par un autre serveur MCP) ; un label
+                // saisi par l'utilisateur est conservé.
+                let label_was_auto = existing.label.trim().is_empty()
+                    || existing.label.contains(':')
+                    || prev_sn
+                        .as_deref()
+                        .is_some_and(|old| existing.label.eq_ignore_ascii_case(old));
+                if label_was_auto {
                     existing.label = n.to_string();
                 }
             }
