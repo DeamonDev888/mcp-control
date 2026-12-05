@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control"
-version = "0.8.28"
+version = "0.8.29"
 dependencies = [
  "keyring",
  "litemcp",
