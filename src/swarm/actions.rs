@@ -679,8 +679,7 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] =
-    &["claude", "hermes", "antigravity", "arena", "autoclaw"];
+pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "autoclaw"];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
@@ -1194,7 +1193,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "ok": false,
                         "error": format!(
                             "runner « {r} » : create_agent n'accepte que les runners natifs \
-                             (claude, hermes, antigravity, arena, autoclaw) ; un runner générique \
+                             (claude, hermes, antigravity, autoclaw) ; un runner générique \
                              se lance par run_agent, sans profil ni résidence"
                         )
                     }));
