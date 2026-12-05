@@ -1550,37 +1550,40 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
     ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))}</span>` : ''}
   </div>` : '';
 
+  const hermesMeta = swarmHarnessMetaFor('hermes');
+  const claudeMeta = swarmHarnessMetaFor('claude');
+  const runnerVerBadge = (meta, absentLabel) => {
+    if (!meta || Object.keys(meta).length === 0) return '';
+    if (meta.installed === false) return `<span class="tag sw-off">${esc(absentLabel || 'absent')}</span>`;
+    if (meta.update_available) {
+      return `<span class="tag sw-busy" title="Mise \u00e0 jour v${esc(meta.latest_version || '')} disponible">${meta.version ? 'v' + esc(meta.version) + ' ' : ''}&uarr;</span>`;
+    }
+    return meta.version ? `<span class="d-meta-pill">v${esc(meta.version)}</span>` : '';
+  };
+
   const runnerDefs = [
     {
       id: 'hermes',
       title: 'Hermes',
-      badge: runnerCounts.hermes ? `<span class="tag sw-idle">${esc(String(runnerCounts.hermes))} configur&eacute;${runnerCounts.hermes > 1 ? 's' : ''}</span>` : '<span class="d-meta-pill">profil YAML</span>',
+      badge: `${runnerVerBadge(hermesMeta, 'CLI absent')}${runnerCounts.hermes ? `<span class="tag sw-idle">${esc(String(runnerCounts.hermes))} configur&eacute;${runnerCounts.hermes > 1 ? 's' : ''}</span>` : (!hermesMeta.version && hermesMeta.installed !== false ? '<span class="d-meta-pill">profil YAML</span>' : '')}`,
       sub: 'Profil isol\u00e9 ~/.hermes (SOUL.md, config.yaml, clonage 1-clic)',
     },
     {
       id: 'antigravity',
       title: 'Antigravity',
-      badge: runnerCounts.antigravity
-        ? `<span class="tag sw-idle">${esc(String(runnerCounts.antigravity))} configur&eacute;${runnerCounts.antigravity > 1 ? 's' : ''}</span>`
-        : (agyMeta.installed === false
-            ? '<span class="tag sw-off">CLI absent</span>'
-            : `<span class="tag swarm-res">${agyMeta.version ? 'agy ' + esc(agyMeta.version) : 'CLI pr\u00eat'}</span>`),
+      badge: `${runnerVerBadge(agyMeta, 'CLI absent')}${runnerCounts.antigravity ? `<span class="tag sw-idle">${esc(String(runnerCounts.antigravity))} configur&eacute;${runnerCounts.antigravity > 1 ? 's' : ''}</span>` : (!agyMeta.version && agyMeta.installed !== false ? '<span class="tag swarm-res">CLI pr\u00eat</span>' : '')}`,
       sub: 'Ex\u00e9cution locale via agy CLI (compte Google / cr\u00e9dits IA, profil isol\u00e9, SKILL.md)',
     },
     {
       id: 'autoclaw',
       title: 'AutoClaw',
-      badge: runnerCounts.autoclaw
-        ? `<span class="tag sw-idle">${esc(String(runnerCounts.autoclaw))} configur&eacute;${runnerCounts.autoclaw > 1 ? 's' : ''}</span>`
-        : (acMeta.installed === false
-            ? '<span class="tag sw-off">App absente</span>'
-            : `<span class="tag swarm-res">${acProfiles.length ? esc(String(acProfiles.length)) + ' profils' : (acMeta.version ? 'v' + esc(acMeta.version) : 'Z.AI pr\u00eat')}</span>`),
+      badge: `${runnerVerBadge(acMeta, 'App absente')}${runnerCounts.autoclaw ? `<span class="tag sw-idle">${esc(String(runnerCounts.autoclaw))} configur&eacute;${runnerCounts.autoclaw > 1 ? 's' : ''}</span>` : (acProfiles.length ? `<span class="tag swarm-res">${esc(String(acProfiles.length))} profils</span>` : '')}`,
       sub: 'Harnais multi-profils Z.AI (1 profil = 1 compte, tours headless zcode, fen\u00eatre d\u00e9di\u00e9e)',
     },
     {
       id: 'claude',
       title: 'Claude Code',
-      badge: runnerCounts.claude ? `<span class="tag sw-idle">${esc(String(runnerCounts.claude))} configur&eacute;${runnerCounts.claude > 1 ? 's' : ''}</span>` : '<span class="d-meta-pill">cl&eacute; API</span>',
+      badge: `${runnerVerBadge(claudeMeta, 'CLI absent')}${runnerCounts.claude ? `<span class="tag sw-idle">${esc(String(runnerCounts.claude))} configur&eacute;${runnerCounts.claude > 1 ? 's' : ''}</span>` : (!claudeMeta.version && claudeMeta.installed !== false ? '<span class="d-meta-pill">cl&eacute; API</span>' : '')}`,
       sub: 'Claude CLI avec settings.json, .mcp.json et ANTHROPIC_AUTH_TOKEN',
     },
     {
@@ -1593,7 +1596,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
   const runnerCards = runnerDefs.map(r => {
     const isSel = defNewRunner === r.id;
     return `<button type="button" class="sw-runner-card ${isSel ? 'is-sel' : ''}" data-act="swarm-pick-runner" data-runner="${esc(r.id)}" aria-pressed="${isSel ? 'true' : 'false'}">
-      <span class="sw-runner-top"><span class="sw-runner-nm">${swarmRunnerIcon(r.id, 'lg')}<span>${esc(r.title)}</span></span>${r.badge}</span>
+      <span class="sw-runner-top"><span class="sw-runner-nm">${swarmRunnerIcon(r.id, 'lg')}<span>${esc(r.title)}</span></span><span class="sw-runner-badges">${r.badge}</span></span>
       <span class="sw-runner-sub">${esc(r.sub)}</span>
     </button>`;
   }).join('');
