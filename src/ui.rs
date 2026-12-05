@@ -2845,8 +2845,54 @@ mod tests {
             ".sw-ac-wrap",
             ".sw-ac-grid",
             ".sw-ac-card",
+            ".sw-harness-grid",
+            ".sw-harness-verbar",
         ] {
             assert!(SWARM_CSS.contains(cls), "SWARM_CSS doit définir `{cls}`");
+        }
+    }
+
+    #[test]
+    fn swarm_harnais_et_comptes_unifies_version_et_maj() {
+        let view = fn_body(SWARM_JS, "renderSwarmView");
+        assert!(
+            !view.contains("data-tab=\"autoclaw\""),
+            "l'onglet AutoClaw ne doit plus être un onglet racine isolé dans renderSwarmView()"
+        );
+        assert!(
+            view.contains("data-tab=\"harnesses\"") && view.contains("renderSwarmHarnessesTab"),
+            "renderSwarmView() doit exposer l'onglet unifié Harnais & Comptes"
+        );
+        for fname in [
+            "renderSwarmHarnessesTab",
+            "swarmHarnessBadgeHtml",
+            "swarmSetHarnessTab",
+            "swarmOpenHarness",
+            "swarmHarnessRefresh",
+            "swarmHarnessCheckUpdate",
+            "swarmHarnessUpdate",
+            "swarmHarnessCreateFrom",
+        ] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(!body.is_empty(), "{fname}() doit être défini dans swarm.js");
+            assert!(
+                !body.contains("style=") && !body.contains(".style.") && !body.contains("onclick="),
+                "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
+            );
+        }
+        for act in [
+            "'swarm-harness-tab'",
+            "'swarm-open-harness'",
+            "'swarm-harness-refresh'",
+            "'swarm-harness-check-update'",
+            "'swarm-harness-update'",
+            "'swarm-harness-out-close'",
+            "'swarm-harness-create'",
+        ] {
+            assert!(
+                APP_JS.contains(act),
+                "APP_JS doit enregistrer l'action `{act}`"
+            );
         }
     }
 }

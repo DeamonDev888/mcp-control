@@ -328,6 +328,8 @@
 .sw-ac-card-id{display:flex;align-items:center;gap:0.5rem;min-width:0}
 .sw-ac-card-id .nm{font:700 0.875rem/1.2 var(--sans);color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sw-ac-detail{margin-top:0.125rem}
+.sw-harness-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:0.5625rem}
+.sw-harness-verbar{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;padding:0.625rem 0.75rem;border-radius:var(--r3);background:var(--elevated);border:1px solid var(--border-soft)}
 .sw-quick-env{display:grid;grid-template-columns:1fr 1fr auto;gap:0.4375rem;align-items:center}
 .sw-quick-sched{display:grid;grid-template-columns:85px 115px 1fr auto auto;gap:0.4375rem;align-items:center}
 .sw-bridge-box{display:flex;flex-direction:column;gap:0.5rem;padding:0.625rem 0.75rem;border-radius:var(--r3);background:var(--elevated);border:1px solid var(--border-soft)}

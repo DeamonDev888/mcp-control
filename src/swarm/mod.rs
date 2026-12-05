@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod autoclaw;
 pub mod detect;
+pub mod harnesses;
 pub mod jobs;
 pub mod logos;
 pub mod rpc;

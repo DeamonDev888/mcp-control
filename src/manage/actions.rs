@@ -95,6 +95,7 @@ pub const ACTIONS: &[&str] = &[
     "swarm_job_status",
     "swarm_sync_logos",
     "swarm_autoclaw",
+    "swarm_harness_action",
     "swarm_resident_history",
     "swarm_resident_logs",
     "swarm_resident_session",

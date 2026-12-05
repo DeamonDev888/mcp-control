@@ -3,7 +3,7 @@
    askConfirm, load, state, selectedId, activeView, swarmLogoUrl.
    CSP stricte : aucun attribut style, aucune mutation directe de style, aucun on*, toutes les actions dans ACT. */
 
-let swarmTab = 'hive'; // 'hive' | 'agents' | 'autoclaw' | 'console' | 'runs'
+let swarmTab = 'hive'; // 'hive' | 'agents' | 'harnesses' | 'console' | 'runs'
 let swarmData = null;
 let swarmLoading = false;
 let swarmLive = true;
@@ -46,6 +46,9 @@ let swarmAutoclawInspect = null;
 let swarmAutoclawSearch = '';
 let swarmAutoclawFilter = 'all'; // 'all' | 'running' | 'connected' | 'unlinked'
 let swarmAutoclawBusy = {};
+let swarmHarnessTab = 'hermes'; // 'hermes' | 'antigravity' | 'claude' | 'autoclaw'
+let swarmHarnessBusy = {};
+let swarmHarnessUpdateOut = null; // {harness, text, ok}
 let swarmStreamOut = null; // {instId, runId, agentName, text, timestamp, isComplete, status}
 let swarmPollTimer = null;
 let swarmParallelDraft = [
@@ -947,8 +950,8 @@ function renderSwarmView(skipIfSame) {
     bodyHtml = renderSwarmHiveTab(insts, ress, agents, jobs);
   } else if (swarmTab === 'agents') {
     bodyHtml = renderSwarmAgentsTab(insts, agents);
-  } else if (swarmTab === 'autoclaw') {
-    bodyHtml = renderSwarmAutoclawTab(insts, agents);
+  } else if (swarmTab === 'harnesses') {
+    bodyHtml = renderSwarmHarnessesTab(insts, agents);
   } else if (swarmTab === 'console') {
     bodyHtml = renderSwarmConsoleTab(insts, ress, agents, jobs);
   } else if (swarmTab === 'runs') {
@@ -1002,7 +1005,7 @@ function renderSwarmView(skipIfSame) {
     <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
       <button type="button" class="sw-tab ${swarmTab==='hive'?'sel':''}" role="tab" aria-selected="${swarmTab==='hive'?'true':'false'}" data-act="swarm-tab" data-tab="hive">${ic('activity')}<span>Vue d'ensemble</span><span class="sw-tab-badge">${esc(String(ress.length))}</span></button>
       <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents">${ic('monitor')}<span>Agents</span><span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='autoclaw'?'sel':''}" role="tab" aria-selected="${swarmTab==='autoclaw'?'true':'false'}" data-act="swarm-tab" data-tab="autoclaw">${swarmRunnerIcon('autoclaw')}<span>AutoClaw</span><span class="sw-tab-badge">${esc(String(swarmAutoclawProfiles().length))}</span></button>
+      <button type="button" class="sw-tab ${swarmTab==='harnesses'?'sel':''}" role="tab" aria-selected="${swarmTab==='harnesses'?'true':'false'}" data-act="swarm-tab" data-tab="harnesses">${ic('lock')}<span>Harnais &amp; Comptes</span>${swarmHarnessBadgeHtml()}</button>
       <button type="button" class="sw-tab ${swarmTab==='console'?'sel':''}" role="tab" aria-selected="${swarmTab==='console'?'true':'false'}" data-act="swarm-tab" data-tab="console">${ic('terminal')}<span>Console &amp; Config</span></button>
       <button type="button" class="sw-tab ${swarmTab==='runs'?'sel':''}" role="tab" aria-selected="${swarmTab==='runs'?'true':'false'}" data-act="swarm-tab" data-tab="runs">${ic('zap')}<span>Runs &amp; Parall&egrave;le</span>${(runningJobs + activeRuns) ? `<span class="sw-tab-badge">${esc(String(runningJobs + activeRuns))}</span>` : ''}</button>
     </div>
@@ -1667,6 +1670,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
       <span class="d-meta-pill">${esc(String(acMeta.connected || 0))} connect&eacute;(s)</span>
       <span class="d-meta-pill">${esc(String(acMeta.running || 0))} fen&ecirc;tre(s)</span>
       <span class="d-meta-pill">${esc(String(acModels.length))} mod&egrave;le(s)</span>
+      <button type="button" data-act="swarm-open-harness" data-harness="autoclaw">G&eacute;rer profils &amp; comptes</button>
     </div>
     <span class="sw-lbl-hint">Saisissez le nom d'un profil existant pour l'adopter, ou un nouveau nom pour cr&eacute;er son dossier</span>
   </div>` : '';
@@ -3028,6 +3032,7 @@ function renderSwarmAgentWorkspace(opts) {
         ${sameNameRunners.length > 1 ? `<div class="sw-preset-row"><span>Profils disponibles :</span>${sameNameRunners.map(a => `<button type="button" class="sw-preset-chip ${a.runner === activeRunner ? 'is-sel' : ''}" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${esc(a.runner || '?')}</button>`).join('')}</div>` : ''}
         <div class="sw-toolbar">
           <button type="button" data-act="swarm-clone-harness" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}" ${(!instId || isGlobalRo) ? 'disabled' : ''}>Dupliquer vers un autre harnais&hellip;</button>
+          ${['hermes', 'antigravity', 'claude', 'autoclaw'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
         </div>
       </div>
     </div>
@@ -5355,6 +5360,345 @@ async function swarmAcPurge(profile) {
   } finally {
     delete swarmAutoclawBusy[profile];
     renderSwarmView(false);
+  }
+}
+
+function swarmHarnessMetaFor(id) {
+  if (id === 'autoclaw') return swarmAutoclawMeta();
+  return (swarmData && swarmData[id]) || {};
+}
+
+function swarmHarnessBadgeHtml() {
+  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw'];
+  const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id).update_available)).length;
+  if (updates > 0) {
+    return `<span class="tag sw-busy" title="${esc(String(updates))} mise(s) \u00e0 jour disponible(s)">${esc(String(updates))} MAJ</span>`;
+  }
+  const installed = ids.filter(id => swarmHarnessMetaFor(id).installed !== false).length;
+  return `<span class="sw-tab-badge">${esc(String(installed))}/4</span>`;
+}
+
+function renderSwarmHarnessesTab(insts, agents) {
+  const allAgents = agents || [];
+  const hermesMeta = swarmHarnessMetaFor('hermes');
+  const agyMeta = swarmHarnessMetaFor('antigravity');
+  const claudeMeta = swarmHarnessMetaFor('claude');
+  const acMeta = swarmHarnessMetaFor('autoclaw');
+  const acProfiles = swarmAutoclawProfiles();
+  const hermesProfiles = Array.isArray(hermesMeta.profiles) ? hermesMeta.profiles : [];
+  const agyModels = swarmAntigravityModels();
+
+  const cards = [
+    {
+      id: 'hermes',
+      title: 'Hermes',
+      meta: hermesMeta,
+      sub: `${hermesProfiles.length} profil(s) ~/.hermes \u00b7 ${allAgents.filter(a => a.runner === 'hermes').length} agent(s)`,
+    },
+    {
+      id: 'antigravity',
+      title: 'Antigravity',
+      meta: agyMeta,
+      sub: `${swarmAgyAuthLabel(agyMeta.auth_mode)} \u00b7 ${agyModels.length} mod\u00e8le(s)`,
+    },
+    {
+      id: 'claude',
+      title: 'Claude Code',
+      meta: claudeMeta,
+      sub: claudeMeta.account_email
+        ? `${claudeMeta.account_email}${claudeMeta.subscription ? ' (' + claudeMeta.subscription + ')' : ''}`
+        : (claudeMeta.has_api_key || claudeMeta.has_auth_token ? 'Cl\u00e9 API / Jeton configur\u00e9' : 'Non configur\u00e9'),
+    },
+    {
+      id: 'autoclaw',
+      title: 'AutoClaw',
+      meta: acMeta,
+      sub: `${acProfiles.length} profil(s) \u00b7 ${acMeta.connected || 0} connect\u00e9(s) \u00b7 ${acMeta.running || 0} fen\u00eatre(s)`,
+    },
+  ];
+
+  const activeId = cards.some(c => c.id === swarmHarnessTab) ? swarmHarnessTab : 'hermes';
+  const activeCard = cards.find(c => c.id === activeId) || cards[0];
+  const m = activeCard.meta || {};
+  const busyAll = Boolean(swarmHarnessBusy.all);
+  const busyCur = Boolean(swarmHarnessBusy[activeId] || busyAll);
+
+  const cardsHtml = `<div class="sw-harness-grid" role="tablist" aria-label="S\u00e9lectionner un harnais">${cards.map(c => {
+    const isSel = c.id === activeId;
+    const cm = c.meta || {};
+    const verBadge = cm.installed === false
+      ? '<span class="tag sw-off">Absent</span>'
+      : (cm.update_available
+          ? `<span class="tag sw-busy" title="Nouvelle version ${esc(cm.latest_version || '')} disponible">MAJ ${esc(cm.latest_version || '')}</span>`
+          : `<span class="tag sw-idle">${cm.version ? 'v' + esc(cm.version) : 'Install\u00e9'}</span>`);
+    return `<button type="button" class="sw-runner-card ${isSel ? 'is-sel' : ''}" role="tab" aria-selected="${isSel ? 'true' : 'false'}" data-act="swarm-harness-tab" data-harness="${esc(c.id)}">
+      <span class="sw-runner-top"><span class="sw-runner-nm">${swarmRunnerIcon(c.id, 'lg')}<span>${esc(c.title)}</span></span>${verBadge}</span>
+      <span class="sw-runner-sub">${esc(c.sub)}</span>
+    </button>`;
+  }).join('')}</div>`;
+
+  const updateBarHtml = `<div class="sw-harness-verbar">
+    <div class="sw-ac-banner-l">
+      ${swarmRunnerIcon(activeId, 'lg')}
+      <b>${esc(activeCard.title)}</b>
+      <span class="tag ${m.installed === false ? 'sw-off' : 'sw-idle'}">${m.installed === false ? 'Non install\u00e9' : (m.version ? 'v' + esc(m.version) : 'Install\u00e9')}</span>
+      ${m.latest_version ? `<span class="tag ${m.update_available ? 'sw-busy' : 'swarm-res'}">${m.update_available ? 'MAJ disponible : v' + esc(m.latest_version) : '\u00c0 jour (v' + esc(m.latest_version) + ')'}</span>` : ''}
+      ${m.binary ? `<span class="srow-pill" title="${esc(m.binary)}">${esc(m.binary)}</span>` : ''}
+      ${m.update_note ? `<span class="sw-lbl-hint">${esc(m.update_note)}</span>` : ''}
+    </div>
+    <div class="sw-toolbar">
+      <button type="button" data-act="swarm-harness-check-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier MAJ</button>
+      <button type="button" class="${m.update_available ? 'primary' : ''}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${(busyCur || m.installed === false) ? 'disabled' : ''}>${ic('download')} ${busyCur ? 'Mise \u00e0 jour\u2026' : (m.update_available ? 'Mettre \u00e0 jour' : 'Forcer MAJ')}</button>
+      <button type="button" data-act="swarm-harness-refresh" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>Actualiser</button>
+    </div>
+  </div>`;
+
+  const updateOutHtml = swarmHarnessUpdateOut && swarmHarnessUpdateOut.harness === activeId
+    ? `<div class="sw-panel sw-ac-detail">
+        <div class="sw-panel-head">
+          <span>Journal de mise &agrave; jour &mdash; ${esc(activeCard.title)}</span>
+          <button type="button" data-act="swarm-harness-out-close">Fermer</button>
+        </div>
+        <div class="sw-panel-body">
+          <pre class="sw-stream-pre">${escPre(swarmHarnessUpdateOut.text || '')}</pre>
+        </div>
+      </div>`
+    : '';
+
+  let detailHtml = '';
+  if (activeId === 'autoclaw') {
+    detailHtml = renderSwarmAutoclawTab(insts, allAgents);
+  } else if (activeId === 'hermes') {
+    const linkedHermes = new Map();
+    allAgents.filter(a => a.runner === 'hermes').forEach(a => linkedHermes.set((a.name || '').toLowerCase(), a));
+    const profCards = hermesProfiles.length
+      ? `<div class="sw-ac-grid">${hermesProfiles.map(p => {
+          const nm = String(p.name || 'default');
+          const keys = Array.isArray(p.env_keys) ? p.env_keys : [];
+          const linkedAg = linkedHermes.get(nm.toLowerCase()) || null;
+          return `<div class="sw-ac-card">
+            <div class="sw-ac-card-head">
+              <div class="sw-ac-card-id">
+                ${swarmRunnerIcon('hermes', 'lg')}
+                <span class="nm" title="${esc(p.path || nm)}">${esc(nm)}${p.is_default ? ' (d\u00e9faut)' : ''}</span>
+              </div>
+              ${p.provider ? `<span class="tag sw-idle">${esc(p.provider)}</span>` : '<span class="d-meta-pill">provider ?</span>'}
+            </div>
+            <div class="sw-card-meta">
+              ${p.model ? `<span class="sw-model-pill" title="${esc(p.model)}">${esc(p.model)}</span>` : ''}
+              ${p.base_url ? `<span class="srow-pill" title="${esc(p.base_url)}">${esc(p.base_url.replace(/^https?:\/\//, ''))}</span>` : ''}
+              ${linkedAg ? '<span class="tag swarm-res">agent li&eacute;</span>' : ''}
+            </div>
+            <div class="sw-card-meta">
+              ${keys.length ? keys.map(k => `<span class="d-meta-pill" title="Cl\u00e9 pr\u00e9sente dans .env (valeur masqu\u00e9e)">${esc(k)} \u00b7 ***</span>`).join('') : '<span class="sw-lbl-hint">Aucune cl\u00e9 API d\u00e9tect\u00e9e dans .env</span>'}
+            </div>
+            <div class="sw-card-acts">
+              ${linkedAg
+                ? `<button type="button" class="primary" data-act="swarm-inspect-agent" data-inst="${esc(linkedAg._instanceId)}" data-name="${esc(linkedAg.name)}" data-runner="hermes">${ic('gear')} G&eacute;rer l'agent</button>`
+                : `<button type="button" data-act="swarm-harness-create" data-runner="hermes" data-clone="${esc(p.is_default ? '' : nm)}">+ Cr&eacute;er agent depuis ce profil</button>`}
+            </div>
+          </div>`;
+        }).join('')}</div>`
+      : '<div class="sw-empty">Aucun profil Hermes d&eacute;tect&eacute; sous <code>~/.hermes</code>.</div>';
+    detailHtml = `<div class="sw-ac-wrap">
+      <div class="sw-preset-row">
+        ${hermesMeta.profilesRoot ? `<span class="srow-pill">${esc(hermesMeta.profilesRoot)}</span>` : ''}
+        <span class="d-meta-pill">${esc(String(hermesProfiles.length))} profil(s) locaux</span>
+        <span class="d-meta-pill">${esc(String(linkedHermes.size))} agent(s) Swarm Hermes</span>
+      </div>
+      ${profCards}
+    </div>`;
+  } else if (activeId === 'antigravity') {
+    const agyAgents = allAgents.filter(a => a.runner === 'antigravity');
+    const skills = Array.isArray(agyMeta.global_skills) ? agyMeta.global_skills : [];
+    const agyCards = agyAgents.length
+      ? `<div class="sw-ac-grid">${agyAgents.map(a => `<div class="sw-ac-card">
+          <div class="sw-ac-card-head">
+            <div class="sw-ac-card-id">
+              ${swarmRunnerIcon('antigravity', 'lg')}
+              <span class="nm">${esc(a.name)}</span>
+            </div>
+            <span class="tag ${a.resident ? 'sw-idle' : 'swarm-res'}">${a.resident ? 'R\u00e9sident' : 'Agent'}</span>
+          </div>
+          <div class="sw-card-meta">
+            ${a.model ? `<span class="sw-model-pill">${esc(a.model)}</span>` : '<span class="d-meta-pill">mod\u00e8le d\u00e9faut</span>'}
+          </div>
+          <div class="sw-card-acts">
+            <button type="button" class="primary" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="antigravity">${ic('gear')} G&eacute;rer</button>
+          </div>
+        </div>`).join('')}</div>`
+      : '<div class="sw-empty">Aucun agent Antigravity configur&eacute; pour le moment.</div>';
+    detailHtml = `<div class="sw-ac-wrap">
+      <div class="sw-agy-banner">
+        <div class="sw-agy-banner-l">
+          <span class="tag ${agyMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(swarmAgyAuthLabel(agyMeta.auth_mode))}</span>
+          <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le(s)${agyMeta.models_live ? ' (live)' : ''}</span>
+          <span class="d-meta-pill">${esc(String(skills.length))} skill(s) globaux</span>
+        </div>
+        <div class="sw-toolbar">
+          <button type="button" data-act="swarm-agy-refresh">${ic('refresh')} Actualiser mod&egrave;les</button>
+          <button type="button" class="primary" data-act="swarm-harness-create" data-runner="antigravity">+ Nouvel agent Antigravity</button>
+        </div>
+      </div>
+      <div class="sw-preset-row"><span>Mod&egrave;les disponibles :</span>${agyModels.slice(0, 12).map(mod => `<span class="d-meta-pill" title="${esc(mod.id)}">${esc(mod.label || mod.id)} \u00b7 ${esc(swarmAgyTierLabel(mod.tier))}</span>`).join('')}</div>
+      ${skills.length ? `<div class="sw-preset-row"><span>Skills globaux :</span>${skills.slice(0, 12).map(sk => `<span class="d-meta-pill">${esc(sk)}</span>`).join('')}</div>` : ''}
+      ${agyCards}
+    </div>`;
+  } else if (activeId === 'claude') {
+    const claudeAgents = allAgents.filter(a => a.runner === 'claude');
+    const envKeys = Array.isArray(claudeMeta.env_keys) ? claudeMeta.env_keys : [];
+    const mcps = Array.isArray(claudeMeta.mcp_servers) ? claudeMeta.mcp_servers : [];
+    const authLabel = claudeMeta.auth_mode === 'both'
+      ? 'Compte Claude + Cl\u00e9/Jeton API'
+      : (claudeMeta.auth_mode === 'account'
+          ? 'Compte Claude (OAuth)'
+          : (claudeMeta.auth_mode === 'token' ? 'Cl\u00e9 API / Jeton' : 'Non configur\u00e9'));
+    const claudeCards = claudeAgents.length
+      ? `<div class="sw-ac-grid">${claudeAgents.map(a => `<div class="sw-ac-card">
+          <div class="sw-ac-card-head">
+            <div class="sw-ac-card-id">
+              ${swarmRunnerIcon('claude', 'lg')}
+              <span class="nm">${esc(a.name)}</span>
+            </div>
+            <span class="tag ${a.resident ? 'sw-idle' : 'swarm-res'}">${a.resident ? 'R\u00e9sident' : 'Agent'}</span>
+          </div>
+          <div class="sw-card-meta">
+            ${a.model ? `<span class="sw-model-pill">${esc(a.model)}</span>` : '<span class="d-meta-pill">mod\u00e8le d\u00e9faut</span>'}
+            ${a.hasSession ? '<span class="tag sw-idle">session</span>' : ''}
+          </div>
+          <div class="sw-card-acts">
+            <button type="button" class="primary" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="claude">${ic('gear')} G&eacute;rer</button>
+          </div>
+        </div>`).join('')}</div>`
+      : '<div class="sw-empty">Aucun agent Claude Code configur&eacute; pour le moment.</div>';
+    detailHtml = `<div class="sw-ac-wrap">
+      <div class="sw-panel">
+        <div class="sw-panel-head">
+          <span>Authentification &amp; Credentials Claude Code</span>
+          <div class="sw-toolbar">
+            <span class="tag ${claudeMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(authLabel)}</span>
+            <button type="button" class="primary" data-act="swarm-harness-create" data-runner="claude">+ Nouvel agent Claude</button>
+          </div>
+        </div>
+        <div class="sw-panel-body">
+          <div class="sw-preset-row">
+            ${claudeMeta.account_email ? `<span class="tag sw-idle">Compte : ${esc(claudeMeta.account_email)}</span>` : '<span class="d-meta-pill">Aucun compte OAuth d\u00e9tect\u00e9</span>'}
+            ${claudeMeta.subscription ? `<span class="tag swarm">${esc(claudeMeta.subscription)}</span>` : ''}
+            ${claudeMeta.has_api_key ? '<span class="tag sw-idle">ANTHROPIC_API_KEY \u00b7 ***</span>' : ''}
+            ${claudeMeta.has_auth_token ? '<span class="tag sw-idle">ANTHROPIC_AUTH_TOKEN \u00b7 ***</span>' : ''}
+            ${envKeys.filter(k => k !== 'ANTHROPIC_API_KEY' && k !== 'ANTHROPIC_AUTH_TOKEN').map(k => `<span class="d-meta-pill">${esc(k)} \u00b7 ***</span>`).join('')}
+          </div>
+          ${mcps.length ? `<div class="sw-preset-row"><span>MCP globaux (~/.claude.json) :</span>${mcps.slice(0, 12).map(n => `<span class="d-meta-pill">${esc(n)}</span>`).join('')}</div>` : ''}
+        </div>
+      </div>
+      ${claudeCards}
+    </div>`;
+  }
+
+  return `<div class="sw-ac-wrap">
+    <div class="sw-sec-head">
+      <h2>Harnais, Comptes &amp; Versions</h2>
+      <div class="sw-toolbar">
+        <button type="button" data-act="swarm-harness-check-update" data-harness="all" ${busyAll ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier toutes les MAJ</button>
+        <button type="button" data-act="swarm-harness-refresh" data-harness="all" ${busyAll ? 'disabled' : ''}>Actualiser tout</button>
+      </div>
+    </div>
+    ${cardsHtml}
+    ${updateBarHtml}
+    ${updateOutHtml}
+    ${detailHtml}
+  </div>`;
+}
+
+function swarmSetHarnessTab(harness) {
+  if (!harness) return;
+  swarmHarnessTab = harness;
+  renderSwarmView(false);
+}
+
+function swarmOpenHarness(harness) {
+  if (harness) swarmHarnessTab = harness;
+  swarmInspectedAgent = null;
+  swarmTab = 'harnesses';
+  renderSwarmView(false);
+}
+
+function swarmApplyHarnessPayload(j) {
+  if (!j || !swarmData) return;
+  for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude']) {
+    if (j[k]) swarmData[k] = j[k];
+  }
+}
+
+async function swarmHarnessRefresh(harness) {
+  const h = harness || 'all';
+  swarmHarnessBusy[h] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction({action: 'swarm_harness_action', op: 'refresh', harness: h});
+    if (j && j.ok) {
+      swarmApplyHarnessPayload(j);
+      if (h === 'all' || h === 'autoclaw') swarmAutoclawLive = null;
+      toast(`Harnais ${h === 'all' ? 'actualis\u00e9s' : h + ' actualis\u00e9'}`, 'ok', 2000);
+    }
+  } finally {
+    delete swarmHarnessBusy[h];
+    renderSwarmView(false);
+  }
+}
+
+async function swarmHarnessCheckUpdate(harness) {
+  const h = harness || 'all';
+  swarmHarnessBusy[h] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction({action: 'swarm_harness_action', op: 'check_update', harness: h});
+    if (j && j.ok) {
+      swarmApplyHarnessPayload(j);
+      const res = j.results || {};
+      const avail = Object.values(res).filter(r => r && r.update_available).length;
+      toast(avail > 0 ? `${avail} mise(s) \u00e0 jour disponible(s)` : 'Tous les harnais v\u00e9rifi\u00e9s sont \u00e0 jour', 'ok', 2800);
+    }
+  } finally {
+    delete swarmHarnessBusy[h];
+    renderSwarmView(false);
+  }
+}
+
+async function swarmHarnessUpdate(harness) {
+  if (!harness) return;
+  swarmHarnessBusy[harness] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction({action: 'swarm_harness_action', op: 'update', harness});
+    if (j && j.ok) {
+      swarmApplyHarnessPayload(j);
+      const out = (j.data && j.data.output) || 'Mise \u00e0 jour termin\u00e9e';
+      swarmHarnessUpdateOut = {harness, text: out, ok: true};
+      toast(j.data && j.data.updated ? `${harness} mis \u00e0 jour` : out, 'ok', 3200);
+    } else if (j && j.error) {
+      swarmHarnessUpdateOut = {harness, text: String(j.error), ok: false};
+    }
+  } finally {
+    delete swarmHarnessBusy[harness];
+    renderSwarmView(false);
+  }
+}
+
+function swarmHarnessUpdateOutClose() {
+  swarmHarnessUpdateOut = null;
+  renderSwarmView(false);
+}
+
+function swarmHarnessCreateFrom(runner, cloneName) {
+  swarmNewRunner = runner || 'hermes';
+  swarmCreateOpen = true;
+  swarmInspectedAgent = null;
+  swarmTab = 'agents';
+  renderSwarmView(false);
+  if (cloneName) {
+    const el = document.getElementById('swNewClone');
+    if (el) el.value = cloneName;
   }
 }
 
