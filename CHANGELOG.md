@@ -1,3 +1,8 @@
+## [0.8.32] — 2026-12-05
+
+### Machines SSH & Découverte — Synchronisation du label quand un port change d'identité
+- **Mise à jour automatique du label (`src/manage/peers.rs`, `src/manage/scans.rs`)** : lorsqu'un port découvert (local ou SSH) est repris par un autre serveur MCP (ex. un port libéré par un agent résident `swarm-trade4` repris par `swarm-control-2`), le `label` suit désormais automatiquement le nouveau `server_name` s'il correspondait à l'ancien nom annoncé (les labels personnalisés saisis par l'utilisateur restent préservés).
+
 ## [0.8.31] — 2026-12-05
 
 ### Essaim Swarm — AutoClaw sur Linux/macOS comme en local
