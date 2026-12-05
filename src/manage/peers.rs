@@ -1092,3 +1092,258 @@ pub fn ssh_remote_action(state: &Arc<AppState>, ip: &str, req: &Value) -> Value 
     }
     rep
 }
+
+/// Indique si le serveur local `server_id` (ex. `net-192.168.40.9.23081`) correspond
+/// au port EXACT du serveur Boutique `store-<store_id>` sur le pair SSH `ip`.
+/// Évite qu'un clic « Mettre à jour » sur une instance externe (ex. port 23085)
+/// ne mette silencieusement à jour une autre instance Boutique (ex. port 23081).
+pub fn ssh_server_matches_remote_store(
+    state: &Arc<AppState>,
+    ip: &str,
+    server_id: &str,
+    store_id: &str,
+) -> bool {
+    let want_port = {
+        let servers = lockv(&state.servers);
+        servers
+            .iter()
+            .find(|s| s.id == server_id)
+            .and_then(|s| match &s.transport {
+                Transport::Http {
+                    host: Some(h),
+                    port,
+                    ..
+                } if h == ip => Some(*port),
+                _ => None,
+            })
+    };
+    let Some(port) = want_port else {
+        return false;
+    };
+    let want_rid = if store_id.starts_with("store-") {
+        store_id.to_string()
+    } else {
+        format!("store-{store_id}")
+    };
+    let peers = lockv(&state.peers);
+    peers
+        .get(ip)
+        .and_then(|p| p.servers.get("servers"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| {
+            arr.iter().any(|ps| {
+                ps.get("id").and_then(Value::as_str) == Some(want_rid.as_str())
+                    && ps.get("transport").and_then(Value::as_str) == Some("http")
+                    && ps
+                        .get("transport_info")
+                        .and_then(|t| t.get("port"))
+                        .and_then(Value::as_u64)
+                        == Some(port as u64)
+            })
+        })
+}
+
+/// Vérifie que le nom de fichier de `exe_path` correspond strictement à `bin_name`
+/// (ou `<bin_name>.exe` sous Windows) avant tout remplacement binaire distant.
+pub(crate) fn binary_filename_matches_spec(exe_path: &str, bin_name: &str) -> bool {
+    let fname = exe_path
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if fname.is_empty() {
+        return false;
+    }
+    fname.eq_ignore_ascii_case(bin_name) || fname.eq_ignore_ascii_case(&format!("{bin_name}.exe"))
+}
+
+/// Met à jour IN-PLACE un serveur binaire GitHub Releases (ex. `swarm-control`)
+/// tournant sur un port précis d'une machine SSH (instance externe hors Boutique
+/// distante) : inspecte le PID/exécutable/args sur ce port, télécharge le binaire
+/// officiel vérifié par SHA-256, remplace l'exécutable atomiquement et redémarre
+/// CETTE instance exacte (sans créer de doublon ni toucher une autre instance).
+pub fn ssh_update_server_binary(
+    state: &Arc<AppState>,
+    ip: &str,
+    server_id: &str,
+    store_id: &str,
+) -> Value {
+    let ip_trim = ip.trim();
+    let item_id = store_id.strip_prefix("store-").unwrap_or(store_id);
+    let Some(rel_spec) = find_github_release(item_id) else {
+        return json!({
+            "ok": false,
+            "error": format!(
+                "serveur externe non géré par la Boutique distante ({server_id}) : mise à jour in-place réservée aux binaires GitHub Releases"
+            )
+        });
+    };
+    let host_cfg = {
+        let st = lockv(&state.settings);
+        st.ssh_hosts.iter().find(|h| h.ip == ip_trim).cloned()
+    };
+    let Some(host_cfg) = host_cfg else {
+        return json!({
+            "ok": false,
+            "error": format!("machine SSH inconnue : {ip_trim} — enregistrez-la d'abord dans Machines")
+        });
+    };
+    let (port, existing_cmd) = {
+        let servers = lockv(&state.servers);
+        let Some(s) = servers.iter().find(|s| s.id == server_id) else {
+            return json!({"ok": false, "error": format!("serveur inconnu : {server_id}")});
+        };
+        let Transport::Http {
+            host: Some(ref h),
+            port,
+            ..
+        } = s.transport
+        else {
+            return json!({"ok": false, "error": "serveur SSH HTTP attendu"});
+        };
+        if h != ip_trim {
+            return json!({"ok": false, "error": "hôte SSH incohérent avec le serveur ciblé"});
+        }
+        (port, s.start_cmd.clone())
+    };
+
+    let target = probe::SshTarget::from_host(&host_cfg);
+    let (os, arch) = match get_ssh_status(state, ip_trim).and_then(|st| st.os.zip(st.arch)) {
+        Some(pair) => pair,
+        None => match probe::ssh_inspect_remote(&target, 8) {
+            Ok(env) => (env.os, env.arch),
+            Err(e) => return json!({"ok": false, "error": e}),
+        },
+    };
+
+    let (tag, assets) = match fetch_github_latest_release(rel_spec.repo) {
+        Ok(v) => v,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
+    let Some(asset) = select_release_asset(rel_spec, &os, &arch, &assets) else {
+        return json!({
+            "ok": false,
+            "error": format!("aucun binaire {} publié pour {os}/{arch} ({tag})", rel_spec.bin_name)
+        });
+    };
+    let new_ver = tag.strip_prefix('v').unwrap_or(&tag).to_string();
+
+    // Inspecter le processus exact écoutant sur `port` (ou repli `start_cmd` s'il est arrêté).
+    let (old_pid, exe_path, launch_args, launch_cwd) = match probe::ssh_inspect_port_process(
+        &target,
+        Some(&os),
+        port,
+    ) {
+        Ok(p) => (Some(p.pid), p.exe, p.args, p.cwd),
+        Err(inspect_err) => match existing_cmd {
+            Some(sc) if !sc.program.trim().is_empty() => (None, sc.program, sc.args, sc.workdir),
+            _ => {
+                return json!({
+                    "ok": false,
+                    "error": format!(
+                        "impossible d'identifier le binaire sur {ip_trim}:{port} ({inspect_err})"
+                    )
+                });
+            }
+        },
+    };
+
+    if !binary_filename_matches_spec(&exe_path, rel_spec.bin_name) {
+        return json!({
+            "ok": false,
+            "error": format!(
+                "refus de mise à jour : le binaire sur {ip_trim}:{port} ({exe_path}) ne correspond pas à « {} »",
+                rel_spec.bin_name
+            )
+        });
+    }
+
+    add_log(
+        state,
+        "info",
+        &format!(
+            "[ssh {ip_trim}] mise à jour in-place de {server_id} ({exe_path}) vers v{new_ver}…"
+        ),
+    );
+    if let Err(e) = probe::ssh_replace_binary_verified(
+        &target,
+        &os,
+        &exe_path,
+        &asset.download_url,
+        asset.sha256.as_deref(),
+    ) {
+        return json!({
+            "ok": false,
+            "error": format!("remplacement du binaire sur {ip_trim}:{port} échoué : {e}")
+        });
+    }
+
+    // Arrêter l'ancien PID, puis vérifier si un superviseur (ex. systemd) l'a déjà
+    // relancé sur le même port avant de lancer manuellement le nouveau binaire.
+    if let Some(pid) = old_pid {
+        let _ = probe::ssh_kill_pids(&target, Some(&os), &[pid], false);
+        for _ in 0..8 {
+            let cur = probe::ssh_port_listeners(&target, Some(&os), port);
+            if !cur.iter().any(|(p, _)| *p == pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+    }
+
+    // Attendre brièvement un éventuel redémarrage systemd (Restart=always) pour éviter un doublon.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let listeners_after = probe::ssh_port_listeners(&target, Some(&os), port);
+    let new_pid = if let Some((restarted_pid, _)) = listeners_after.first() {
+        Some(*restarted_pid)
+    } else {
+        let cmd = StartCmd {
+            program: exe_path.clone(),
+            args: launch_args.clone(),
+            workdir: launch_cwd.clone(),
+            env: Vec::new(),
+        };
+        match probe::ssh_spawn_remote(&target, Some(&os), &cmd) {
+            Ok(p) => p,
+            Err(e) => {
+                return json!({
+                    "ok": false,
+                    "error": format!("binaire mis à jour ({exe_path}) mais relance échouée : {e}")
+                });
+            }
+        }
+    };
+
+    {
+        let mut servers = lockv(&state.servers);
+        if let Some(s) = servers.iter_mut().find(|s| s.id == server_id) {
+            s.version = Some(new_ver.clone());
+            s.pid = new_pid;
+            if s.start_cmd.is_none() {
+                s.start_cmd = Some(StartCmd {
+                    program: exe_path.clone(),
+                    args: launch_args,
+                    workdir: launch_cwd,
+                    env: Vec::new(),
+                });
+            }
+        }
+    }
+    let _ = save_config_checked(state);
+    add_log(
+        state,
+        "info",
+        &format!("[ssh {ip_trim}] {server_id} mis à jour in-place vers v{new_ver} ({exe_path})"),
+    );
+    #[cfg(not(test))]
+    cycle_via_pool(state, &[server_id.to_string()]);
+    json!({
+        "ok": true,
+        "id": server_id,
+        "host": ip_trim,
+        "version": new_ver,
+        "binary": exe_path,
+        "in_place": true,
+    })
+}

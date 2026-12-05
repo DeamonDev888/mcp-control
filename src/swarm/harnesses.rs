@@ -598,8 +598,12 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
         "autoclaw" => (
             current_version.map(String::from),
             Some(
-                "Mise \u{00e0} jour g\u{00e9}r\u{00e9}e par l'application desktop AutoClaw"
-                    .to_string(),
+                if cfg!(any(windows, target_os = "macos")) {
+                    "Mise \u{00e0} jour g\u{00e9}r\u{00e9}e par l'application desktop AutoClaw"
+                } else {
+                    "Linux : mise \u{00e0} jour par r\u{00e9}installation du paquet AutoClaw"
+                }
+                .to_string(),
             ),
         ),
         _ => (None, None),
@@ -665,7 +669,11 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
             return Ok(json!({
                 "harness": "autoclaw",
                 "updated": false,
-                "output": "AutoClaw se met \u{00e0} jour directement depuis sa fen\u{00ea}tre desktop (ouvrez un profil AutoClaw).",
+                "output": if cfg!(any(windows, target_os = "macos")) {
+                    "AutoClaw se met \u{00e0} jour directement depuis sa fen\u{00ea}tre desktop (ouvrez un profil AutoClaw)."
+                } else {
+                    "Linux : AutoClaw n'a pas de mise \u{00e0} jour en ligne de commande. R\u{00e9}installez le paquet plus r\u{00e9}cent (site officiel Z.AI) puis relancez la sonde ; mcp-control ne t\u{00e9}l\u{00e9}charge pas cet installeur."
+                },
             }));
         }
         other => return Err(format!("harnais inconnu : {other}")),

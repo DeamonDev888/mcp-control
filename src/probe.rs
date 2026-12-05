@@ -3971,6 +3971,232 @@ pub fn ssh_restart_cli(
     ssh_ensure_cli_running(target, os, cli_path)
 }
 
+/// Détails d'un processus distant écoutant sur un port TCP donné (inspecté via SSH).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemotePortProcess {
+    pub pid: u32,
+    pub exe: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+}
+
+/// Découpe un buffer `/proc/<pid>/cmdline` (séparé par `\0`) en arguments (sans argv[0]).
+pub(crate) fn parse_proc_cmdline_args(raw: &[u8]) -> Vec<String> {
+    let mut parts = raw
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).to_string());
+    let _argv0 = parts.next();
+    parts.collect()
+}
+
+/// Décode un flux hexadécimal (ex. `od -An -tx1` ou `xxd -p`) en octets bruts.
+pub(crate) fn decode_hex_bytes(hex: &str) -> Vec<u8> {
+    let clean: Vec<u8> = hex.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    let mut out = Vec::with_capacity(clean.len() / 2);
+    #[allow(clippy::chunks_exact_to_as_chunks)]
+    // `as_chunks` exige une Rust plus récente que le MSRV
+    for pair in clean.chunks_exact(2) {
+        if let Ok(s) = std::str::from_utf8(pair) {
+            if let Ok(b) = u8::from_str_radix(s, 16) {
+                out.push(b);
+            }
+        }
+    }
+    out
+}
+
+/// Inspecte le processus distant qui écoute sur `port` via SSH : PID, chemin de
+/// l'exécutable, arguments de lancement et dossier de travail.
+pub fn ssh_inspect_port_process(
+    target: &SshTarget<'_>,
+    os_hint: Option<&str>,
+    port: u16,
+) -> Result<RemotePortProcess, String> {
+    let listeners = ssh_port_listeners(target, os_hint, port);
+    let Some((pid, _img)) = listeners.into_iter().next() else {
+        return Err(format!(
+            "aucun processus en écoute sur le port distant {port}"
+        ));
+    };
+    let is_win = os_hint.is_some_and(|o| normalize_remote_os(o) == "windows");
+    if is_win {
+        let ps = format!(
+            "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}' -ErrorAction Stop; \
+             Write-Output ('__EXE__' + $p.ExecutablePath); \
+             Write-Output ('__CMD__' + $p.CommandLine)"
+        );
+        let cmd = format!(
+            "powershell -NoProfile -NonInteractive -Command {}",
+            ps_quote(&ps)?
+        );
+        let out = ssh_exec_target(target, &cmd, 8)?;
+        let exe = out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("__EXE__"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("exécutable introuvable pour le PID distant {pid}"))?
+            .to_string();
+        let raw_cmd = out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("__CMD__"))
+            .unwrap_or("")
+            .trim();
+        let args = if raw_cmd.is_empty() {
+            Vec::new()
+        } else {
+            let trimmed = raw_cmd
+                .strip_prefix(&format!("\"{exe}\""))
+                .or_else(|| raw_cmd.strip_prefix(&exe))
+                .unwrap_or(raw_cmd)
+                .trim();
+            trimmed.split_whitespace().map(String::from).collect()
+        };
+        return Ok(RemotePortProcess {
+            pid,
+            exe,
+            args,
+            cwd: None,
+        });
+    }
+
+    let remote_cmd = format!(
+        "EXE=$(readlink -f /proc/{pid}/exe 2>/dev/null || true); \
+         CWD=$(readlink -f /proc/{pid}/cwd 2>/dev/null || true); \
+         HEX=$(od -An -tx1 -v /proc/{pid}/cmdline 2>/dev/null | tr -d ' \\n\\r\\t' || true); \
+         printf '__EXE__%s\\n__CWD__%s\\n__CMDHEX__%s\\n' \"$EXE\" \"$CWD\" \"$HEX\""
+    );
+    let out = ssh_exec_target(target, &remote_cmd, 8)?;
+    let raw_exe = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("__EXE__"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "impossible de lire /proc/{pid}/exe sur la machine distante (droits insuffisants ?)"
+            )
+        })?;
+    let exe = raw_exe
+        .strip_suffix(" (deleted)")
+        .unwrap_or(raw_exe)
+        .to_string();
+    let cwd = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("__CWD__"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let args = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("__CMDHEX__"))
+        .map(|h| parse_proc_cmdline_args(&decode_hex_bytes(h)))
+        .unwrap_or_default();
+    Ok(RemotePortProcess {
+        pid,
+        exe,
+        args,
+        cwd,
+    })
+}
+
+/// Télécharge un binaire depuis une URL GitHub Releases HTTPS sur la machine distante,
+/// vérifie son empreinte SHA-256 (si fournie) et remplace atomiquement `dest_path`
+/// en sauvegardant l'ancien fichier vers `<dest_path>.old`.
+pub fn ssh_replace_binary_verified(
+    target: &SshTarget<'_>,
+    os: &str,
+    dest_path: &str,
+    url: &str,
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    let dest = dest_path.trim();
+    if dest.is_empty() || dest.chars().any(|c| c.is_control()) {
+        return Err("chemin binaire distant invalide".to_string());
+    }
+    if !url.starts_with("https://github.com/")
+        || url.len() > 300
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("URL de téléchargement distante hors table blanche".to_string());
+    }
+    if let Some(sha) = expected_sha256 {
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("empreinte SHA-256 attendue invalide".to_string());
+        }
+    }
+    let os_norm = normalize_remote_os(os);
+    if os_norm == "windows" {
+        let sha_check = match expected_sha256 {
+            Some(sha) => format!(
+                "$got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); \
+                 if ($got -ne {sha_q}) {{ Remove-Item -Force $tmp -ErrorAction SilentlyContinue; throw ('SHA-256 invalide : ' + $got) }}; ",
+                sha_q = ps_quote(&sha.to_ascii_lowercase())?
+            ),
+            None => String::new(),
+        };
+        let ps_script = format!(
+            "$ErrorActionPreference = 'Stop'; \
+             $bin = {dest_q}; \
+             $tmp = $bin + '.tmp.' + $PID; \
+             Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri {url_q} -OutFile $tmp; \
+             {sha_check}\
+             if (Test-Path $bin) {{ $old = $bin + '.old'; Remove-Item -Force $old -ErrorAction SilentlyContinue; Move-Item -Force $bin $old -ErrorAction SilentlyContinue }}; \
+             Move-Item -Force $tmp $bin; \
+             Write-Output '__MCC_REPLACED__'",
+            dest_q = ps_quote(dest)?,
+            url_q = ps_quote(url)?,
+        );
+        let cmd = format!(
+            "powershell -NoProfile -NonInteractive -Command {}",
+            ps_quote(&ps_script)?
+        );
+        let out = ssh_exec_target(target, &cmd, 30)?;
+        if out.contains("__MCC_REPLACED__") {
+            return Ok(());
+        }
+        return Err("remplacement du binaire Windows distant incomplet".to_string());
+    }
+    if os_norm != "linux" && os_norm != "macos" {
+        return Err(format!("OS distant non pris en charge : {os}"));
+    }
+    let dest_q = posix_shell_quote(dest)?;
+    let url_q = posix_shell_quote(url)?;
+    let sha_block = match expected_sha256 {
+        Some(sha) => format!(
+            "if command -v sha256sum >/dev/null 2>&1; then GOT=$(sha256sum \"$TMP\" | awk '{{print $1}}'); \
+             elif command -v shasum >/dev/null 2>&1; then GOT=$(shasum -a 256 \"$TMP\" | awk '{{print $1}}'); \
+             elif command -v openssl >/dev/null 2>&1; then GOT=$(openssl dgst -sha256 \"$TMP\" | awk '{{print $NF}}'); \
+             else rm -f \"$TMP\"; echo 'sha256sum/shasum introuvable' >&2; exit 1; fi; \
+             GOT=$(printf '%s' \"$GOT\" | tr 'A-F' 'a-f'); \
+             if [ \"$GOT\" != {sha_q} ]; then rm -f \"$TMP\"; echo \"SHA-256 invalide : $GOT\" >&2; exit 1; fi; ",
+            sha_q = posix_shell_quote(&sha.to_ascii_lowercase())?
+        ),
+        None => String::new(),
+    };
+    let cmd = format!(
+        "set -e; \
+         BIN={dest_q}; \
+         TMP=\"${{BIN}}.tmp.$$\"; \
+         rm -f \"$TMP\"; \
+         if command -v curl >/dev/null 2>&1; then curl -fsSL --proto =https --tlsv1.2 -m 120 -o \"$TMP\" {url_q}; \
+         elif command -v wget >/dev/null 2>&1; then wget -q -T 120 -O \"$TMP\" {url_q}; \
+         else echo 'curl ou wget requis' >&2; exit 1; fi; \
+         {sha_block}\
+         chmod 755 \"$TMP\"; \
+         if [ -f \"$BIN\" ]; then cp -f \"$BIN\" \"${{BIN}}.old\" 2>/dev/null || true; fi; \
+         mv -f \"$TMP\" \"$BIN\"; \
+         echo '__MCC_REPLACED__'"
+    );
+    let out = ssh_exec_target(target, &cmd, 30)?;
+    if out.contains("__MCC_REPLACED__") {
+        Ok(())
+    } else {
+        Err("remplacement du binaire distant incomplet".to_string())
+    }
+}
+
 /// Lit l'état assaini du pair `mcp-control` distant via SSH :
 /// 1. `mcp-control auth state` (CLI >= 0.8.9) ;
 /// 2. repli `state-cache.json` (zéro secret, compatible v0.8.8).

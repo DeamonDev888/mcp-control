@@ -1,3 +1,12 @@
+## [0.8.31] — 2026-12-05
+
+### Essaim Swarm — AutoClaw sur Linux/macOS comme en local
+- **Détection multi-OS d'AutoClaw (`src/swarm/autoclaw.rs`)** : le moteur d'un serveur Linux (et d'un Mac) sonde désormais ses propres emplacements — `/opt/AutoClaw2`, `~/.local/share`, `~/Applications`, AppImage extraite (`squashfs-root`), `/usr/local/bin`, `/usr/bin`, `AutoClaw2.app` — puis le `PATH`, au lieu des seuls chemins Windows. Le moteur `zcode.cjs` est cherché à côté du binaire (`resources/vendor/zcode` ou `resources/app`) et dans `Contents/Resources/app` sous macOS ; `AUTOCLAW_BIN`/`AUTOCLAW_ENGINE` restent prioritaires.
+- **Fiche AutoClaw enrichie** : champs `os` et `installHint` (où installer / comment déclarer le binaire), affichés en infobulle sur la pastille « AutoClaw absent » du Studio et de la fiche.
+- **Mise à jour AutoClaw honnête sur serveur sans écran** : le message n'envoie plus vers « la fenêtre desktop » sous Linux (réinstaller le paquet plus récent ; mcp-control ne télécharge pas l'installeur).
+- Fusion de `main` (0.8.29 : runner `arena` retiré) dans la ligne 0.8.30, conflits résolus en gardant les presets Hermes de 0.8.30.
+
+
 ## [0.8.30] — 2026-12-05
 
 ### Machines SSH — Parité complète avec la gestion locale
@@ -6,7 +15,7 @@
 - **Mise à jour du CLI `mcp-control` distant via SSH (`src/probe.rs`, `src/manage/peers.rs`, `src/manage/json.rs`, `src/ui/app.js`)** : détection `cli_update_available` sur les hôtes SSH, bouton **Mettre à jour CLI** (vérifié SHA-256 + redémarrage propre via `ssh_restart_cli`) dans l'en-tête du groupe SSH et dans **Machines**, et bouton de redécouverte rapide dans la barre latérale.
 
 ### Essaim Swarm — Onglet Harnais & Comptes unifié
-- **Harnais & Comptes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : gestion unifiée de Hermes, Antigravity, Claude Code et AutoClaw avec versions et état de mise à jour sur chaque carte du Studio, presets modèles Hermes à jour (`glm-5.4`, `deepseek-flash`, `MiniMax-M4`, sans Claude) et alignement des compteurs sur l'instance sélectionnée.
+- **Harnais & Comptes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : gestion unifiée de Hermes, Antigravity, Claude Code et AutoClaw avec versions et état de mise à jour sur chaque carte du Studio, presets modèles Hermes à jour (`glm-5.4`, `deepseek-flash`, `MiniMax-M4`) et alignement des compteurs sur l'instance sélectionnée.
 
 ## [0.8.29] — 2026-12-05
 

@@ -108,7 +108,9 @@ fn resolve_store_meta(
     {
         let sn_norm = sn.to_ascii_lowercase().replace('_', "-");
         if let Some(it) = super::store::find_store_item(&sn_norm) {
-            return (Some(it.id.to_string()), None);
+            if !s.via_ssh || super::store::find_github_release(it.id).is_some() {
+                return (Some(it.id.to_string()), None);
+            }
         }
     }
     (None, None)

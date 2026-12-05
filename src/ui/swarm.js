@@ -114,14 +114,6 @@ function swarmIconSvg(cls, name, kind, agentCls) {
   return `<img class="${cls || 'ic-hornet'} swarm-img" src="${esc(src)}" alt="" aria-hidden="true">`;
 }
 
-// Modèles proposés pour Hermes (identifiants natifs ; le fournisseur est déduit du nom côté
-// swarm-control : MiniMax → minimax-cn, deepseek → deepseek, glm → zai, claude → anthropic…).
-const SWARM_HERMES_MODELS = [
-  'MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3',
-  'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro',
-  'glm-5.4', 'glm-5.4-flash',
-];
-
 const SWARM_RUNNER_META = {
   hermes: 'Hermes (Nous Research)',
   claude: 'Claude Code (Anthropic)',
@@ -1683,7 +1675,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents) {
 
   const acBannerHtml = defNewRunner === 'autoclaw' ? `<div class="sw-ac-banner">
     <div class="sw-ac-banner-l">
-      <span class="tag ${acMeta.installed === false ? 'sw-off' : 'sw-idle'}">${acMeta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (acMeta.version ? ' v' + esc(acMeta.version) : ' d\u00e9tect\u00e9'))}</span>
+      <span title="${esc(acMeta.installHint || '')}" class="tag ${acMeta.installed === false ? 'sw-off' : 'sw-idle'}">${acMeta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (acMeta.version ? ' v' + esc(acMeta.version) : ' d\u00e9tect\u00e9'))}</span>
       <span class="tag ${acMeta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${acMeta.engineInstalled === false ? 'zcode absent' : 'zcode headless pr\u00eat'}</span>
       <span class="d-meta-pill">${esc(String(acProfiles.length))} profil(s)</span>
       <span class="d-meta-pill">${esc(String(acMeta.connected || 0))} connect&eacute;(s)</span>
@@ -5241,7 +5233,7 @@ function renderSwarmAutoclawTab(insts, agents) {
   return `<div class="sw-ac-wrap">
     <div class="sw-ac-banner">
       <div class="sw-ac-banner-l">
-        <span class="tag ${meta.installed === false ? 'sw-off' : 'sw-idle'}">${meta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (meta.version ? ' v' + esc(meta.version) : ' install\u00e9'))}</span>
+        <span title="${esc(meta.installHint || '')}" class="tag ${meta.installed === false ? 'sw-off' : 'sw-idle'}">${meta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (meta.version ? ' v' + esc(meta.version) : ' install\u00e9'))}</span>
         <span class="tag ${meta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${meta.engineInstalled === false ? 'zcode.cjs absent' : 'moteur zcode.cjs pr\u00eat'}</span>
         <span class="d-meta-pill">${esc(String(profiles.length))} profil(s)</span>
         <span class="d-meta-pill">${esc(String(connectedCount))} connect&eacute;(s)</span>

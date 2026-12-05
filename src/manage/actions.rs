@@ -814,6 +814,29 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             | "obsidian_install_plugin"
     ) {
         if let Some(remote_host) = remote_target_host(&req) {
+            if action == "update_store" {
+                if let Some(srv_id) = req
+                    .get("server_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let store_id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                    if !super::peers::ssh_server_matches_remote_store(
+                        state,
+                        &remote_host,
+                        srv_id,
+                        store_id,
+                    ) {
+                        return super::peers::ssh_update_server_binary(
+                            state,
+                            &remote_host,
+                            srv_id,
+                            store_id,
+                        );
+                    }
+                }
+            }
             return super::peers::ssh_remote_action(state, &remote_host, &req);
         }
     }
