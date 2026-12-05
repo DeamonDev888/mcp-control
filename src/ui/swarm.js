@@ -1409,8 +1409,6 @@ function swarmAgyAuthLabel(mode) {
   return 'Non authentifi\u00e9';
 }
 
-const SWARM_HERMES_MODELS = ['glm-5.4', 'glm-5.4-flash', 'deepseek-flash', 'deepseek-reasoner', 'MiniMax-M4'];
-
 function swarmHermesModels() {
   const seen = new Set();
   const out = [];
