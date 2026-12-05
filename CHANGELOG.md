@@ -6,6 +6,16 @@
 - **Toutes les options Antigravity dans le Studio et la fiche agent (`src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui/app.js`)** : `--effort` (jusqu'à `max`), `--mode` (`auto`, `accept-edits`, `plan`), `AGY_ACCOUNT`, `--project`, `--agent`, `--print-timeout`, `--add-dir` et drapeaux (`--dangerously-skip-permissions`, `--sandbox`, `--disable-slash-commands`, `--remote-agent`, `--remote-control`).
 - **Intégration AutoClaw (`src/swarm/autoclaw.rs`, `src/swarm/actions.rs`, `src/ui/swarm.js`)** : sonde des profils Z.AI, actions MCP `swarm_autoclaw`, création/édition et corrections Clippy.
 
+## [0.8.26] — 2026-12-04
+
+### Machines SSH — serveurs LiteMCP stateless (swarm-control distant)
+- **Sonde SSH 2026-07-28 (`src/probe.rs`)** : la découverte d'une machine SSH et le poll de ses serveurs n'envoyaient qu'un `initialize` 2024-11-05, que swarm-control (LiteMCP strict) refuse (`-32020`). Les ports qui répondent du JSON-RPC sans être validés sont maintenant re-sondés en `server/discover` + `tools/list` (`Mcp-Method`, `_meta`) ; l'instance `swarm-control-N` et les résidents `swarm-<agent>` d'un serveur distant apparaissent dans l'onglet **Swarm** et leurs outils s'appellent via SSH en mode stateless.
+
+## [0.8.25] — 2026-12-04
+
+### Essaim Swarm — agents AgentArena (runner `arena`)
+- **Runner natif `arena` (`src/swarm/actions.rs`, `src/ui/swarm.js`, `src/ui.rs`)** : le runner `arena` de swarm-control 0.6.0 (agents de trading d'AgentArena, toujours résidents) rejoint les runners natifs : libellé, icône, carte du Studio de création d'agent (compteur d'agents configurés) et liste des suggestions de runner. Les agents créés et opérés par swarm-control apparaissent dans l'onglet **Swarm** comme tout résident `swarm-<agent>`.
+
 ## [0.8.24] — 2026-12-03
 
 ### Documentation & captures (`README.md`, `assets/`)
