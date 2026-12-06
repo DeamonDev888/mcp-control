@@ -1,3 +1,14 @@
+## [0.8.35] — 2026-12-05
+
+### Machines SSH — Gestion complète, diagnostics et anti-doublon
+- **Verrou OS & anti-doublon processus (`src/lib.rs`, `src/probe.rs`, `src/manage/{peers,autostart,config,scans,actions}.rs`, `src/auth/cli.rs`)** : ajout du verrou exclusif `<config_dir>/mcp-control.lock` en mode headless, sérialisation par IP (`ssh_host_mutex`), filtrage de `mcp-control` dans les sondes de découverte/import, déduplication de `ssh_hosts`, sonde élargie `ui_port` + `5090..=5099` avec attente `pgrep -x mcp-control`, et garde XDG autostart sous Linux sans écran / avec `systemd` actif.
+- **Diagnostics et contrôle SSH complet (`src/types.rs`, `src/probe.rs`, `src/manage/{peers,actions,json}.rs`, `src/auth.rs`)** : relevé `latency_ms`, `mcp_proc_count`, `swarm_proc_count` et `systemd_active` ; nouvelles actions admin `ssh_test`, `ssh_cli_control` (`start` / `restart` / `stop` / `dedup`) et `ssh_config_hosts` (`~/.ssh/config`) ; option `remove_servers` sur `ssh_forget`.
+- **Interface SSH complète & autocomplétion (`src/ui.rs`, `src/ui/app.js`, `src/ui/app.css`)** : bouton `+ SSH` et accès direct `Gérer` + pastille d'état dans la barre latérale ; modale `#machineDlg` enrichie (`Tester SSH`, `Modifier` / `Annuler`, `Importer ~/.ssh/config`, `Tout re-sonder`, alertes de doublons + `Dédupliquer`, `Redémarrer CLI`, `Arrêter CLI`, suppression optionnelle des serveurs associés) ; `<datalist id="sshHostList">` sur `#fHttpHost` avec activation automatique de `#fViaSsh`.
+
+### Essaim Swarm & UI — Audit, thèmes et ergonomie
+- **Création & pilotage Swarm (`src/ui/swarm.js`, `src/swarm/{actions,autoclaw,harnesses,tools,rpc}.rs`, `src/gateway.rs`)** : création/adoption AutoClaw dédiée (`resident`/`executable`/`unit` désactivés), sélecteur d'instance cible `#swNewInst`, support TLS et en-têtes sur les appels SSH (`ProxyTarget::Ssh`), presets modèles Hermes et options Claude/Antigravity, `swarm_refresh_antigravity` autorisé, timeout sur `run_version_cmd` et `scan_running_dirs` sans fenêtre PowerShell.
+- **Thèmes Dark/Light & ergonomie (`src/ui/app.css`, `src/ui/swarm.css`, `src/ui/app.js`, `src/ui/swarm.js`)** : ajout de `color-scheme: dark` / `light` et exclusion des cases à cocher/radios du style champ texte, grilles adaptatives (`.tiles`, `.dash-grid`, `.sw-kpis`, `.sw-agent-kpis`), onglets Swarm multi-lignes sans chevauchement, cartes runners uniformes, libellés du studio sur 1 ligne et infobulles d'erreur complètes sur le tableau de bord.
+
 ## [0.8.34] — 2026-12-05
 
 ### Machines SSH — Mise à jour in-place des binaires `root` (`/usr/local/bin`) et labels résidents
