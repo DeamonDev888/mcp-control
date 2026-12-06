@@ -1,3 +1,10 @@
+## [0.8.37] — 2026-12-06
+
+### Essaim Swarm — Alignement CLI Hermes complet, menus contextuels & UX guidée
+- **Sonde & alignement CLI Hermes (`src/swarm/harnesses.rs`, `src/ui/swarm.js`)** : résolution `HERMES_HOME` identique au CLI officiel (`%LOCALAPPDATA%\hermes` sous Windows, repli `~/.hermes`), priorité au binaire natif `hermes.exe` avant les wrappers `.cmd`, lecture instantanée de la version locale (`install-stamp.json` / tag git `hermes-agent`) doublée d'une sonde CLI `hermes --version` en arrière-plan (`20 s`, canal, commit, Python), inspection sans secret de `active_profile` et du pool `auth.json`, filtrage des dossiers internes (`.deleted`, `_backups_*`), et alignement des mises à jour sur `hermes update --check` / `hermes update --yes`.
+- **Menus contextuels clic droit & ergonomie guidée (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui/swarm.css`)** : menu contextuel au clic droit (et bouton `…`) sur les orchestrateurs, agents résidents et cartes agents (navigation scopée par orchestrateur, création rapide, console, mémoire, configuration MCP), cartes KPI cliquables, guide de démarrage rapide en 3 étapes repliable et barre d'envoi rapide simplifiée avec options A2A avancées repliées.
+- **Boutique & tests anti-régression (`src/manage/{store,tests}.rs`, `src/swarm/actions.rs`)** : catalogue Boutique aligné sur `swarm-control` `0.7.3` et verrouillage par tests de la propagation `config` post-`create_agent`, des `8` opérations `autoclaw_profile` (`force: false` préservé) et du parsing SHA-256 des releases GitHub.
+
 ## [0.8.36] — 2026-12-06
 
 ### Essaim Swarm & Boutique — Alignement complet sur `swarm-control` 0.7.2
