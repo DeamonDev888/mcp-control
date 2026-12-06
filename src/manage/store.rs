@@ -162,6 +162,17 @@ pub const STORE: &[StoreItem] = &[
         version: "2025.4.25",
     },
     StoreItem {
+        id: "discord",
+        name: "Discord",
+        desc: "Salons, messages, réactions, threads, forums, rôles et webhooks Discord via bot (barryyip0625/mcp-discord ; DISCORD_TOKEN requis en env)",
+        cat: "Intégrations",
+        kind: "npm",
+        program: "npx",
+        args: &["-y", "mcp-discord@latest"],
+        env_vars: &["DISCORD_TOKEN"],
+        version: "1.5.4",
+    },
+    StoreItem {
         id: "playwright",
         name: "Playwright",
         desc: "Automatisation de navigateur moderne (Microsoft) : navigation, clics, screenshots, snapshots d'accessibilité",

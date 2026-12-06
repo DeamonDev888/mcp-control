@@ -77,6 +77,18 @@
 .sw-banner.is-ok{background:var(--acc-ok-bg);border-color:var(--ok-line)}
 .sw-banner-acts{display:flex;align-items:center;gap:0.4375rem;flex-wrap:wrap}
 
+/* Carte d'installation Swarm Control (quand l'orchestrateur n'est pas installé) */
+.sw-install-card{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:1rem 1.125rem;border-radius:var(--r4);background:linear-gradient(135deg,var(--orange-soft),rgba(110,192,206,.06) 65%,var(--bg-surface));border:1px solid var(--orange-line);box-shadow:var(--sh-card)}
+.sw-install-l{display:flex;align-items:center;gap:0.875rem;min-width:0;flex:1 1 320px}
+.sw-install-ico{width:2.75rem;height:2.75rem;border-radius:var(--r3);display:grid;place-items:center;background:var(--bg-slogo);border:1px solid var(--orange-line);flex-shrink:0;overflow:hidden;box-shadow:var(--hi)}
+.sw-install-ico .ic-hornet{width:2.25rem;height:2.25rem;border-radius:7px}
+.sw-install-body{display:flex;flex-direction:column;gap:0.3125rem;min-width:0}
+.sw-install-title{display:flex;align-items:center;gap:0.4375rem;flex-wrap:wrap;font:700 0.9375rem/1.25 var(--sans);color:var(--t1)}
+.sw-install-desc{margin:0;font:0.75rem/1.45 var(--sans);color:var(--t2)}
+.sw-install-acts{display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;flex-shrink:0}
+.sw-install-acts button{height:2rem;padding:0 0.875rem;font-size:0.75rem;white-space:nowrap}
+.sw-install-acts button.primary{font-weight:600}
+
 /* Tuiles KPI (grille adaptative sans troncature sur écrans moyens ; surcharge :where(button)) */
 .sw-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:0.6875rem}
 .sw-kpi{position:relative;overflow:hidden;height:auto;min-height:5.125rem;padding:0.8125rem 0.9375rem;border-radius:var(--r3);background:var(--bg-surface);border:1px solid var(--border-soft);box-shadow:var(--sh-card);display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0.25rem;min-width:0;text-align:left;white-space:normal;transition:border-color .16s var(--ease),box-shadow .16s var(--ease),transform .16s var(--ease)}

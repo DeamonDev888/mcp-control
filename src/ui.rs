@@ -3001,4 +3001,62 @@ mod tests {
             "APP_CSS doit définir les classes CSS des logos image de la boutique"
         );
     }
+
+    #[test]
+    fn onglet_swarm_propose_installation_si_absent() {
+        let table = act_table();
+        let act = table
+            .iter()
+            .find(|(k, _)| k == "swarm-install")
+            .map(|(_, v)| v.as_str())
+            .expect("action 'swarm-install' absente de ACT");
+        assert!(
+            act.contains("swarmInstallOrchestrator("),
+            "ACT['swarm-install'] doit appeler swarmInstallOrchestrator : {act}"
+        );
+
+        for fname in ["renderSwarmInstallPrompt", "swarmInstallOrchestrator", "renderSwarmView"] {
+            let body = fn_body(SWARM_JS, fname);
+            assert!(!body.is_empty(), "{fname}() doit être défini dans swarm.js");
+            assert!(
+                !body.contains("style=") && !body.contains(".style.") && !body.contains("onclick="),
+                "{fname}() ne doit contenir aucun style ou handler en ligne (CSP stricte)"
+            );
+        }
+
+        let prompt_body = fn_body(SWARM_JS, "renderSwarmInstallPrompt");
+        assert!(
+            prompt_body.contains("sw-install-card")
+                && prompt_body.contains(r#"data-act="swarm-install""#),
+            "renderSwarmInstallPrompt() doit rendre .sw-install-card et data-act=\"swarm-install\""
+        );
+        let install_body = fn_body(SWARM_JS, "swarmInstallOrchestrator");
+        assert!(
+            install_body.contains("postAction")
+                && install_body.contains("'install_store'")
+                && install_body.contains("'swarm-control'"),
+            "swarmInstallOrchestrator() doit appeler postAction({{action:'install_store', id:'swarm-control'}})"
+        );
+        let view_body = fn_body(SWARM_JS, "renderSwarmView");
+        assert!(
+            view_body.contains("renderSwarmInstallPrompt("),
+            "renderSwarmView() doit proposer renderSwarmInstallPrompt() quand Swarm Control est absent"
+        );
+
+        let rs_body = fn_body(APP_JS, "renderServers");
+        assert!(
+            rs_body.contains("expl-swarm-install") && rs_body.contains(r#"data-act="swarm-install""#),
+            "renderServers() doit afficher expl-swarm-install dans l'onglet Swarm si non installé"
+        );
+        let open_upd = fn_body(APP_JS, "openStoreToUpdate");
+        assert!(
+            open_upd.contains(r#"button[data-act="install-store"]"#),
+            "openStoreToUpdate() doit focuser install-store si l'item n'est pas encore installé"
+        );
+
+        assert!(
+            SWARM_CSS.contains(".sw-install-card") && APP_CSS.contains(".expl-swarm-install"),
+            "swarm.css (.sw-install-card) et app.css (.expl-swarm-install) doivent définir les styles d'installation"
+        );
+    }
 }

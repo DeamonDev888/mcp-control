@@ -956,11 +956,13 @@ fn build_overview(state: &Arc<AppState>) -> Value {
     };
 
     // Interrogation parallèle bornée (12 s max) des instances UP et résidents UP.
+    let auto_followed = std::sync::atomic::AtomicUsize::new(0);
     let (instances_json, residents_json) = std::thread::scope(|scope| {
         let inst_handles: Vec<_> = instances_snap
             .iter()
             .map(|inst| {
                 let st = Arc::clone(state);
+                let auto_followed_ref = &auto_followed;
                 scope.spawn(move || {
                     let mut agents = Value::Array(vec![]);
                     let mut runs = Value::Array(vec![]);
@@ -1067,6 +1069,47 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                                 residents_source = "agent_resident";
                             }
                         }
+                        // Tout agent ayant un port résident actif (local ou SSH) est
+                        // automatiquement suivi dans `state.servers` pour apparaître dans
+                        // l'onglet Swarm de la barre latérale (ON ou OFF ensuite).
+                        #[cfg(not(test))]
+                        if let Some(arr) = agents.as_array() {
+                            for ag in arr {
+                                let Some(url) = ag
+                                    .pointer("/resident/url")
+                                    .and_then(Value::as_str)
+                                    .filter(|u| !u.trim().is_empty())
+                                else {
+                                    continue;
+                                };
+                                let Some(name) = ag
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .filter(|n| !n.trim().is_empty())
+                                else {
+                                    continue;
+                                };
+                                let cls = ag
+                                    .get("class")
+                                    .and_then(Value::as_str)
+                                    .and_then(|c| normalize_swarm_class(Some(c)));
+                                let before_len = lockv(&st.servers).len();
+                                let _ = auto_follow_resident_url(
+                                    &st,
+                                    &inst.id,
+                                    url,
+                                    name,
+                                    None,
+                                    cls.as_deref(),
+                                );
+                                if lockv(&st.servers).len() > before_len {
+                                    auto_followed_ref
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            }
+                        }
+                        #[cfg(test)]
+                        let _ = auto_followed_ref;
                     }
                     json!({
                         "id": inst.id,
@@ -1213,6 +1256,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
 
     json!({
         "ok": true,
+        "auto_followed": auto_followed.load(std::sync::atomic::Ordering::Relaxed),
         "instances": instances_json,
         "residents": residents_json,
         "announcements": announcements,

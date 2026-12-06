@@ -17,6 +17,7 @@ let swarmFilterState = 'all';
 let swarmSearch = '';
 let swarmCreateOpen = false;
 let swarmCreating = false;
+let swarmInstalling = false;
 let swarmNewTemplate = '';
 let swarmNewClass = 'coder';
 let swarmNewRunner = '';
@@ -254,7 +255,10 @@ function updateSwarmBadge() {
   const el = document.getElementById('tbSwarmN');
   if (!el || !state) return;
   const st = state.swarm_stats || {instances: 0, residents: 0, up: 0};
-  const tot = st.residents || 0;
+  const extraCompiled = (typeof swarmCompiledSidebarMap === 'function')
+    ? Object.values(swarmCompiledSidebarMap()).reduce((n, arr) => n + arr.length, 0)
+    : 0;
+  const tot = (st.residents || 0) + extraCompiled;
   if (tot > 0) {
     el.textContent = String(tot);
     el.hidden = false;
@@ -276,6 +280,9 @@ async function swarmRefresh(showToast) {
     const j = await postAction({action: 'swarm_overview'}, {quiet: !showToast});
     if (j && j.ok) {
       swarmData = j;
+      if (j.auto_followed > 0 && typeof poll === 'function') {
+        poll();
+      }
       if (state && Array.isArray(state.servers) && Array.isArray(j.residents)) {
         let clsChanged = false;
         for (const r of j.residents) {
@@ -288,9 +295,10 @@ async function swarmRefresh(showToast) {
         }
         if (clsChanged) {
           _sigServers = '';
-          renderServers();
         }
       }
+      updateSwarmBadge();
+      if (typeof renderServers === 'function') renderServers();
       if (!swarmSelectedInst || !(j.instances || []).some(i => i.id === swarmSelectedInst)) {
         if (j.instances && j.instances.length) {
           const upInst = j.instances.find(i => i.state === 'UP') || j.instances[0];
@@ -851,18 +859,7 @@ function renderSwarmBanners(insts, agents, anns) {
   }
 
   const upHealthy = insts.filter(i => i.state === 'UP' && !i.error && !(i.locked && !i.paired));
-  if (!insts.length && swarmData) {
-    const storeSrv = (state && state.servers || []).find(s => s.id === 'store-swarm-control');
-    if (!storeSrv) {
-      parts.push(`<div class="sw-banner is-warn">
-        <div class="sw-banner-l">${ic('store')} <div>Aucun orchestrateur <b>Swarm Control</b> n'est install&eacute; ou d&eacute;tect&eacute; sur les ports <code>23080&ndash;23099</code>.</div></div>
-        <div class="sw-banner-acts">
-          <button type="button" class="primary" data-act="open-store-update" data-store-id="swarm-control">${ic('download')} Installer depuis la Boutique</button>
-          <button type="button" data-act="scan">${ic('search')} Scanner les ports</button>
-        </div>
-      </div>`);
-    }
-  } else if (upHealthy.length > 0 && agents.length === 0 && swarmTab !== 'agents') {
+  if (upHealthy.length > 0 && agents.length === 0 && swarmTab !== 'agents') {
     parts.push(`<div class="sw-banner is-ok">
       <div class="sw-banner-l">${swarmIconSvg('ic-hornet', 'coordinator', 'resident', 'coordinator')} <div><b>${esc(upHealthy[0].label)}</b> est actif et pr&ecirc;t, mais aucun agent persistant n'est encore configur&eacute;.</div></div>
       <div class="sw-banner-acts">
@@ -871,6 +868,85 @@ function renderSwarmBanners(insts, agents, anns) {
     </div>`);
   }
   return parts.join('');
+}
+
+function swarmIsInstalled(insts) {
+  return Boolean(
+    (Array.isArray(insts) && insts.length > 0) ||
+    (state && Array.isArray(state.servers) && state.servers.some(s => s.id === 'store-swarm-control' || s.swarm_kind === 'instance'))
+  );
+}
+
+function renderSwarmInstallPrompt() {
+  const ver = (typeof storeVersions !== 'undefined' && storeVersions && storeVersions['swarm-control']) || '';
+  return `<div class="sw-install-card" role="region" aria-label="Installer Swarm Control">
+    <div class="sw-install-l">
+      <div class="sw-install-ico">${swarmIconSvg('ic-hornet')}</div>
+      <div class="sw-install-body">
+        <div class="sw-install-title">
+          <b>Swarm Control n'est pas install&eacute;</b>
+          <span class="tag swarm">Rust &middot; Natif</span>
+          ${ver ? `<span class="d-meta-pill">v${esc(ver)}</span>` : ''}
+        </div>
+        <p class="sw-install-desc">Installez l'orchestrateur multi-agents natif pour cr&eacute;er et piloter vos agents persistants (Claude Code, Hermes, Antigravity, AutoClaw, runners g&eacute;n&eacute;riques) avec m&eacute;moire et protocole A2A. Le binaire officiel est t&eacute;l&eacute;charg&eacute; depuis GitHub Releases et v&eacute;rifi&eacute; par SHA-256.</p>
+      </div>
+    </div>
+    <div class="sw-install-acts">
+      <button type="button" class="primary" data-act="swarm-install"${swarmInstalling ? ' disabled' : ''}>${swarmInstalling ? '<span class="spin">' + ic('refresh') + '</span> Installation en cours&hellip;' : ic('download') + ' Installer Swarm Control'}</button>
+      <button type="button" data-act="open-store-update" data-store-id="swarm-control">${ic('store')} Voir dans la Boutique</button>
+      <button type="button" data-act="scan">${ic('search')} Scanner les ports</button>
+    </div>
+  </div>`;
+}
+
+async function swarmInstallOrchestrator(btn) {
+  if (swarmInstalling) return;
+  const sshHosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts)) ? state.settings.ssh_hosts : [];
+  let targetHost = 'local';
+  if (sshHosts.length > 0 && typeof askConfirm === 'function' && typeof storeMachineOptions === 'function') {
+    const res = await askConfirm({
+      title: 'Installer \u00ab Swarm Control \u00bb',
+      msg: 'Choisissez la machine sur laquelle installer Swarm Control :',
+      inputs: [{id: 'host', label: 'Machine cible', type: 'select', value: 'local', options: storeMachineOptions()}],
+      okLabel: 'Installer',
+    });
+    if (!res || typeof res !== 'object') return;
+    if (res.host) targetHost = res.host;
+  }
+  swarmInstalling = true;
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn && !btn.closest('.sw-wrap')) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Installation\u2026';
+  }
+  renderSwarmView(false);
+  try {
+    const body = {action: 'install_store', id: 'swarm-control'};
+    if (targetHost !== 'local') body.host = targetHost;
+    const j = await postAction(body, {quiet: true});
+    if (j && j.ok) {
+      if (j.version && typeof storeVersions !== 'undefined') {
+        if (!storeVersions) storeVersions = {};
+        storeVersions['swarm-control'] = j.version;
+      }
+      const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
+      toast('Swarm Control' + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9' + where + ' \u2014 d\u00e9marrage en cours\u2026', 'ok');
+      _sigServers = '';
+      _sigSwarm = '';
+      await load();
+      await swarmRefresh(false);
+    } else {
+      const err = (j && j.error) || 'installation impossible';
+      toast(err, 'err', /antivirus/i.test(err) ? 12000 : 4500);
+    }
+  } finally {
+    swarmInstalling = false;
+    if (btn && document.body.contains(btn) && !btn.closest('.sw-wrap')) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+    renderSwarmView(false);
+  }
 }
 
 function swarmInvalidateRender() {
@@ -893,6 +969,7 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     swarmSearch,
     swarmCreateOpen,
     swarmCreating,
+    swarmInstalling,
     swarmNewTemplate,
     swarmNewClass,
     swarmNewRunner,
@@ -1004,12 +1081,12 @@ function renderSwarmView(skipIfSame) {
   const activeRuns = insts.reduce((acc, i) => acc + ((i.runs || []).length), 0);
   const totalTurns = ress.reduce((acc, r) => acc + (((swarmResidentLive[r.id] || r.status || {}).turnsDone) || 0), 0);
 
-  const storeInstalled = Boolean(insts.length || (state && (state.servers || []).some(s => s.id === 'store-swarm-control' || s.swarm_kind === 'instance')));
+  const storeInstalled = swarmIsInstalled(insts);
   const primaryInst = upInsts[0] || insts[0] || null;
 
   let primaryCta = '';
   if (!storeInstalled) {
-    primaryCta = `<button type="button" class="primary" data-act="open-store-update" data-store-id="swarm-control">${ic('download')} Installer Swarm</button>`;
+    primaryCta = `<button type="button" class="primary" data-act="swarm-install"${swarmInstalling ? ' disabled' : ''}>${swarmInstalling ? '<span class="spin">' + ic('refresh') + '</span> Installation&hellip;' : ic('download') + ' Installer Swarm Control'}</button>`;
   } else if (primaryInst && primaryInst.state !== 'UP') {
     primaryCta = `<button type="button" class="primary" data-act="row-act" data-op="start" data-id="${esc(primaryInst.id)}">${ic('play')} D&eacute;marrer Swarm</button>`;
   } else {
@@ -1050,7 +1127,7 @@ function renderSwarmView(skipIfSame) {
   }
 
   const showGuide = swarmGuideOpen === null
-    ? (insts.length === 0 || agents.length === 0)
+    ? (storeInstalled && agents.length === 0)
     : Boolean(swarmGuideOpen);
 
   contentEl.innerHTML = `<div class="sw-wrap">
@@ -1073,6 +1150,7 @@ function renderSwarmView(skipIfSame) {
       </div>
     </div>
 
+    ${!storeInstalled ? renderSwarmInstallPrompt() : ''}
     ${showGuide ? renderSwarmQuickGuide(insts, ress, agents) : ''}
     ${renderSwarmBanners(insts, agents, anns)}
 

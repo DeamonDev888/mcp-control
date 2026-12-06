@@ -746,6 +746,11 @@ body.dead .tile .n{color:var(--t4)}
 #addWrap button:hover:not(:disabled){border-style:solid;border-color:var(--border-strong);color:var(--t1);background:var(--hover)}
 .empty-sec{font:0.75rem/1.45 var(--sans);color:var(--t3);margin:0.25rem 0.625rem 0.5rem;padding:0.5rem 0.75rem;
   background:var(--wash);border:1px dashed var(--border-soft);border-radius:var(--r2);font-style:normal}
+.expl-swarm-install{display:flex;flex-direction:column;gap:0.5rem;margin:0.25rem 0.625rem 0.5rem;padding:0.625rem 0.75rem;
+  background:linear-gradient(135deg,var(--orange-soft),var(--wash));border:1px dashed var(--orange-line);border-radius:var(--r2)}
+.expl-swarm-install-txt{font:0.71875rem/1.4 var(--sans);color:var(--t2)}
+.expl-swarm-install-txt b{color:var(--t1)}
+.expl-swarm-install button{width:100%;height:1.875rem;font-size:0.75rem;font-weight:600}
 
 /* --- Séparateur #grip accessible clavier --- */
 #grip{position:relative;width:6px;flex-shrink:0;cursor:col-resize;background:transparent}

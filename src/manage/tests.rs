@@ -295,7 +295,7 @@ fn store_swarm_control_release_os_et_versions() {
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 96);
+    assert_eq!(arr.len(), 97);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -530,6 +530,85 @@ fn npx_store_force_latest_install_et_update_rea() {
 }
 
 #[test]
+fn store_discord_npm_et_logo_nominaux() {
+    let discord = find_store_item("discord").expect("discord présent dans la boutique");
+    assert_eq!(discord.name, "Discord");
+    assert_eq!(discord.kind, "npm");
+    assert_eq!(discord.program, "npx");
+    assert_eq!(discord.args, &["-y", "mcp-discord@latest"]);
+    assert_eq!(discord.env_vars, &["DISCORD_TOKEN"]);
+    assert_eq!(discord.version, "1.5.4");
+    assert_eq!(
+        extract_store_package(discord),
+        Some(StorePackageSource::Npm("mcp-discord".to_string()))
+    );
+
+    let logos: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(crate::logos::LOGOS_JSON)
+            .expect("LOGOS_JSON doit être un objet JSON valide");
+    let svg = logos
+        .get("discord")
+        .and_then(|v| v.as_str())
+        .expect("logo discord présent dans LOGOS_JSON");
+    assert!(!svg.trim().is_empty());
+    let low = svg.to_ascii_lowercase();
+    assert!(
+        !low.contains("<script") && !low.contains("onload=") && !low.contains("onerror="),
+        "logo non sûr pour discord"
+    );
+
+    let path = tmp_config("cfg_store_discord.json", Some("{\"servers\":[]}"));
+    let state = Arc::new(AppState {
+        servers: Mutex::new(Vec::new()),
+        log: Mutex::new(VecDeque::new()),
+        settings: Mutex::new(Settings::default()),
+        children: Mutex::new(std::collections::HashMap::new()),
+        config_path: path.clone(),
+        peers: Mutex::new(std::collections::HashMap::new()),
+        allowed_origins: Mutex::new(Vec::new()),
+        allowed_hosts: Mutex::new(Vec::new()),
+        spawn_fails: Mutex::new(std::collections::HashMap::new()),
+        runtime: Mutex::new(crate::runtime::RuntimeLog::new()),
+        spawning: Mutex::new(std::collections::HashSet::new()),
+        update_latest: Mutex::new(None),
+        lan_ok: Mutex::new(None),
+    });
+    let res = handle_action(
+        &state,
+        r#"{"action":"install_store","id":"discord","env":{"DISCORD_TOKEN":"tok-test-discord"}}"#,
+    );
+    assert_eq!(res["ok"], json!(true), "{res}");
+    assert_eq!(res["id"], json!("store-discord"));
+    assert_eq!(res["version"], json!("1.5.4"));
+
+    let srv_api = {
+        let servers = lockv(&state.servers);
+        let srv = servers
+            .iter()
+            .find(|s| s.id == "store-discord")
+            .expect("store-discord installé");
+        match &srv.transport {
+            Transport::Stdio { program, args, env, .. } => {
+                assert_eq!(program, "npx");
+                assert_eq!(args, &vec!["-y", "mcp-discord@latest"]);
+                assert_eq!(
+                    env,
+                    &vec![("DISCORD_TOKEN".to_string(), "tok-test-discord".to_string())]
+                );
+            }
+            other => panic!("Stdio attendu, reçu {other:?}"),
+        }
+        server_json(srv, true)
+    };
+    let srv_str = srv_api.to_string();
+    assert!(
+        !srv_str.contains("tok-test-discord"),
+        "DISCORD_TOKEN ne doit jamais fuiter via server_json : {srv_str}"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     let path = tmp_config("cfg_store_89_hybrid.json", Some("{\"servers\":[]}"));
     let state = Arc::new(AppState {
@@ -549,7 +628,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 96, "la boutique doit exposer 96 serveurs");
+    assert_eq!(items.len(), 97, "la boutique doit exposer 97 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);
