@@ -1,3 +1,10 @@
+## [0.8.39] — 2026-12-06
+
+### Essaim Swarm — Barre latérale unifiée (résidents distants & agents compilés)
+- **Auto-suivi des agents résidents (`src/swarm/actions.rs`, `src/ui/swarm.js`)** : `build_overview()` enregistre automatiquement dans `state.servers` tous les agents disposant d'un port résident bindé sur chaque contrôleur `swarm-control` (local ou distant SSH), afin qu'ils apparaissent immédiatement dans la barre latérale `SWARM` (qu'ils soient `ON` ou `OFF`).
+- **Agents compilés / bindés dans l'onglet `SWARM` (`src/ui/app.js`)** : tout agent compilé (`compiled: true` / `executable`) ou possédant son propre port résident est classé dans la barre de gauche sous `Serveurs locaux` ou sous son hôte distant, même lorsqu'il est `OFF`, avec ouverture directe de sa fiche au clic.
+- **Boutique (`src/manage/store.rs`, `src/logos.rs`, `src/ui/`)** : alignement de `swarm-control` sur `0.7.4`, ajout de Discord (`mcp-discord`) et carte d'installation rapide Swarm Control lorsqu'aucun orchestrateur n'est installé.
+
 ## [0.8.38] — 2026-12-06
 
 ### Essaim Swarm — Cartes KPI corrigées, carte Essaim interactive & Harnais Local / SSH
