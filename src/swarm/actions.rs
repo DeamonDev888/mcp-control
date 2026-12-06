@@ -1437,6 +1437,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         .map(String::from)
                         .or_else(|| data.get("runner").and_then(Value::as_str).map(String::from));
                     let runner_str = runner_owned.as_deref();
+                    let req_config = req_str(req, "config");
                     let cfg_tool = tools::name(state, inst, Tool::ConfigSet);
                     if let Some(skill_md) = req_str(req, "skill") {
                         let mut cfg_args = Map::new();
@@ -1446,6 +1447,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         cfg_args.insert("name".into(), json!(name));
                         if let Some(r) = runner_str {
                             cfg_args.insert("runner".into(), json!(r));
+                        }
+                        if let Some(c) = req_config {
+                            cfg_args.insert("config".into(), json!(c));
                         }
                         cfg_args.insert("file".into(), json!("skill.md"));
                         cfg_args.insert("content".into(), json!(skill_md));
@@ -1464,6 +1468,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         }
                         cfg_args.insert("name".into(), json!(name));
                         cfg_args.insert("runner".into(), json!("antigravity"));
+                        if let Some(c) = req_config {
+                            cfg_args.insert("config".into(), json!(c));
+                        }
                         cfg_args.insert("env".into(), Value::Object(agy_env));
                         if let Err(e) =
                             call_and_unwrap(state, inst, cfg_tool, Value::Object(cfg_args), 10_000)
@@ -1481,6 +1488,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             }
                             cfg_args.insert("name".into(), json!(name));
                             cfg_args.insert("runner".into(), json!("autoclaw"));
+                            if let Some(c) = req_config {
+                                cfg_args.insert("config".into(), json!(c));
+                            }
                             cfg_args.insert("mode".into(), json!(ac_mode));
                             if let Err(e) = call_and_unwrap(
                                 state,
@@ -1505,6 +1515,9 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         res_args.insert("name".into(), json!(name));
                         if let Some(r) = runner_str {
                             res_args.insert("runner".into(), json!(r));
+                        }
+                        if let Some(c) = req_config {
+                            res_args.insert("config".into(), json!(c));
                         }
                         match call_and_unwrap(
                             state,
@@ -2211,6 +2224,15 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if op == "meta" {
                 return Some(json!({"ok": true, "data": super::autoclaw::probe_meta()}));
             }
+            if !matches!(
+                op.as_str(),
+                "list" | "inspect" | "launch" | "stop" | "adopt" | "purge" | "models" | "doctor"
+            ) {
+                return Some(json!({
+                    "ok": false,
+                    "error": "op AutoClaw invalide (list|inspect|launch|stop|adopt|purge|models|doctor|meta)"
+                }));
+            }
             let Some(inst) = req_str(req, "instance_id").map(ToOwned::to_owned) else {
                 return Some(json!({
                     "ok": false,
@@ -2239,8 +2261,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert("profile".into(), json!(p));
                 }
             }
-            if req.get("force").and_then(Value::as_bool).unwrap_or(false) {
-                args.insert("force".into(), json!(true));
+            if let Some(cfg) = req_str(req, "config") {
+                args.insert("config".into(), json!(cfg));
+            }
+            if let Some(f) = req.get("force").and_then(Value::as_bool) {
+                args.insert("force".into(), json!(f));
             }
             let ac_tool = tools::name(state, &inst, Tool::AutoclawProfile);
             manage::add_log(
@@ -2255,7 +2280,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             };
             match call_and_unwrap(state, &inst, ac_tool, Value::Object(args), timeout) {
                 Ok((data, elapsed_ms)) => {
-                    if op == "list" || op == "launch" || op == "stop" || op == "purge" {
+                    if matches!(op.as_str(), "list" | "launch" | "stop" | "adopt" | "purge") {
                         super::autoclaw::invalidate_cache();
                     }
                     json!({"ok": true, "data": data, "elapsed_ms": elapsed_ms})
@@ -3286,6 +3311,20 @@ mod tests {
         .expect("action swarm_harness_action gérée");
         assert_eq!(upd["ok"], true);
         assert_eq!(upd["data"]["updated"], true);
+    }
+
+    #[test]
+    fn alignement_swarm_control_v072_op_invalide_et_catalogue() {
+        let state = test_state();
+        let bad = handle_swarm_action(&state, "swarm_autoclaw", &json!({"op": "nuke"}))
+            .expect("action swarm_autoclaw gérée");
+        assert_eq!(bad["ok"], false);
+        assert!(bad["error"].as_str().unwrap_or("").contains("invalide"));
+
+        let item = crate::manage::find_store_item("swarm-control")
+            .expect("swarm-control présent dans la boutique");
+        assert_eq!(item.version, "0.7.2");
+        assert!(item.desc.contains("AutoClaw"));
     }
 }
 
