@@ -1220,6 +1220,8 @@ button.tile:active:not(:disabled){transform:translateY(0)}
   display:inline-flex;align-items:center;justify-content:center;
   background:var(--bg-slogo);border:1px solid var(--border-soft);box-shadow:var(--hi)}
 .slogo-well.swarm-slogo-well{padding:0;overflow:hidden;border-color:rgba(249,115,22,.42);background:transparent}
+.slogo-well.store-img-well{padding:2px;overflow:hidden}
+.store-img{width:100%;height:100%;object-fit:contain;display:block;border-radius:inherit}
 .slogo{width:1.0625rem;height:1.0625rem;flex-shrink:0;display:block;overflow:visible}
 @keyframes scFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-.9px)}}
 @keyframes scWingL{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-9deg)}}
@@ -1632,6 +1634,8 @@ form label{font-size:0.75rem;color:var(--t3);display:block;margin-bottom:0.3125r
   border-radius:var(--r1);background:var(--elevated);border:1px solid var(--border-soft);padding:2px;box-shadow:var(--hi)}
 .srv-logo svg{width:100%;height:100%;display:block}
 .srv-logo.lg{width:1.75rem;height:1.75rem;border-radius:var(--r2);padding:3px}
+.srv-logo.store-img-logo{padding:1px;overflow:hidden}
+.srv-logo.store-img-logo.lg{padding:2px}
 
 /* ===== Responsive ===== */
 @media (max-width:1160px){

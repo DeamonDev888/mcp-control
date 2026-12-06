@@ -78,9 +78,9 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         cat: "Dev",
         kind: "npm",
         program: "npx",
-        args: &["-y", "rea-agents", "mcp"],
+        args: &["-y", "rea-agents@latest", "mcp"],
         env_vars: &[],
-        version: "6.10.1",
+        version: "7.0.0",
     },
     StoreItem {
         id: "gh-world-intel",

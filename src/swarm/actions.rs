@@ -1235,6 +1235,28 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
         }),
 
         "swarm_harness_action" => {
+            // Cible distante SSH : transfère l'action complète vers le moteur `mcp-control`
+            // de l'hôte distant afin de lire SES propres versions, profils et identifiants.
+            if let Some(remote_host) = req_str(req, "host")
+                .map(str::trim)
+                .filter(|h| !h.is_empty() && *h != "local" && !crate::is_loopback_bind(h))
+            {
+                #[cfg(not(test))]
+                {
+                    return Some(crate::manage::ssh_remote_action(state, remote_host, req));
+                }
+                #[cfg(test)]
+                {
+                    return Some(json!({
+                        "ok": true,
+                        "host": remote_host,
+                        "antigravity": super::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
+                        "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
+                        "hermes": super::harnesses::probe_hermes_meta(),
+                        "claude": super::harnesses::probe_claude_meta(),
+                    }));
+                }
+            }
             let op = req_str(req, "op").unwrap_or("refresh").to_ascii_lowercase();
             let harness = req_str(req, "harness")
                 .unwrap_or("all")
@@ -3311,6 +3333,16 @@ mod tests {
         .expect("action swarm_harness_action gérée");
         assert_eq!(upd["ok"], true);
         assert_eq!(upd["data"]["updated"], true);
+
+        let remote = handle_swarm_action(
+            &state,
+            "swarm_harness_action",
+            &json!({"op": "refresh", "harness": "all", "host": "192.168.40.9"}),
+        )
+        .expect("action swarm_harness_action distante gérée");
+        assert_eq!(remote["ok"], true);
+        assert_eq!(remote["host"], "192.168.40.9");
+        assert_eq!(remote["hermes"]["installed"], true);
     }
 
     #[test]

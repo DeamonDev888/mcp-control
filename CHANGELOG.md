@@ -1,3 +1,13 @@
+## [0.8.38] — 2026-12-06
+
+### Essaim Swarm — Cartes KPI corrigées, carte Essaim interactive & Harnais Local / SSH
+- **Correctif cartes KPI Swarm (`src/ui/swarm.css`, `src/ui.rs`)** : surcharge explicite de `:where(button)` sur `.sw-kpi` (`height: auto`, `align-items: stretch`, `justify-content: flex-start`, `white-space: normal`) pour restaurer l'affichage complet des libellés et sous-titres des 4 cartes KPI cliquables, + `grid-auto-rows: 1fr` sur `.sw-harness-grid` et style actif sur le bouton **Guide**.
+- **Carte « Essaim Swarm » & menu clic droit (`src/ui/app.js`, `src/ui/swarm.js`)** : affichage du nombre de contrôleurs `swarm-control` (`X ctrl`) aux côtés des agents résidents (`Y résid.`), et menu contextuel au clic droit (`swarmHiveCtx`) donnant accès aux onglets Swarm, à la création d'agent, à chaque contrôleur détecté, au scan de ports et au guide.
+- **Sélecteur Local vs SSH dans « Harnais & Comptes » (`src/swarm/actions.rs`, `src/ui/swarm.js`, `src/ui/swarm.css`)** : transfert de `swarm_harness_action` avec `host` vers le moteur `mcp-control` distant via `ssh_remote_action`, barre de sélection **Machine & identifiants** (`LOCAL` vs chaque machine `SSH`), bandeau de portée explicite et filtrage strict des agents par machine.
+
+### Boutique — `gh-rea` (`@latest`), logo embarqué & comparaison SemVer
+- **Boutique (`src/lib.rs`, `src/manage/{actions,scans,tests}.rs`, `src/store_github.rs`, `src/ui.rs`, `src/ui/{app.css,app.js,store-logos/rea-logo.png}`)** : ajout automatique de `@latest` sur les paquets `npx` non épinglés (`ensure_npx_latest_args`), logo PNG embarqué pour `gh-rea` (`rea-logo.png`) et comparaison SemVer via `isStoreVersionNewer()`.
+
 ## [0.8.37] — 2026-12-06
 
 ### Essaim Swarm — Alignement CLI Hermes complet, menus contextuels & UX guidée

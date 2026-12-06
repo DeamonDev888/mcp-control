@@ -394,6 +394,142 @@ fn store_versions_tous_les_serveurs_ont_version_et_source() {
 }
 
 #[test]
+fn npx_store_force_latest_install_et_update_rea() {
+    let mut bare = vec!["-y".into(), "rea-agents".into(), "mcp".into()];
+    assert!(ensure_npx_latest_args("npx", &mut bare));
+    assert_eq!(bare, vec!["-y", "rea-agents@latest", "mcp"]);
+    assert!(!ensure_npx_latest_args("npx", &mut bare));
+
+    let mut scoped = vec!["-y".into(), "@modelcontextprotocol/server-memory".into()];
+    assert!(ensure_npx_latest_args("npx", &mut scoped));
+    assert_eq!(
+        scoped,
+        vec!["-y", "@modelcontextprotocol/server-memory@latest"]
+    );
+
+    let mut pinned = vec!["-y".into(), "@scope/pkg@1.2.3".into()];
+    assert!(!ensure_npx_latest_args("npx", &mut pinned));
+    assert_eq!(pinned, vec!["-y", "@scope/pkg@1.2.3"]);
+
+    let mut p_flag = vec![
+        "-y".into(),
+        "-p".into(),
+        "@todoist/mcp".into(),
+        "todoist-mcp".into(),
+    ];
+    assert!(ensure_npx_latest_args("npx", &mut p_flag));
+    assert_eq!(
+        p_flag,
+        vec!["-y", "-p", "@todoist/mcp@latest", "todoist-mcp"]
+    );
+
+    let mut pkg_eq = vec![
+        "-y".into(),
+        "--package=task-master-ai".into(),
+        "task-master-ai".into(),
+    ];
+    assert!(ensure_npx_latest_args("npx", &mut pkg_eq));
+    assert_eq!(
+        pkg_eq,
+        vec!["-y", "--package=task-master-ai@latest", "task-master-ai"]
+    );
+
+    let mut gh = vec!["-y".into(), "github:gridex/gridex".into()];
+    assert!(!ensure_npx_latest_args("npx", &mut gh));
+
+    let mut uv = vec!["mcp-server-git".into()];
+    assert!(!ensure_npx_latest_args("uvx", &mut uv));
+
+    // Installation neuve de gh-rea : version 7.0.0 et rea-agents@latest
+    let rea = find_store_item("gh-rea").expect("gh-rea doit exister");
+    assert_eq!(rea.version, "7.0.0");
+    assert_eq!(rea.args, &["-y", "rea-agents@latest", "mcp"]);
+
+    let path = tmp_config("cfg_store_rea_latest.json", Some("{\"servers\":[]}"));
+    let state = Arc::new(AppState {
+        servers: Mutex::new(Vec::new()),
+        log: Mutex::new(VecDeque::new()),
+        settings: Mutex::new(Settings::default()),
+        children: Mutex::new(std::collections::HashMap::new()),
+        config_path: path.clone(),
+        peers: Mutex::new(std::collections::HashMap::new()),
+        allowed_origins: Mutex::new(Vec::new()),
+        allowed_hosts: Mutex::new(Vec::new()),
+        spawn_fails: Mutex::new(std::collections::HashMap::new()),
+        runtime: Mutex::new(crate::runtime::RuntimeLog::new()),
+        spawning: Mutex::new(std::collections::HashSet::new()),
+        update_latest: Mutex::new(None),
+        lan_ok: Mutex::new(None),
+    });
+    let res = handle_action(&state, r#"{"action":"install_store","id":"gh-rea"}"#);
+    assert_eq!(res["ok"], json!(true), "{res}");
+    {
+        let servers = lockv(&state.servers);
+        let srv = servers
+            .iter()
+            .find(|s| s.id == "store-gh-rea")
+            .expect("store-gh-rea installé");
+        assert_eq!(srv.version.as_deref(), Some("7.0.0"));
+        match &srv.transport {
+            Transport::Stdio { args, .. } => {
+                assert_eq!(args, &vec!["-y", "rea-agents@latest", "mcp"]);
+            }
+            other => panic!("Stdio attendu, reçu {other:?}"),
+        }
+        assert_eq!(
+            srv.start_cmd.as_ref().map(|c| c.args.as_slice()),
+            Some(
+                [
+                    "-y".to_string(),
+                    "rea-agents@latest".to_string(),
+                    "mcp".to_string()
+                ]
+                .as_slice()
+            )
+        );
+    }
+
+    // Simulation d'un serveur hérité sans @latest bloqué en 6.8.0 : update_store migre vers @latest
+    {
+        let mut servers = lockv(&state.servers);
+        let srv = servers.iter_mut().find(|s| s.id == "store-gh-rea").unwrap();
+        srv.version = Some("6.8.0".to_string());
+        if let Transport::Stdio { ref mut args, .. } = srv.transport {
+            *args = vec!["-y".into(), "rea-agents".into(), "mcp".into()];
+        }
+        if let Some(ref mut sc) = srv.start_cmd {
+            sc.args = vec!["-y".into(), "rea-agents".into(), "mcp".into()];
+        }
+    }
+    let upd = handle_action(&state, r#"{"action":"update_store","id":"gh-rea"}"#);
+    assert_eq!(upd["ok"], json!(true), "{upd}");
+    assert_eq!(upd["version"], json!("7.0.0"));
+    {
+        let servers = lockv(&state.servers);
+        let srv = servers.iter().find(|s| s.id == "store-gh-rea").unwrap();
+        assert_eq!(srv.version.as_deref(), Some("7.0.0"));
+        match &srv.transport {
+            Transport::Stdio { args, .. } => {
+                assert_eq!(args, &vec!["-y", "rea-agents@latest", "mcp"]);
+            }
+            other => panic!("Stdio attendu, reçu {other:?}"),
+        }
+        assert_eq!(
+            srv.start_cmd.as_ref().map(|c| c.args.as_slice()),
+            Some(
+                [
+                    "-y".to_string(),
+                    "rea-agents@latest".to_string(),
+                    "mcp".to_string()
+                ]
+                .as_slice()
+            )
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     let path = tmp_config("cfg_store_89_hybrid.json", Some("{\"servers\":[]}"));
     let state = Arc::new(AppState {
@@ -6052,7 +6188,7 @@ fn install_store_conserve_prefixe_immuable_et_rejette_flags_dangereux() {
                 args,
                 &vec![
                     "-y".to_string(),
-                    "@modelcontextprotocol/server-postgres".to_string(),
+                    "@modelcontextprotocol/server-postgres@latest".to_string(),
                     "postgresql://localhost:5432/mydb".to_string()
                 ],
                 "it.args doit rester en préfixe immuable"

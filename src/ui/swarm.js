@@ -50,6 +50,8 @@ let swarmAutoclawSearch = '';
 let swarmAutoclawFilter = 'all'; // 'all' | 'running' | 'connected' | 'unlinked'
 let swarmAutoclawBusy = {};
 let swarmHarnessTab = 'hermes'; // 'hermes' | 'antigravity' | 'claude' | 'autoclaw'
+let swarmHarnessHost = 'local'; // 'local' | '<ip SSH>'
+let swarmRemoteHarnesses = {}; // { [host]: { loading, error, hermes, claude, antigravity, autoclaw } }
 let swarmHarnessBusy = {};
 let swarmHarnessUpdateOut = null; // {harness, text, ok}
 let swarmGuideOpen = null; // null = auto (ouvert si 0 agent), true/false = choix utilisateur
@@ -895,6 +897,14 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     swarmNewClass,
     swarmNewRunner,
     swarmHarnessTab,
+    swarmHarnessHost,
+    remoteHarnessSig: Object.entries(swarmRemoteHarnesses).map(([h, v]) => [
+      h,
+      Boolean(v && v.loading),
+      (v && v.error) || '',
+      (v && v.hermes && v.hermes.version) || '',
+      (v && v.claude && v.claude.version) || '',
+    ]),
     swarmHarnessBusy,
     swarmHarnessUpdateOut,
     swarmGuideOpen,
@@ -5651,30 +5661,144 @@ async function swarmAcPurge(profile) {
   }
 }
 
-function swarmHarnessMetaFor(id) {
+function swarmHarnessHosts(insts) {
+  const byId = new Map();
+  const listInsts = Array.isArray(insts) ? insts : ((swarmData && swarmData.instances) || []);
+  const localAgents = listInsts
+    .filter(i => !i.host && !i.via_ssh)
+    .reduce((acc, i) => acc + ((i.agents || []).length), 0);
+  byId.set('local', {
+    id: 'local',
+    label: 'Cette machine',
+    sub: 'Local',
+    isRemote: false,
+    user: '',
+    agentCount: localAgents,
+  });
+
+  const sshHosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts))
+    ? state.settings.ssh_hosts
+    : [];
+  for (const h of sshHosts) {
+    const ip = String(h && h.ip || '').trim();
+    if (!ip || isLoopbackHost(ip)) continue;
+    byId.set(ip, {
+      id: ip,
+      label: (h.label && h.label.trim()) ? h.label.trim() : ip,
+      sub: h.user ? `${h.user}@${ip}` : ip,
+      isRemote: true,
+      user: h.user || '',
+      agentCount: 0,
+    });
+  }
+  for (const inst of listInsts) {
+    const ip = String(inst && inst.host || '').trim();
+    if (!ip || isLoopbackHost(ip)) continue;
+    const agCount = (inst.agents || []).length;
+    if (byId.has(ip)) {
+      byId.get(ip).agentCount += agCount;
+    } else {
+      byId.set(ip, {
+        id: ip,
+        label: inst.label || ip,
+        sub: ip,
+        isRemote: true,
+        user: '',
+        agentCount: agCount,
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+function swarmHarnessMetaFor(id, host) {
+  const scope = host || 'local';
+  if (scope !== 'local') {
+    const rem = swarmRemoteHarnesses[scope];
+    return (rem && rem[id]) || {};
+  }
   if (id === 'autoclaw') return swarmAutoclawMeta();
   return (swarmData && swarmData[id]) || {};
 }
 
 function swarmHarnessBadgeHtml() {
   const ids = ['hermes', 'antigravity', 'claude', 'autoclaw'];
-  const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id).update_available)).length;
+  const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id, 'local').update_available)).length;
   if (updates > 0) {
     return `<span class="tag sw-busy" title="${esc(String(updates))} mise(s) \u00e0 jour disponible(s)">${esc(String(updates))} MAJ</span>`;
   }
-  const installed = ids.filter(id => swarmHarnessMetaFor(id).installed !== false).length;
+  const installed = ids.filter(id => swarmHarnessMetaFor(id, 'local').installed !== false).length;
   return `<span class="sw-tab-badge">${esc(String(installed))}/4</span>`;
 }
 
 function renderSwarmHarnessesTab(insts, agents) {
-  const allAgents = agents || [];
-  const hermesMeta = swarmHarnessMetaFor('hermes');
-  const agyMeta = swarmHarnessMetaFor('antigravity');
-  const claudeMeta = swarmHarnessMetaFor('claude');
-  const acMeta = swarmHarnessMetaFor('autoclaw');
-  const acProfiles = swarmAutoclawProfiles();
+  const hosts = swarmHarnessHosts(insts);
+  const scopeId = hosts.some(h => h.id === swarmHarnessHost) ? swarmHarnessHost : 'local';
+  const scopeInfo = hosts.find(h => h.id === scopeId) || hosts[0];
+  const isRemoteScope = scopeId !== 'local';
+  const remEntry = isRemoteScope ? (swarmRemoteHarnesses[scopeId] || null) : null;
+
+  const instById = new Map((insts || []).map(i => [i.id, i]));
+  const allAgents = (agents || []).filter(a => {
+    const inst = instById.get(a._instanceId);
+    const h = inst && inst.host && !isLoopbackHost(inst.host) ? String(inst.host).trim() : 'local';
+    return h === scopeId;
+  });
+
+  const hermesMeta = swarmHarnessMetaFor('hermes', scopeId);
+  const agyMeta = swarmHarnessMetaFor('antigravity', scopeId);
+  const claudeMeta = swarmHarnessMetaFor('claude', scopeId);
+  const acMeta = swarmHarnessMetaFor('autoclaw', scopeId);
+  const acProfiles = isRemoteScope
+    ? (Array.isArray(acMeta.profiles) ? acMeta.profiles : [])
+    : swarmAutoclawProfiles();
   const hermesProfiles = Array.isArray(hermesMeta.profiles) ? hermesMeta.profiles : [];
-  const agyModels = swarmAntigravityModels();
+  const agyModels = isRemoteScope
+    ? (Array.isArray(agyMeta.models) ? agyMeta.models : [])
+    : swarmAntigravityModels();
+
+  const scopeBarHtml = `<div class="sw-scope-bar" role="tablist" aria-label="Choisir la machine (Local ou SSH)">
+    <span class="sw-scope-lbl">Machine &amp; identifiants :</span>
+    <div class="sw-toolbar">
+      ${hosts.map(h => {
+        const isSel = h.id === scopeId;
+        const badge = h.isRemote
+          ? '<span class="tag sw-a2a">SSH</span>'
+          : '<span class="tag sw-idle">LOCAL</span>';
+        return `<button type="button" class="sw-scope-btn ${isSel ? 'is-sel' : ''}" role="tab" aria-selected="${isSel ? 'true' : 'false'}" data-act="swarm-harness-host" data-host="${esc(h.id)}" title="${esc(h.isRemote ? 'Identifiants, profils et versions sur la machine SSH ' + h.sub : 'Identifiants, profils et versions sur cette machine locale')}">
+          ${h.isRemote ? ic('globe') : ic('monitor')}
+          ${badge}
+          <span>${esc(h.label)}</span>
+          ${h.agentCount ? `<span class="sw-tab-badge">${esc(String(h.agentCount))}</span>` : ''}
+        </button>`;
+      }).join('')}
+    </div>
+  </div>
+  <div class="sw-scope-banner ${isRemoteScope ? 'is-ssh' : 'is-local'}">
+    <div class="sw-banner-l">
+      <span class="tag ${isRemoteScope ? 'sw-a2a' : 'sw-idle'}">${isRemoteScope ? 'SSH DISTANT' : 'MACHINE LOCALE'}</span>
+      <span>${isRemoteScope
+        ? `Versions CLI, profils et identifiants lus sur <b>${esc(scopeInfo.label)}</b> (<code>${esc(scopeInfo.sub)}</code>) via SSH &mdash; distincts de votre poste local (z&eacute;ro secret expos&eacute;).`
+        : 'Versions CLI, profils et identifiants (<code>auth.json</code>, <code>.env</code>, OAuth) lus sur <b>cette machine locale</b> (z&eacute;ro secret expos&eacute;).'}</span>
+    </div>
+    ${isRemoteScope ? `<span class="d-meta-pill">${esc(String(allAgents.length))} agent(s) sur cet h&ocirc;te</span>` : `<span class="d-meta-pill">${esc(String(allAgents.length))} agent(s) locaux</span>`}
+  </div>`;
+
+  if (isRemoteScope && remEntry && remEntry.loading) {
+    return `<div class="sw-ac-wrap">
+      <div class="sw-sec-head">
+        <h2>Harnais, Comptes &amp; Versions</h2>
+      </div>
+      ${scopeBarHtml}
+      <div class="loading-card" role="status"><span class="spin">${ic('refresh')}</span><span>Interrogation des harnais, profils et identifiants sur ${esc(scopeInfo.sub)} via SSH&hellip;</span></div>
+    </div>`;
+  }
+  const remoteErrBanner = (isRemoteScope && remEntry && remEntry.error)
+    ? `<div class="sw-banner is-err">
+        <div class="sw-banner-l">${ic('warn')}<span><b>Impossible de sonder ${esc(scopeInfo.sub)} via SSH :</b> ${esc(remEntry.error)}</span></div>
+        <div class="sw-banner-acts"><button type="button" data-act="swarm-harness-refresh" data-harness="all">${ic('refresh')} R&eacute;essayer</button></div>
+      </div>`
+    : '';
 
   const cards = [
     {
@@ -5930,10 +6054,12 @@ function renderSwarmHarnessesTab(insts, agents) {
     <div class="sw-sec-head">
       <h2>Harnais, Comptes &amp; Versions</h2>
       <div class="sw-toolbar">
-        <button type="button" data-act="swarm-harness-check-update" data-harness="all" ${busyAll ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier toutes les MAJ</button>
-        <button type="button" data-act="swarm-harness-refresh" data-harness="all" ${busyAll ? 'disabled' : ''}>Actualiser tout</button>
+        <button type="button" data-act="swarm-harness-check-update" data-harness="all" ${busyAll ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier toutes les MAJ${isRemoteScope ? ' (SSH)' : ''}</button>
+        <button type="button" data-act="swarm-harness-refresh" data-harness="all" ${busyAll ? 'disabled' : ''}>Actualiser tout${isRemoteScope ? ' (SSH)' : ''}</button>
       </div>
     </div>
+    ${scopeBarHtml}
+    ${remoteErrBanner}
     ${cardsHtml}
     ${updateBarHtml}
     ${updateOutHtml}
@@ -5947,6 +6073,43 @@ function swarmSetHarnessTab(harness) {
   renderSwarmView(false);
 }
 
+function swarmSetHarnessHost(host) {
+  const next = (host && host.trim()) ? host.trim() : 'local';
+  swarmHarnessHost = next;
+  swarmHarnessUpdateOut = null;
+  if (next !== 'local') {
+    const cur = swarmRemoteHarnesses[next];
+    if (!cur || (!cur.loading && !cur.hermes && !cur.claude && !cur.antigravity && !cur.autoclaw)) {
+      swarmFetchRemoteHarnesses(next, false);
+      return;
+    }
+  }
+  renderSwarmView(false);
+}
+
+async function swarmFetchRemoteHarnesses(host, showToast) {
+  if (!host || host === 'local') return;
+  swarmRemoteHarnesses[host] = Object.assign({}, swarmRemoteHarnesses[host] || {}, {loading: true, error: ''});
+  renderSwarmView(false);
+  try {
+    const j = await postAction({action: 'swarm_harness_action', op: 'refresh', harness: 'all', host});
+    if (j && j.ok) {
+      swarmApplyHarnessPayload(j, host);
+      if (showToast) toast(`Harnais SSH (${host}) actualis\u00e9s`, 'ok', 2200);
+    } else {
+      swarmRemoteHarnesses[host] = {
+        loading: false,
+        error: (j && j.error) ? String(j.error) : 'R\u00e9ponse SSH invalide',
+      };
+    }
+  } catch (e) {
+    swarmRemoteHarnesses[host] = {loading: false, error: String(e || 'Erreur SSH')};
+  } finally {
+    if (swarmRemoteHarnesses[host]) swarmRemoteHarnesses[host].loading = false;
+    renderSwarmView(false);
+  }
+}
+
 function swarmOpenHarness(harness) {
   if (harness) swarmHarnessTab = harness;
   swarmInspectedAgent = null;
@@ -5954,8 +6117,18 @@ function swarmOpenHarness(harness) {
   renderSwarmView(false);
 }
 
-function swarmApplyHarnessPayload(j) {
-  if (!j || !swarmData) return;
+function swarmApplyHarnessPayload(j, host) {
+  if (!j) return;
+  const scope = host || (j.host && !isLoopbackHost(j.host) ? String(j.host) : 'local');
+  if (scope !== 'local') {
+    const cur = Object.assign({}, swarmRemoteHarnesses[scope] || {}, {loading: false, error: ''});
+    for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude']) {
+      if (j[k]) cur[k] = j[k];
+    }
+    swarmRemoteHarnesses[scope] = cur;
+    return;
+  }
+  if (!swarmData) return;
   for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude']) {
     if (j[k]) swarmData[k] = j[k];
   }
@@ -5963,14 +6136,20 @@ function swarmApplyHarnessPayload(j) {
 
 async function swarmHarnessRefresh(harness) {
   const h = harness || 'all';
+  const host = swarmHarnessHost || 'local';
   swarmHarnessBusy[h] = true;
   renderSwarmView(false);
   try {
-    const j = await postAction({action: 'swarm_harness_action', op: 'refresh', harness: h});
+    const payload = {action: 'swarm_harness_action', op: 'refresh', harness: h};
+    if (host !== 'local') payload.host = host;
+    const j = await postAction(payload);
     if (j && j.ok) {
-      swarmApplyHarnessPayload(j);
-      if (h === 'all' || h === 'autoclaw') swarmAutoclawLive = null;
-      toast(`Harnais ${h === 'all' ? 'actualis\u00e9s' : h + ' actualis\u00e9'}`, 'ok', 2000);
+      swarmApplyHarnessPayload(j, host);
+      if (host === 'local' && (h === 'all' || h === 'autoclaw')) swarmAutoclawLive = null;
+      const where = host !== 'local' ? ` (${host})` : '';
+      toast(`Harnais ${h === 'all' ? 'actualis\u00e9s' : h + ' actualis\u00e9'}${where}`, 'ok', 2000);
+    } else if (host !== 'local' && j && j.error) {
+      swarmRemoteHarnesses[host] = Object.assign({}, swarmRemoteHarnesses[host] || {}, {loading: false, error: String(j.error)});
     }
   } finally {
     delete swarmHarnessBusy[h];
@@ -5980,12 +6159,15 @@ async function swarmHarnessRefresh(harness) {
 
 async function swarmHarnessCheckUpdate(harness) {
   const h = harness || 'all';
+  const host = swarmHarnessHost || 'local';
   swarmHarnessBusy[h] = true;
   renderSwarmView(false);
   try {
-    const j = await postAction({action: 'swarm_harness_action', op: 'check_update', harness: h});
+    const payload = {action: 'swarm_harness_action', op: 'check_update', harness: h};
+    if (host !== 'local') payload.host = host;
+    const j = await postAction(payload);
     if (j && j.ok) {
-      swarmApplyHarnessPayload(j);
+      swarmApplyHarnessPayload(j, host);
       const res = j.results || {};
       const avail = Object.values(res).filter(r => r && r.update_available).length;
       toast(avail > 0 ? `${avail} mise(s) \u00e0 jour disponible(s)` : 'Tous les harnais v\u00e9rifi\u00e9s sont \u00e0 jour', 'ok', 2800);
@@ -5998,12 +6180,15 @@ async function swarmHarnessCheckUpdate(harness) {
 
 async function swarmHarnessUpdate(harness) {
   if (!harness) return;
+  const host = swarmHarnessHost || 'local';
   swarmHarnessBusy[harness] = true;
   renderSwarmView(false);
   try {
-    const j = await postAction({action: 'swarm_harness_action', op: 'update', harness});
+    const payload = {action: 'swarm_harness_action', op: 'update', harness};
+    if (host !== 'local') payload.host = host;
+    const j = await postAction(payload);
     if (j && j.ok) {
-      swarmApplyHarnessPayload(j);
+      swarmApplyHarnessPayload(j, host);
       const out = (j.data && j.data.output) || 'Mise \u00e0 jour termin\u00e9e';
       swarmHarnessUpdateOut = {harness, text: out, ok: true};
       toast(j.data && j.data.updated ? `${harness} mis \u00e0 jour` : out, 'ok', 3200);
@@ -6113,6 +6298,73 @@ function swarmOpenInstTab(instId, tab) {
   }
   swarmInspectedAgent = null;
   swarmSetTab(tab || 'agents');
+}
+
+function swarmHiveCtx(ev) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const st = (state && state.swarm_stats) || {instances: 0, residents: 0, up: 0};
+  const nCtrl = st.instances || 0;
+  const nRes = st.residents || 0;
+  const srvs = (state && Array.isArray(state.servers)) ? state.servers : [];
+  const ctrls = srvs.filter(s => s.swarm_kind === 'instance');
+  const openTab = (tab) => {
+    if (activeView !== 'swarm' && typeof swarmOpen === 'function') {
+      swarmTab = tab;
+      swarmOpen();
+    } else {
+      swarmSetTab(tab);
+    }
+  };
+  const items = [];
+  const add = (lbl, fn, dis) => items.push({lbl, fn, dis: !!dis});
+
+  items.push({
+    lbl: ic('activity') + ' Essaim Swarm \u00b7 ' + nCtrl + ' contr\u00f4leur' + (nCtrl > 1 ? 's' : '') + ' \u00b7 ' + nRes + ' r\u00e9sid.',
+    fn: () => {},
+    dis: true,
+    hdr: true,
+  });
+  add('\u2014', null, false);
+  add(ic('activity') + ' Vue d\u2019ensemble (Topologie & A2A)', () => openTab('hive'));
+  add(ic('monitor') + ' Agents (configur\u00e9s & cr\u00e9ation)', () => openTab('agents'));
+  add(ic('play') + ' + Cr\u00e9er un nouvel agent', () => {
+    if (activeView !== 'swarm' && typeof swarmOpen === 'function') swarmOpen();
+    swarmQuickCreate('');
+  }, nCtrl === 0);
+  add(ic('lock') + ' Harnais & Comptes (Local / SSH)', () => openTab('harnesses'));
+  add(ic('terminal') + ' Console & Config', () => openTab('console'));
+  add(ic('zap') + ' Runs & Parall\u00e8le', () => openTab('runs'));
+
+  if (ctrls.length) {
+    add('\u2014', null, false);
+    items.push({
+      lbl: ic('gear') + ' Contr\u00f4leurs Swarm-control (' + ctrls.length + ')',
+      fn: () => {},
+      dis: true,
+      hdr: true,
+    });
+    for (const c of ctrls.slice(0, 8)) {
+      const hostTag = (c.transport_info && c.transport_info.host && !isLoopbackHost(c.transport_info.host))
+        ? ' \u00b7 ' + c.transport_info.host
+        : ' \u00b7 local';
+      const up = c.state === 'UP';
+      add(
+        ic('gear') + ' ' + esc(c.label) + ' (' + (up ? 'UP' : esc(c.state)) + esc(hostTag) + ')',
+        () => select(c.id)
+      );
+    }
+  }
+  add('\u2014', null, false);
+  add(ic('refresh') + ' Actualiser l\u2019essaim', () => swarmRefresh(false));
+  add(ic('search') + ' Scanner les ports locaux (23080\u201323099)', () => act('scan'));
+  add(ic('star') + ' Afficher / Masquer le Guide 3 \u00e9tapes', () => {
+    if (activeView !== 'swarm' && typeof swarmOpen === 'function') swarmOpen();
+    swarmToggleGuide();
+  });
+  showMenu(ev, items);
 }
 
 function swarmInstCtx(ev, instId) {

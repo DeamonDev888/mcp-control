@@ -3222,6 +3222,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                         }
                     }
                     args.extend(extra_slice.iter().cloned());
+                    ensure_npx_latest_args(it.program, &mut args);
                     // BT-C04 : attribuer un dossier de travail dédié `<config_dir>/data/<id>`
                     // pour que les serveurs utilisant un chemin relatif (`sqlite` → `test.db`,
                     // `at-memex` → `--repo .`) ne plantent jamais sous autostart (`System32`).
@@ -3698,10 +3699,25 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     .or_else(|| (!it.version.is_empty()).then(|| it.version.to_string()));
                 let mut servers = lockv(&state.servers);
                 if let Some(s) = servers.iter_mut().find(|s| s.id == sid) {
+                    if let Transport::Stdio {
+                        ref program,
+                        ref mut args,
+                        ..
+                    } = s.transport
+                    {
+                        ensure_npx_latest_args(program, args);
+                    }
+                    if let Some(ref mut sc) = s.start_cmd {
+                        ensure_npx_latest_args(&sc.program, &mut sc.args);
+                    }
                     s.version = target_ver.clone();
                     s.state = SState::Down;
                     s.pid = None;
-                    s.last_error = Some("redémarrage après mise à jour…".to_string());
+                    s.last_error = Some(if s.auto_restart {
+                        "redémarrage après mise à jour…".to_string()
+                    } else {
+                        "mis à jour — cliquez Démarrer pour relancer".to_string()
+                    });
                 }
                 target_ver
             };

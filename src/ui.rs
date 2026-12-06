@@ -699,6 +699,13 @@ pub fn swarm_logo_svg(name: &str) -> Option<&'static str> {
     }
 }
 
+pub fn store_logo_png(id: &str) -> Option<&'static [u8]> {
+    match id {
+        "gh-rea" => Some(include_bytes!("ui/store-logos/rea-logo.png")),
+        _ => None,
+    }
+}
+
 pub const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
 
 pub const FAVICON_ICO: &[u8] = include_bytes!("../desktop/icons/icon.ico");
@@ -2396,8 +2403,8 @@ mod tests {
 
         let hive = fn_body(APP_JS, "swarmHiveRow");
         assert!(
-            !hive.contains("orchestrateur") && !hive.contains("nInst"),
-            "swarmHiveRow() ne doit compter que les agents résidents (pas les orchestrateurs)"
+            hive.contains("nCtrl") && hive.contains("nRes") && hive.contains("ctrl"),
+            "swarmHiveRow() doit afficher le nombre de contrôleurs Swarm-control et d'agents résidents"
         );
 
         let det = fn_body(APP_JS, "renderDetail");
@@ -2680,6 +2687,21 @@ mod tests {
             SWARM_CSS.contains(".sw-toolbar select,.sw-toolbar input{width:auto;"),
             "SWARM_CSS doit contraindre .sw-toolbar select/input à width:auto pour éviter l'empilement sur 100%"
         );
+        let kpi_rule = SWARM_CSS
+            .lines()
+            .find(|l| l.starts_with(".sw-kpi{"))
+            .expect("SWARM_CSS doit définir .sw-kpi{...}");
+        for prop in [
+            "height:auto",
+            "align-items:stretch",
+            "justify-content:flex-start",
+            "white-space:normal",
+        ] {
+            assert!(
+                kpi_rule.contains(prop),
+                ".sw-kpi doit contenir `{prop}` pour surcharger :where(button) et éviter la troncature des cartes KPI"
+            );
+        }
         let filter_change = fn_body(SWARM_JS, "swarmFilterChange");
         assert!(
             filter_change.contains("swAgentSearch") && filter_change.contains("setSelectionRange"),
@@ -2926,5 +2948,57 @@ mod tests {
         }
         assert!(declared.contains("SWARM_HERMES_MODELS"));
         assert!(APP_JS.contains("'swarm-new-inst'"));
+    }
+
+    #[test]
+    fn boutique_comparaison_semver_et_sans_inegalite_brute() {
+        assert!(
+            APP_JS.contains("function isStoreVersionNewer("),
+            "isStoreVersionNewer() doit être défini dans app.js"
+        );
+        let srv_upd = fn_body(APP_JS, "srvUpdateInfo");
+        assert!(
+            srv_upd.contains("isStoreVersionNewer(") && !srv_upd.contains("!=="),
+            "srvUpdateInfo() doit utiliser isStoreVersionNewer() sans !== brut : {srv_upd}"
+        );
+        let store_render = fn_body(APP_JS, "renderStoreItems");
+        assert!(
+            store_render.contains("isStoreVersionNewer(remoteVer, instVer)")
+                && !store_render
+                    .contains("instVer.replace(/^v/i, '') !== remoteVer.replace(/^v/i, '')"),
+            "renderStoreItems() doit comparer via isStoreVersionNewer(remoteVer, instVer)"
+        );
+    }
+
+    #[test]
+    fn boutique_logo_png_rea_embarque_et_cable() {
+        let png = super::store_logo_png("gh-rea").expect("logo PNG gh-rea embarqué");
+        assert!(
+            png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            "le logo gh-rea doit être un PNG valide"
+        );
+        assert!(super::store_logo_png("unknown").is_none());
+
+        assert!(
+            APP_JS.contains("STORE_IMG_LOGOS") && APP_JS.contains("'/store-logo/gh-rea.png'"),
+            "APP_JS doit référencer /store-logo/gh-rea.png dans STORE_IMG_LOGOS"
+        );
+        for fname in ["storeLogo", "srvStoreLogo"] {
+            let body = fn_body(APP_JS, fname);
+            assert!(
+                body.contains("STORE_IMG_LOGOS") && body.contains("storeLogoImgUrl"),
+                "{fname}() doit utiliser STORE_IMG_LOGOS et storeLogoImgUrl()"
+            );
+            assert!(
+                !body.contains("style=") && !body.contains(".style."),
+                "{fname}() ne doit contenir aucun style en ligne (CSP stricte)"
+            );
+        }
+        assert!(
+            APP_CSS.contains(".store-img")
+                && APP_CSS.contains(".slogo-well.store-img-well")
+                && APP_CSS.contains(".srv-logo.store-img-logo"),
+            "APP_CSS doit définir les classes CSS des logos image de la boutique"
+        );
     }
 }

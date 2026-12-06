@@ -580,6 +580,7 @@ async function load() {
           if (!v) return;
           storeVersions = Object.assign(storeVersions || {}, v);
           renderServers();
+          if (selectedId && detailCache) renderDetail();
           const sd = document.getElementById('storeDlg');
           if (sd && sd.open) renderStoreItems();
         }).catch(() => {});
@@ -862,6 +863,31 @@ function resolveStoreId(s) {
   if (s.swarm_kind === 'instance') return 'swarm-control';
   return '';
 }
+function isStoreVersionNewer(latest, current) {
+  const parse = raw => {
+    const trimmed = String(raw || '').trim().replace(/^v/i, '');
+    if (!trimmed) return null;
+    const noBuild = trimmed.split('+')[0];
+    const dash = noBuild.indexOf('-');
+    const core = dash >= 0 ? noBuild.slice(0, dash) : noBuild;
+    const pre = dash >= 0 ? noBuild.slice(dash + 1) : '';
+    if (!/^\d+(?:\.\d+)*$/.test(core)) return null;
+    return {nums: core.split('.').map(n => Number(n)), pre};
+  };
+  const a = parse(latest);
+  const b = parse(current);
+  if (!a || !b) return false;
+  const len = Math.max(a.nums.length, b.nums.length);
+  for (let i = 0; i < len; i++) {
+    const x = i < a.nums.length ? a.nums[i] : 0;
+    const y = i < b.nums.length ? b.nums[i] : 0;
+    if (x !== y) return x > y;
+  }
+  if (!a.pre && b.pre) return true;
+  if (a.pre && !b.pre) return false;
+  if (a.pre && b.pre) return a.pre > b.pre;
+  return false;
+}
 function srvUpdateInfo(s) {
   const storeId = resolveStoreId(s);
   const host = hostOf(s);
@@ -869,9 +895,16 @@ function srvUpdateInfo(s) {
   const srvVer = (s && s.version) || '';
   const hasUpdate = Boolean(
     storeId && srvVer && remoteStoreVer
-    && srvVer.replace(/^v/i, '') !== remoteStoreVer.replace(/^v/i, '')
+    && isStoreVersionNewer(remoteStoreVer, srvVer)
   );
   return {storeId, host, currentVer: srvVer, latestVer: remoteStoreVer, hasUpdate};
+}
+const STORE_IMG_LOGOS = {
+  'gh-rea': '/store-logo/gh-rea.png',
+};
+function storeLogoImgUrl(id) {
+  const base = STORE_IMG_LOGOS[id];
+  return base ? `${base}?v=${encodeURIComponent(MCC_VERSION)}` : '';
 }
 function srvStoreLogo(s, lg) {
   if (!s) return '';
@@ -885,6 +918,9 @@ function srvStoreLogo(s, lg) {
   }
   const raw = resolveStoreId(s);
   if (!raw) return '';
+  if (STORE_IMG_LOGOS[raw]) {
+    return `<span class="srv-logo store-img-logo${lg ? ' lg' : ''}" title="Serveur install&eacute; depuis la Boutique MCP Control"><img class="store-img" src="${esc(storeLogoImgUrl(raw))}" alt="" aria-hidden="true"></span>`;
+  }
   let inner = PKG_GLYPH;
   if (storeLogos) {
     const stripped = raw.replace(/^(at|gl|gh)-/, '');
@@ -918,30 +954,32 @@ function loadStoreLogos() {
 
 function swarmHiveRow() {
   const st = (state && state.swarm_stats) || {instances: 0, residents: 0, up: 0};
+  const nCtrl = st.instances || 0;
   const nRes = st.residents || 0;
   const up = st.up || 0;
-  const stCls = up > 0 ? 'UP' : (nRes > 0 ? 'DOWN' : 'PORT-ONLY');
+  const stCls = up > 0 ? 'UP' : ((nCtrl > 0 || nRes > 0) ? 'DOWN' : 'PORT-ONLY');
   const isSel = activeView === 'swarm';
-  const summary = nRes > 0
-    ? `${nRes} agent${nRes > 1 ? 's' : ''} r\u00e9sid.`
-    : 'orchestration \u00b7 A2A';
+  const ctrlLabel = `${nCtrl} ctrl`;
+  const resLabel = `${nRes} r\u00e9sid.`;
+  const tip = `Essaim Swarm — ${nCtrl} contr\u00f4leur(s) Swarm-control, ${nRes} agent(s) r\u00e9sident(s) (clic droit pour les actions rapides)`;
   return `<div class="srow srow-hive ${isSel ? 'sel' : ''}" draggable="false"
     role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}
-    aria-label="Essaim Swarm Control — orchestration, agents persistants et interactions A2A"
+    aria-label="${esc(tip)}"
+    title="${esc(tip)}"
     data-act="swarm-open">
     <div class="l1">
       <span class="dot ${esc(stCls)}"></span>
       <span class="srv-logo swarm-logo" title="Essaim Swarm-control — Orchestration &amp; A2A"><img class="swarm-img" src="${esc(swarmLogoUrl('logo', 'hive'))}" alt="" aria-hidden="true"></span>
-      <span class="nm" title="Essaim Swarm — Interactions entre agents, orchestration et A2A">Essaim Swarm</span>
+      <span class="nm" title="${esc(tip)}">Essaim Swarm</span>
       <div class="l1-right">
-        <span class="cnt" title="${esc(String(nRes))} agent(s) r\u00e9sident(s)">${esc(String(nRes))}</span>
+        <span class="cnt" title="${esc(String(nCtrl))} contr\u00f4leur(s) Swarm-control">${esc(String(nCtrl))}</span>
       </div>
     </div>
     <div class="l2">
       <div class="srow-meta">
         <span class="tag swarm">ESSAIM</span>
-        <span class="tag sw-a2a">A2A</span>
-        <span class="srow-pill">${esc(summary)}</span>
+        <span class="srow-pill" title="${esc(String(nCtrl))} contr\u00f4leur(s) Swarm-control">${esc(ctrlLabel)}</span>
+        <span class="srow-pill" title="${esc(String(nRes))} agent(s) r\u00e9sident(s)">${esc(resLabel)}</span>
       </div>
     </div>
   </div>`;
@@ -3527,6 +3565,8 @@ function toolCtx(ev, id, name) {
 // régénéré à chaque rendu). Ligne serveur → menu serveur, ligne outil → menu outil.
 document.addEventListener('contextmenu', (ev) => {  const t = ev.target && ev.target.closest ? ev.target : null;
   if (!t) return;
+  const hiveRow = t.closest('.srow-hive');
+  if (hiveRow && typeof swarmHiveCtx === 'function') { ev.preventDefault(); ev.stopPropagation(); swarmHiveCtx(ev); return; }
   const row = t.closest('.srow');
   if (row && row.dataset.id) { ev.preventDefault(); ev.stopPropagation(); rowCtx(ev, row.dataset.id); return; }
   const tool = t.closest('.tool');
@@ -5328,6 +5368,7 @@ async function checkStoreVersions(btn) {
       storeVersions = Object.assign(storeVersions || {}, v);
       renderStoreItems();
       renderServers();
+      if (selectedId && detailCache) renderDetail();
       const n = Object.keys(storeVersions).length;
       toast('Versions v\u00e9rifi\u00e9es (' + n + ' serveurs)', 'ok', 2800);
     }
@@ -5398,6 +5439,9 @@ function storeLogoSvg(inner) {
 function storeLogo(i) {
   if (i && i.id === 'swarm-control') {
     return `<span class="slogo-well swarm-slogo-well"><img class="swarm-img" src="${esc(swarmLogoUrl('logo', 'hive'))}" alt="" aria-hidden="true"></span>`;
+  }
+  if (i && STORE_IMG_LOGOS[i.id]) {
+    return `<span class="slogo-well store-img-well"><img class="store-img" src="${esc(storeLogoImgUrl(i.id))}" alt="" aria-hidden="true"></span>`;
   }
   if (!storeLogos) return storeLogoSvg(PKG_GLYPH);
   // glyphe officiel par id, préfixes de catalogues additionnels retirés (BT-C06)
@@ -5565,11 +5609,12 @@ function renderStoreItems() {
     const isInst = Boolean(instSrv);
     const remoteVer = (storeVersions && storeVersions[i.id]) || i.version || '';
     const instVer = (instSrv && instSrv.version) || '';
-    const hasUpd = Boolean(isInst && instVer && remoteVer && instVer.replace(/^v/i, '') !== remoteVer.replace(/^v/i, ''));
+    const hasUpd = Boolean(isInst && instVer && remoteVer && isStoreVersionNewer(remoteVer, instVer));
+    const shownVer = isInst ? (instVer || remoteVer) : (remoteVer || instVer);
     const verHtml = hasUpd
       ? `<span class="scard-ver scard-ver-upd" title="Install\u00e9e : ${esc(fmtStoreVer(instVer))} \u2014 Derni\u00e8re version : ${esc(fmtStoreVer(remoteVer))}">${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))}</span>`
-      : (remoteVer || instVer)
-        ? `<span class="scard-ver" title="${isInst && instVer && remoteVer ? '\u00c0 jour (' + esc(fmtStoreVer(remoteVer)) + ')' : 'Version du serveur MCP'}">${esc(fmtStoreVer(remoteVer || instVer))}</span>`
+      : shownVer
+        ? `<span class="scard-ver" title="${isInst && instVer && remoteVer ? '\u00c0 jour (' + esc(fmtStoreVer(shownVer)) + ')' : 'Version du serveur MCP'}">${esc(fmtStoreVer(shownVer))}</span>`
         : '';
     const kindCls = i.kind === 'npm' ? 'npm' : i.kind === 'rust' ? 'rust' : i.kind === 'http' ? 'http' : 'py';
     const isHttpConn = Boolean(i.http_connector);
@@ -6156,7 +6201,9 @@ async function installStore(id, btn) {
     envInps.forEach(inp => { inp.value = ''; inp.type = 'password'; });
     if (j.version) {
       if (!storeVersions) storeVersions = {};
-      storeVersions[id] = j.version;
+      if (!storeVersions[id] || isStoreVersionNewer(j.version, storeVersions[id])) {
+        storeVersions[id] = j.version;
+      }
     }
     const nm = (storeItems && storeItems.find(x => x.id === id) || {}).name || id;
     const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
@@ -6243,10 +6290,17 @@ async function updateStore(id, btn) {
   if (j.ok) {
     if (j.version) {
       if (!storeVersions) storeVersions = {};
-      storeVersions[id] = j.version;
+      if (!storeVersions[id] || isStoreVersionNewer(j.version, storeVersions[id])) {
+        storeVersions[id] = j.version;
+      }
     }
     toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' mis \u00e0 jour' + (host !== 'local' ? (' sur ' + host) : ''), 'ok');
+    _sigServers = '';
+    _sigDetail = '';
+    _detailEtag = null;
     await load();
+    const sid = 'store-' + id;
+    if (host === 'local' && selectedId === sid) await select(sid);
     renderStoreItems();
   } else {
     if (btn) {
@@ -7146,6 +7200,7 @@ const ACT = {
   'swarm-ac-adopt': el => swarmAcAction('adopt', el.dataset.profile),
   'swarm-ac-purge': el => swarmAcPurge(el.dataset.profile),
   'swarm-harness-tab': el => swarmSetHarnessTab(el.dataset.harness),
+  'swarm-harness-host': el => swarmSetHarnessHost(el.dataset.host),
   'swarm-open-harness': el => swarmOpenHarness(el.dataset.harness),
   'swarm-harness-refresh': el => swarmHarnessRefresh(el.dataset.harness),
   'swarm-harness-check-update': el => swarmHarnessCheckUpdate(el.dataset.harness),

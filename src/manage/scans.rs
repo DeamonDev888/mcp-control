@@ -1052,17 +1052,106 @@ pub(super) fn npx_package_name(args: &[String]) -> Option<String> {
     (!nom.is_empty()).then_some(nom)
 }
 
+fn append_latest_if_unversioned(spec: &str) -> Option<String> {
+    let spec = spec.trim();
+    if spec.is_empty()
+        || spec.starts_with("github:")
+        || spec.starts_with("git+")
+        || spec.starts_with("http://")
+        || spec.starts_with("https://")
+        || spec.starts_with("file:")
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+    {
+        return None;
+    }
+    let after_slash = spec.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let has_version_or_tag = spec[after_slash..]
+        .find('@')
+        .is_some_and(|rel| after_slash + rel > 0);
+    if has_version_or_tag {
+        None
+    } else {
+        Some(format!("{spec}@latest"))
+    }
+}
+
+/// Force `@latest` sur le spécificateur de paquet npm d'une commande `npx` lorsqu'il
+/// n'a ni version ni tag explicite (`rea-agents` → `rea-agents@latest`), afin que
+/// `libnpmexec` ne résolve pas une vieille version installée globalement dans `%APPDATA%\npm`.
+pub(super) fn ensure_npx_latest_args(program: &str, args: &mut [String]) -> bool {
+    let stem = std::path::Path::new(program)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    if stem != "npx" {
+        return false;
+    }
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].trim().to_string();
+        if let Some(spec) = a.strip_prefix("--package=") {
+            if let Some(new_spec) = append_latest_if_unversioned(spec) {
+                args[i] = format!("--package={new_spec}");
+                return true;
+            }
+            return false;
+        }
+        if (a == "-p" || a == "--package") && i + 1 < args.len() {
+            if let Some(new_spec) = append_latest_if_unversioned(&args[i + 1]) {
+                args[i + 1] = new_spec;
+                return true;
+            }
+            return false;
+        }
+        if a == "--" {
+            if i + 1 < args.len() {
+                if let Some(new_spec) = append_latest_if_unversioned(&args[i + 1]) {
+                    args[i + 1] = new_spec;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        if let Some(new_spec) = append_latest_if_unversioned(&a) {
+            args[i] = new_spec;
+            return true;
+        }
+        return false;
+    }
+    false
+}
+
 /// Dossiers `_npx` candidats (variable npm_config_cache, sinon défaut OS).
 fn npx_cache_dirs() -> Vec<std::path::PathBuf> {
     let mut v = Vec::new();
+    let mut push_unique = |p: std::path::PathBuf| {
+        if !v.contains(&p) {
+            v.push(p);
+        }
+    };
     if let Ok(c) = std::env::var("npm_config_cache") {
-        v.push(std::path::PathBuf::from(c).join("_npx"));
+        if !c.trim().is_empty() {
+            push_unique(std::path::PathBuf::from(c).join("_npx"));
+        }
     }
     if let Ok(l) = std::env::var("LOCALAPPDATA") {
-        v.push(std::path::PathBuf::from(l).join("npm-cache").join("_npx"));
+        if !l.trim().is_empty() {
+            push_unique(std::path::PathBuf::from(l).join("npm-cache").join("_npx"));
+        }
+    }
+    if let Ok(a) = std::env::var("APPDATA") {
+        if !a.trim().is_empty() {
+            push_unique(std::path::PathBuf::from(a).join("npm-cache").join("_npx"));
+        }
     }
     if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        v.push(std::path::PathBuf::from(h).join(".npm").join("_npx"));
+        push_unique(std::path::PathBuf::from(h).join(".npm").join("_npx"));
     }
     v
 }

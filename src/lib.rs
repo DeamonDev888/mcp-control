@@ -2478,6 +2478,15 @@ pub fn route_peer_session_cond(
                 return serve_static_asset(&asset, "image/svg+xml; charset=utf-8", if_none_match);
             }
         }
+        if let Some(id) = bare_path
+            .strip_prefix("/store-logo/")
+            .and_then(|s| s.strip_suffix(".png"))
+        {
+            if let Some(bytes) = ui::store_logo_png(id) {
+                let asset = build_static_bytes(bytes);
+                return serve_static_asset(&asset, "image/png", if_none_match);
+            }
+        }
     }
     if method == "GET" && bare_path == "/favicon.svg" {
         return serve_static_asset(
