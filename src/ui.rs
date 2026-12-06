@@ -3015,7 +3015,11 @@ mod tests {
             "ACT['swarm-install'] doit appeler swarmInstallOrchestrator : {act}"
         );
 
-        for fname in ["renderSwarmInstallPrompt", "swarmInstallOrchestrator", "renderSwarmView"] {
+        for fname in [
+            "renderSwarmInstallPrompt",
+            "swarmInstallOrchestrator",
+            "renderSwarmView",
+        ] {
             let body = fn_body(SWARM_JS, fname);
             assert!(!body.is_empty(), "{fname}() doit être défini dans swarm.js");
             assert!(
@@ -3045,7 +3049,8 @@ mod tests {
 
         let rs_body = fn_body(APP_JS, "renderServers");
         assert!(
-            rs_body.contains("expl-swarm-install") && rs_body.contains(r#"data-act="swarm-install""#),
+            rs_body.contains("expl-swarm-install")
+                && rs_body.contains(r#"data-act="swarm-install""#),
             "renderServers() doit afficher expl-swarm-install dans l'onglet Swarm si non installé"
         );
         let open_upd = fn_body(APP_JS, "openStoreToUpdate");

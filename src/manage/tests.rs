@@ -588,7 +588,9 @@ fn store_discord_npm_et_logo_nominaux() {
             .find(|s| s.id == "store-discord")
             .expect("store-discord installé");
         match &srv.transport {
-            Transport::Stdio { program, args, env, .. } => {
+            Transport::Stdio {
+                program, args, env, ..
+            } => {
                 assert_eq!(program, "npx");
                 assert_eq!(args, &vec!["-y", "mcp-discord@latest"]);
                 assert_eq!(
