@@ -1090,6 +1090,8 @@ enum ProxyTarget {
         host: String,
         port: u16,
         path: String,
+        tls: bool,
+        headers: Vec<(String, String)>,
     },
     Stdio,
 }
@@ -1121,10 +1123,19 @@ fn proxy_target(s: &crate::types::Server) -> Result<ProxyTarget, ToolError> {
     if s.via_ssh {
         return match &s.transport {
             Transport::Http {
-                host, port, path, ..
+                host,
+                port,
+                path,
+                tls,
+                headers,
             } => {
                 let Some(h) = host
                     .as_deref()
+                    .or_else(|| {
+                        s.bound_host
+                            .as_deref()
+                            .filter(|b| !crate::is_loopback_bind(b))
+                    })
                     .map(str::trim)
                     .filter(|h| !h.is_empty())
                     .map(str::to_string)
@@ -1137,6 +1148,8 @@ fn proxy_target(s: &crate::types::Server) -> Result<ProxyTarget, ToolError> {
                     host: h,
                     port: *port,
                     path: path.clone(),
+                    tls: *tls,
+                    headers: headers.clone(),
                 })
             }
             Transport::Stdio { .. } => Err(ToolError::invalid_input(
@@ -1290,7 +1303,13 @@ fn proxy_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 ))),
                             }
                         }
-                        ProxyTarget::Ssh { host, port, path } => {
+                        ProxyTarget::Ssh {
+                            host,
+                            port,
+                            path,
+                            tls,
+                            headers,
+                        } => {
                             let sh_opt = lockv(&st.settings)
                                 .ssh_hosts
                                 .iter()
@@ -1302,7 +1321,7 @@ fn proxy_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 )));
                             };
                             let target = probe::SshTarget::from_host(&sh);
-                            match probe::ssh_call_tool(
+                            match probe::ssh_call_tool_opts(
                                 &target,
                                 port,
                                 &path,
@@ -1310,6 +1329,8 @@ fn proxy_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                                 tool,
                                 arguments,
                                 (PROXY_TIMEOUT_MS / 1000).max(5),
+                                tls,
+                                &headers,
                             ) {
                                 Ok((result, _ms)) => Ok(result),
                                 Err(e) => Err(ToolError::upstream(format!(
@@ -2534,7 +2555,7 @@ pub fn serve_hybrid_stdio(
                         match sh_opt {
                             Some(sh) => {
                                 let target = crate::probe::SshTarget::from_host(&sh);
-                                match crate::probe::ssh_call_tool(
+                                match crate::probe::ssh_call_tool_opts(
                                     &target,
                                     *port,
                                     path,
@@ -2542,6 +2563,8 @@ pub fn serve_hybrid_stdio(
                                     tool_name,
                                     arguments,
                                     60,
+                                    *tls,
+                                    headers,
                                 ) {
                                     Ok((res, _ms)) => {
                                         json!({ "jsonrpc": "2.0", "id": rpc_id, "result": res })
@@ -3789,6 +3812,8 @@ mod tests {
                 host: "192.0.2.50".to_string(),
                 port: 30_401,
                 path: "/mcp".to_string(),
+                tls: false,
+                headers: Vec::new(),
             }
         );
         s = http_server("p", 30_401);

@@ -36,6 +36,9 @@ boutique-agents/
 
 # parasites Windows (mauvais redirect `> nul` sous Git Bash)
 nul
+tls/
+cache/
+.claude/
 
 # scripts de patch one-shot (appliqués puis obsolètes)
 patch_*.py

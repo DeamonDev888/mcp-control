@@ -6598,6 +6598,7 @@ fn ssh_server_resolves_store_id_and_cli_update_available() {
             cli_port: Some(5090),
             last_check_ts: Some(crate::types::now_ts()),
             last_error: None,
+            ..Default::default()
         },
     );
     {
@@ -6860,6 +6861,109 @@ fn ssh_update_routing_distinguishes_store_port_from_external_instance() {
         crate::probe::parse_proc_cmdline_args(&crate::probe::decode_hex_bytes(&hex)),
         vec!["--port", "23085", "--headless"]
     );
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn ssh_actions_config_test_cli_control_et_forget_remove_servers() {
+    let path = tmp_config("cfg_ssh_new_actions.json", Some("{\"servers\":[]}"));
+    let state = state_lot3(&path);
+
+    // 1. ssh_config_hosts répond toujours ok:true avec un tableau hosts
+    let j_cfg = handle_action(&state, r#"{"action":"ssh_config_hosts"}"#);
+    assert_eq!(j_cfg["ok"], json!(true), "{j_cfg}");
+    assert!(j_cfg["hosts"].is_array());
+
+    // 2. ssh_test / ssh_cli_control valident les paramètres requis
+    let j_test_missing = handle_action(&state, r#"{"action":"ssh_test"}"#);
+    assert_eq!(j_test_missing["ok"], json!(false));
+    assert_eq!(j_test_missing["error"], json!("ip requise"));
+
+    let j_test_bad = handle_action(
+        &state,
+        r#"{"action":"ssh_test","ip":"bad host;rm","user":"demo"}"#,
+    );
+    assert_eq!(j_test_bad["ok"], json!(false));
+    assert_eq!(j_test_bad["error"], json!("hôte SSH invalide"));
+
+    let j_ctrl_missing_op =
+        handle_action(&state, r#"{"action":"ssh_cli_control","ip":"192.0.2.1"}"#);
+    assert_eq!(j_ctrl_missing_op["ok"], json!(false));
+
+    // Enregistre la machine + un op invalide
+    let j_save = handle_action(
+        &state,
+        r#"{"action":"ssh_save","ip":"192.0.2.55","user":"demo","port":2222,"identity_file":"~/.ssh/id_test"}"#,
+    );
+    assert_eq!(j_save["ok"], json!(true), "{j_save}");
+
+    let j_ctrl_bad_op = handle_action(
+        &state,
+        r#"{"action":"ssh_cli_control","ip":"192.0.2.55","op":"nuke"}"#,
+    );
+    assert_eq!(j_ctrl_bad_op["ok"], json!(false));
+
+    // 3. ssh_save permet de réinitialiser port (null/22) et identity_file ("")
+    let j_clear = handle_action(
+        &state,
+        r#"{"action":"ssh_save","ip":"192.0.2.55","user":"demo2","port":null,"identity_file":""}"#,
+    );
+    assert_eq!(j_clear["ok"], json!(true), "{j_clear}");
+    {
+        let st = lockv(&state.settings);
+        let h = st.ssh_hosts.iter().find(|h| h.ip == "192.0.2.55").unwrap();
+        assert_eq!(h.user, "demo2");
+        assert_eq!(h.port, None);
+        assert_eq!(h.identity_file, None);
+    }
+
+    // 4. ssh_forget avec remove_servers: true supprime aussi les serveurs via_ssh de l'hôte
+    {
+        let mut srvs = lockv(&state.servers);
+        srvs.push(Server {
+            id: "net-192.0.2.55.8080".to_string(),
+            label: "remote-mcp".to_string(),
+            transport: Transport::Http {
+                host: Some("192.0.2.55".to_string()),
+                port: 8080,
+                path: "/mcp".to_string(),
+                tls: false,
+                headers: vec![],
+            },
+            origin: Origin::Discovered,
+            enabled: true,
+            state: SState::Up,
+            auto_restart: false,
+            favorite: false,
+            pid: None,
+            bound_host: None,
+            server_name: None,
+            version: None,
+            protocol: None,
+            sse: false,
+            sse_endpoint: false,
+            ws: false,
+            lang: None,
+            framework: None,
+            in_container: false,
+            container_name: None,
+            via_ssh: true,
+            tools: vec![],
+            latency_ms: None,
+            last_seen_ts: None,
+            last_error: None,
+            start_cmd: None,
+            tools_disabled: vec![],
+        });
+    }
+    let j_forget = handle_action(
+        &state,
+        r#"{"action":"ssh_forget","ip":"192.0.2.55","remove_servers":true}"#,
+    );
+    assert_eq!(j_forget["ok"], json!(true), "{j_forget}");
+    assert_eq!(j_forget["removed_servers"], json!(1));
+    assert!(lockv(&state.servers).is_empty());
 
     let _ = std::fs::remove_file(&path);
 }

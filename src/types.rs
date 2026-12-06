@@ -286,6 +286,10 @@ pub struct SshHostStatus {
     pub cli_port: Option<u16>,
     pub last_check_ts: Option<u64>,
     pub last_error: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub mcp_proc_count: Option<u32>,
+    pub swarm_proc_count: Option<u32>,
+    pub systemd_active: Option<bool>,
 }
 
 pub struct AppState {

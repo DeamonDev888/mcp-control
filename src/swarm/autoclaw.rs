@@ -495,15 +495,41 @@ fn scan_running_dirs() -> Vec<String> {
             .unwrap_or_default()
     };
     let mut out: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let cmd = line
+    let push_cmd = |cmd_line: &str, out: &mut Vec<String>| {
+        let cmd = cmd_line
             .rfind("--user-data-dir=")
-            .map(|at| &line[at..])
+            .map(|at| &cmd_line[at..])
             .unwrap_or("");
         if let Some(dir) = user_data_dir(cmd) {
             if !out.iter().any(|d| same_path(d, Path::new(&dir))) {
                 out.push(dir);
             }
+        }
+    };
+    if cfg!(windows) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+                match v {
+                    Value::Array(arr) => {
+                        for item in arr {
+                            if let Some(cmd) = item.get("CommandLine").and_then(Value::as_str) {
+                                push_cmd(cmd, &mut out);
+                            }
+                        }
+                    }
+                    Value::Object(obj) => {
+                        if let Some(cmd) = obj.get("CommandLine").and_then(Value::as_str) {
+                            push_cmd(cmd, &mut out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    } else {
+        for line in text.lines() {
+            push_cmd(line, &mut out);
         }
     }
     out

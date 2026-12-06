@@ -2759,7 +2759,10 @@ pub fn parse_listening_ports(text: &str) -> Vec<u16> {
         if toks.contains(&"LISTEN") {
             for t in &toks {
                 if let Some((addr, port)) = t.rsplit_once(':') {
-                    if (addr.contains('.') || addr == "*" || addr.starts_with('['))
+                    if (addr.contains('.')
+                        || addr == "*"
+                        || addr.starts_with('[')
+                        || addr.contains(':'))
                         && port.parse::<u16>().map(|p| p > 0).unwrap_or(false)
                     {
                         ports.insert(port.parse::<u16>().unwrap_or(0));
@@ -3616,6 +3619,9 @@ pub struct RemoteEnvInfo {
     pub cli_running: bool,
     pub cli_port: Option<u16>,
     pub cli_config_dir: Option<String>,
+    pub mcp_proc_count: Option<u32>,
+    pub swarm_proc_count: Option<u32>,
+    pub systemd_active: Option<bool>,
 }
 
 fn normalize_remote_os(raw: &str) -> String {
@@ -3652,6 +3658,9 @@ pub fn parse_remote_env_output(stdout: &str) -> Result<RemoteEnvInfo, String> {
     let mut cli_port = None;
     let mut cli_config_dir = None;
     let mut hello_raw = None;
+    let mut mcp_proc_count = None;
+    let mut swarm_proc_count = None;
+    let mut systemd_active = None;
     for line in stdout.lines() {
         let l = line.trim();
         if let Some(v) = l.strip_prefix("OS=") {
@@ -3688,6 +3697,20 @@ pub fn parse_remote_env_output(stdout: &str) -> Result<RemoteEnvInfo, String> {
             if !t.is_empty() {
                 hello_raw = Some(t.to_string());
             }
+        } else if let Some(v) = l.strip_prefix("MCP_PROCS=") {
+            if let Ok(n) = v.trim().parse::<u32>() {
+                mcp_proc_count = Some(n);
+            }
+        } else if let Some(v) = l.strip_prefix("SWARM_PROCS=") {
+            if let Ok(n) = v.trim().parse::<u32>() {
+                swarm_proc_count = Some(n);
+            }
+        } else if let Some(v) = l.strip_prefix("SYSTEMD=") {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "active" | "true" => systemd_active = Some(true),
+                "0" | "inactive" | "false" => systemd_active = Some(false),
+                _ => {}
+            }
         }
     }
     if os.is_empty() {
@@ -3717,11 +3740,15 @@ pub fn parse_remote_env_output(stdout: &str) -> Result<RemoteEnvInfo, String> {
         cli_running,
         cli_port,
         cli_config_dir,
+        mcp_proc_count,
+        swarm_proc_count,
+        systemd_active,
     })
 }
 
 /// Inspecte la machine distante en une connexion SSH : OS, arch, présence du
-/// binaire `mcp-control`, dossier de config et port actif éventuel (5090/5091).
+/// binaire `mcp-control`, dossier de config, port actif, compteurs de processus
+/// et statut éventuel du service systemd.
 pub fn ssh_inspect_remote(
     target: &SshTarget<'_>,
     connect_timeout: u64,
@@ -3741,14 +3768,38 @@ pub fn ssh_inspect_remote(
         fi; \
         if [ -z \"$CFGDIR\" ] && [ -f \"$HOME/.local/share/mcp-control/config.json\" ]; then CFGDIR=\"$HOME/.local/share/mcp-control\"; fi; \
         echo \"CFGDIR=$CFGDIR\"; \
-        RUN_PORT=''; HELLO=''; \
-        for port in 5090 5091; do \
+        CAND_PORTS=''; \
+        for cf in \"$HOME/.config/mcp-control/config.json\" \"$CFGDIR/config.json\"; do \
+          if [ -f \"$cf\" ]; then \
+            UP=$(grep -oE '\"ui_port\"[[:space:]]*:[[:space:]]*[0-9]+' \"$cf\" 2>/dev/null | head -n 1 | grep -oE '[0-9]+' || true); \
+            if [ -n \"$UP\" ]; then CAND_PORTS=\"$CAND_PORTS $UP\"; fi; \
+          fi; \
+        done; \
+        if command -v ss >/dev/null 2>&1; then \
+          LP=$(ss -tlnp 2>/dev/null | awk '/mcp-control/{for(i=1;i<=NF;i++) if($i~/:[0-9]+$/){sub(/.*:/,\"\",$i); print $i}}' | tr '\\n' ' '); \
+          CAND_PORTS=\"$CAND_PORTS $LP\"; \
+        fi; \
+        CAND_PORTS=\"$CAND_PORTS 5090 5091 5092 5093 5094 5095 5096 5097 5098 5099\"; \
+        RUN_PORT=''; HELLO=''; SEEN=' '; \
+        for port in $CAND_PORTS; do \
+          case \"$SEEN\" in *\" $port \"*) continue;; esac; SEEN=\"$SEEN$port \"; \
           H=''; \
-          if command -v curl >/dev/null 2>&1; then H=$(curl -fsS -m 1 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); \
-          elif command -v wget >/dev/null 2>&1; then H=$(wget -qO- -T 1 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); fi; \
+          if command -v curl >/dev/null 2>&1; then H=$(curl -fsS -m 2 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); \
+          elif command -v wget >/dev/null 2>&1; then H=$(wget -qO- -T 2 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); fi; \
           if [ -n \"$H\" ] && printf '%s' \"$H\" | grep -q '\"mcp-control\"'; then RUN_PORT=\"$port\"; HELLO=\"$H\"; break; fi; \
         done; \
-        echo \"PORT=$RUN_PORT\"; echo \"HELLO=$HELLO\"";
+        echo \"PORT=$RUN_PORT\"; echo \"HELLO=$HELLO\"; \
+        MCP_PROCS=''; SWARM_PROCS=''; \
+        if command -v pgrep >/dev/null 2>&1; then \
+          MCP_PROCS=$(pgrep -x mcp-control 2>/dev/null | wc -l | tr -d ' '); \
+          SWARM_PROCS=$(pgrep -x swarm-control 2>/dev/null | wc -l | tr -d ' '); \
+        fi; \
+        SYSTEMD=''; \
+        if command -v systemctl >/dev/null 2>&1; then \
+          if systemctl --user is-active --quiet mcp-control 2>/dev/null || systemctl is-active --quiet mcp-control 2>/dev/null; then SYSTEMD=1; \
+          elif systemctl --user list-unit-files mcp-control.service 2>/dev/null | grep -q mcp-control || systemctl list-unit-files mcp-control.service 2>/dev/null | grep -q mcp-control; then SYSTEMD=0; fi; \
+        fi; \
+        echo \"MCP_PROCS=$MCP_PROCS\"; echo \"SWARM_PROCS=$SWARM_PROCS\"; echo \"SYSTEMD=$SYSTEMD\"";
 
     match ssh_exec_target(target, posix_cmd, connect_timeout) {
         Ok(out) if out.contains("__MCC_OK__") && out.contains("OS=") => {
@@ -3773,7 +3824,10 @@ pub fn ssh_inspect_remote(
         foreach ($p in 5090, 5091) { \
           try { $r = Invoke-RestMethod -TimeoutSec 1 -Uri ('http://127.0.0.1:' + $p + '/api/hello'); if ($r.app -eq 'mcp-control') { $rport = [string]$p; $hello = ($r | ConvertTo-Json -Compress); break } } catch {} \
         }; \
-        Write-Output ('PORT=' + $rport); Write-Output ('HELLO=' + $hello)";
+        Write-Output ('PORT=' + $rport); Write-Output ('HELLO=' + $hello); \
+        $mc = @(Get-Process -Name 'mcp-control' -ErrorAction SilentlyContinue).Count; \
+        $sc = @(Get-Process -Name 'swarm-control' -ErrorAction SilentlyContinue).Count; \
+        Write-Output ('MCP_PROCS=' + $mc); Write-Output ('SWARM_PROCS=' + $sc); Write-Output 'SYSTEMD='";
     let win_cmd = format!(
         "powershell -NoProfile -NonInteractive -Command {}",
         ps_quote(ps_script)?
@@ -3908,16 +3962,36 @@ pub fn ssh_ensure_cli_running(
 
     let cli_q = posix_shell_quote(cli_path)?;
     let cmd = format!(
-        "probe_hello() {{ \
-          for port in 5090 5091; do \
+        "CFGDIR=$(dirname {cli_q}); \
+        CAND_PORTS=''; \
+        for cf in \"$HOME/.config/mcp-control/config.json\" \"$CFGDIR/config.json\"; do \
+          if [ -f \"$cf\" ]; then \
+            UP=$(grep -oE '\"ui_port\"[[:space:]]*:[[:space:]]*[0-9]+' \"$cf\" 2>/dev/null | head -n 1 | grep -oE '[0-9]+' || true); \
+            if [ -n \"$UP\" ]; then CAND_PORTS=\"$CAND_PORTS $UP\"; fi; \
+          fi; \
+        done; \
+        CAND_PORTS=\"$CAND_PORTS 5090 5091 5092 5093 5094 5095 5096 5097 5098 5099\"; \
+        probe_hello() {{ \
+          SEEN=' '; \
+          for port in $CAND_PORTS; do \
+            case \"$SEEN\" in *\" $port \"*) continue;; esac; SEEN=\"$SEEN$port \"; \
             H=''; \
-            if command -v curl >/dev/null 2>&1; then H=$(curl -fsS -m 1 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); \
-            elif command -v wget >/dev/null 2>&1; then H=$(wget -qO- -T 1 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); fi; \
+            if command -v curl >/dev/null 2>&1; then H=$(curl -fsS -m 2 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); \
+            elif command -v wget >/dev/null 2>&1; then H=$(wget -qO- -T 2 \"http://127.0.0.1:$port/api/hello\" 2>/dev/null || true); fi; \
             if [ -n \"$H\" ] && printf '%s' \"$H\" | grep -q '\"mcp-control\"'; then echo \"$port\"; return 0; fi; \
           done; \
           return 1; \
         }}; \
         P=$(probe_hello || true); \
+        if [ -z \"$P\" ] && command -v pgrep >/dev/null 2>&1 && pgrep -x mcp-control >/dev/null 2>&1; then \
+          j=0; \
+          while [ $j -lt 6 ]; do \
+            sleep 0.5; \
+            P=$(probe_hello || true); \
+            if [ -n \"$P\" ]; then break; fi; \
+            j=$((j + 1)); \
+          done; \
+        fi; \
         if [ -z \"$P\" ]; then \
           nohup {cli_q} </dev/null >/dev/null 2>&1 & \
           i=0; \
@@ -3930,12 +4004,68 @@ pub fn ssh_ensure_cli_running(
         fi; \
         if [ -n \"$P\" ]; then echo \"__MCC_RUNNING_PORT__$P\"; else echo 'non démarré' >&2; exit 1; fi"
     );
-    let out = ssh_exec_target(target, &cmd, 12)?;
+    let out = ssh_exec_target(target, &cmd, 15)?;
     out.lines()
         .find_map(|l| l.trim().strip_prefix("__MCC_RUNNING_PORT__"))
         .and_then(|s| s.parse::<u16>().ok())
         .filter(|&p| p > 0)
         .ok_or_else(|| "mcp-control distant non démarré".to_string())
+}
+
+/// Arrête l'instance `mcp-control` distante (et le service systemd utilisateur éventuel)
+/// sans la relancer.
+pub fn ssh_stop_cli(
+    target: &SshTarget<'_>,
+    os: &str,
+    current_port: Option<u16>,
+    stop_systemd: bool,
+) -> Result<(), String> {
+    let os_norm = normalize_remote_os(os);
+    if os_norm != "windows" && stop_systemd {
+        let _ = ssh_exec_target(
+            target,
+            "if command -v systemctl >/dev/null 2>&1; then \
+               systemctl --user stop mcp-control 2>/dev/null || true; \
+             fi",
+            8,
+        );
+    }
+    if let Some(port) = current_port {
+        let listeners = ssh_port_listeners(target, Some(os_norm.as_str()), port);
+        let pids: Vec<u32> = listeners.into_iter().map(|(p, _)| p).collect();
+        if !pids.is_empty() {
+            let _ = ssh_kill_pids(target, Some(os_norm.as_str()), &pids, false);
+            if os_norm != "windows" {
+                let wait_cmd = format!(
+                    "i=0; while [ $i -lt 12 ]; do kill -0 {} 2>/dev/null || break; sleep 0.25; i=$((i+1)); done; sleep 0.5",
+                    pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" ")
+                );
+                let _ = ssh_exec_target(target, &wait_cmd, 8);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+            }
+            return Ok(());
+        }
+    }
+    if os_norm == "windows" {
+        let ps = "Get-Process -Name 'mcp-control' -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue";
+        let q = ps_quote(ps)?;
+        ssh_exec_target(
+            target,
+            &format!("powershell -NoProfile -NonInteractive -Command {q}"),
+            8,
+        )?;
+        std::thread::sleep(std::time::Duration::from_millis(800));
+    } else {
+        ssh_exec_target(
+            target,
+            "pkill -TERM -x mcp-control 2>/dev/null || true; \
+             i=0; while [ $i -lt 12 ]; do pgrep -x mcp-control >/dev/null 2>&1 || break; sleep 0.25; i=$((i+1)); done; \
+             sleep 0.5",
+            8,
+        )?;
+    }
+    Ok(())
 }
 
 /// Arrête l'instance `mcp-control` distante (si active sur le port connu ou 5090/5091)
@@ -3946,29 +4076,207 @@ pub fn ssh_restart_cli(
     cli_path: &str,
     current_port: Option<u16>,
 ) -> Result<u16, String> {
-    let os_norm = normalize_remote_os(os);
-    if let Some(port) = current_port {
-        let listeners = ssh_port_listeners(target, Some(os_norm.as_str()), port);
-        let pids: Vec<u32> = listeners.into_iter().map(|(p, _)| p).collect();
-        if !pids.is_empty() {
-            let _ = ssh_kill_pids(target, Some(os_norm.as_str()), &pids, false);
-            std::thread::sleep(std::time::Duration::from_millis(600));
-        }
-    } else if os_norm == "windows" {
-        let ps = "Get-Process -Name 'mcp-control' -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue";
-        if let Ok(q) = ps_quote(ps) {
-            let _ = ssh_exec_target(
-                target,
-                &format!("powershell -NoProfile -NonInteractive -Command {q}"),
-                6,
-            );
-            std::thread::sleep(std::time::Duration::from_millis(600));
-        }
-    } else {
-        let _ = ssh_exec_target(target, "pkill -TERM -x mcp-control 2>/dev/null || true", 6);
-        std::thread::sleep(std::time::Duration::from_millis(600));
-    }
+    let _ = ssh_stop_cli(target, os, current_port, false);
     ssh_ensure_cli_running(target, os, cli_path)
+}
+
+/// Déduplique les processus `mcp-control` en double sur la machine distante en
+/// conservant en priorité celui qui écoute sur `active_port` (ou le plus ancien).
+/// Retourne le nombre de processus supplémentaires arrêtés.
+pub fn ssh_dedup_cli(
+    target: &SshTarget<'_>,
+    os: &str,
+    active_port: Option<u16>,
+) -> Result<u32, String> {
+    let os_norm = normalize_remote_os(os);
+    let keep_pid = active_port
+        .and_then(|p| {
+            ssh_port_listeners(target, Some(os_norm.as_str()), p)
+                .into_iter()
+                .next()
+        })
+        .map(|(pid, _)| pid);
+
+    let pids: Vec<u32> = if os_norm == "windows" {
+        let ps = "Get-Process -Name 'mcp-control' -ErrorAction SilentlyContinue | Sort-Object StartTime | ForEach-Object { $_.Id }";
+        let cmd = format!(
+            "powershell -NoProfile -NonInteractive -Command {}",
+            ps_quote(ps)?
+        );
+        ssh_exec_target(target, &cmd, 8)?
+            .lines()
+            .filter_map(|l| l.trim().parse::<u32>().ok())
+            .collect()
+    } else {
+        ssh_exec_target(
+            target,
+            "pgrep -x mcp-control 2>/dev/null | sort -n || true",
+            8,
+        )?
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .collect()
+    };
+
+    if pids.len() <= 1 {
+        return Ok(0);
+    }
+    let keep = keep_pid.filter(|kp| pids.contains(kp)).unwrap_or(pids[0]);
+    let extras: Vec<u32> = pids.into_iter().filter(|&p| p != keep).collect();
+    if extras.is_empty() {
+        return Ok(0);
+    }
+    ssh_kill_pids(target, Some(os_norm.as_str()), &extras, false)?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    Ok(extras.len() as u32)
+}
+
+/// Entrée lue depuis `~/.ssh/config`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalSshConfigHost {
+    pub alias: String,
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub identity_file: Option<String>,
+}
+
+impl LocalSshConfigHost {
+    /// Sérialise l'hôte SSH pour la réponse JSON de `ssh_config_hosts`.
+    pub fn to_json(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("alias".to_string(), Value::String(self.alias.clone()));
+        m.insert("host".to_string(), Value::String(self.host.clone()));
+        if let Some(ref u) = self.user {
+            m.insert("user".to_string(), Value::String(u.clone()));
+        }
+        if let Some(p) = self.port {
+            m.insert("port".to_string(), Value::from(p));
+        }
+        if let Some(ref k) = self.identity_file {
+            m.insert("identity_file".to_string(), Value::String(k.clone()));
+        }
+        Value::Object(m)
+    }
+}
+
+fn strip_ssh_config_comment(line: &str) -> &str {
+    let mut in_quotes = false;
+    for (idx, ch) in line.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '#' if !in_quotes => return line[..idx].trim(),
+            _ => {}
+        }
+    }
+    line.trim()
+}
+
+fn parse_ssh_config_kv(line: &str) -> Option<(String, &str)> {
+    let cleaned = strip_ssh_config_comment(line);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let sep = cleaned.find(|c: char| c.is_whitespace() || c == '=')?;
+    let key = cleaned[..sep].trim().to_ascii_lowercase();
+    let mut val = cleaned[sep..].trim();
+    if let Some(rest) = val.strip_prefix('=') {
+        val = rest.trim();
+    }
+    if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+        val = &val[1..val.len() - 1];
+    }
+    if key.is_empty() || val.is_empty() {
+        None
+    } else {
+        Some((key, val))
+    }
+}
+
+/// Parse le contenu d'un fichier OpenSSH (`~/.ssh/config`) et renvoie les hôtes concrets
+/// (sans motifs wildcard `*` / `?` ni blocs `Match`).
+pub fn parse_ssh_config_str(raw: &str) -> Vec<LocalSshConfigHost> {
+    #[derive(Default)]
+    struct Block {
+        alias: Option<String>,
+        hostname: Option<String>,
+        user: Option<String>,
+        port: Option<u16>,
+        identity_file: Option<String>,
+        skip: bool,
+    }
+    let flush = |b: Block, out: &mut Vec<LocalSshConfigHost>| {
+        if b.skip {
+            return;
+        }
+        let Some(alias) = b.alias else {
+            return;
+        };
+        let host = b.hostname.unwrap_or_else(|| alias.clone());
+        if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_whitespace) {
+            return;
+        }
+        if !out
+            .iter()
+            .any(|x| x.alias == alias && x.host == host && x.port == b.port)
+        {
+            out.push(LocalSshConfigHost {
+                alias,
+                host,
+                user: b.user,
+                port: b.port,
+                identity_file: b.identity_file,
+            });
+        }
+    };
+
+    let mut out = Vec::new();
+    let mut cur = Block::default();
+    for line in raw.lines() {
+        let Some((key, val)) = parse_ssh_config_kv(line) else {
+            continue;
+        };
+        match key.as_str() {
+            "host" => {
+                flush(std::mem::take(&mut cur), &mut out);
+                let first_concrete = val
+                    .split_whitespace()
+                    .find(|p| !p.contains('*') && !p.contains('?') && !p.starts_with('!'));
+                if let Some(a) = first_concrete {
+                    cur.alias = Some(a.to_string());
+                } else {
+                    cur.skip = true;
+                }
+            }
+            "match" => {
+                flush(std::mem::take(&mut cur), &mut out);
+                cur.skip = true;
+            }
+            _ if cur.skip || cur.alias.is_none() => {}
+            "hostname" => cur.hostname = Some(val.to_string()),
+            "user" => cur.user = Some(val.to_string()),
+            "port" => cur.port = val.parse::<u16>().ok().filter(|&p| p > 0),
+            "identityfile" if cur.identity_file.is_none() => {
+                cur.identity_file = Some(val.to_string());
+            }
+            _ => {}
+        }
+    }
+    flush(cur, &mut out);
+    out
+}
+
+/// Lit les hôtes configurés dans `~/.ssh/config` (`HOME` puis `USERPROFILE`).
+pub fn read_local_ssh_config_hosts() -> Vec<LocalSshConfigHost> {
+    for var in ["HOME", "USERPROFILE"] {
+        if let Some(dir) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            let candidate = std::path::PathBuf::from(dir).join(".ssh").join("config");
+            if let Ok(raw) = std::fs::read_to_string(&candidate) {
+                return parse_ssh_config_str(&raw);
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Détails d'un processus distant écoutant sur un port TCP donné (inspecté via SSH).
@@ -4284,24 +4592,27 @@ pub fn ssh_read_remote_peer_state(
         }
     }
 
-    let mut cache_candidates: Vec<String> = Vec::new();
+    let mut cache_cmds: Vec<String> = Vec::new();
     if let Some(cfg) = cli_config_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        cache_candidates.push(format!("{}/state-cache.json", cfg.trim_end_matches('/')));
+        if let Ok(cand_q) =
+            posix_shell_quote(&format!("{}/state-cache.json", cfg.trim_end_matches('/')))
+        {
+            cache_cmds.push(format!("cat {cand_q} 2>/dev/null"));
+        }
     }
-    for cand in cache_candidates {
-        if let Ok(cand_q) = posix_shell_quote(&cand) {
-            if let Ok(out) = ssh_exec_target(target, &format!("cat {cand_q} 2>/dev/null"), 8) {
-                if let Ok(v) = serde_json::from_str::<Value>(out.trim()) {
-                    if let Some(arr) = v.get("servers").and_then(|x| x.as_array()) {
-                        let up = arr
-                            .iter()
-                            .filter(|s| s.get("state").and_then(|x| x.as_str()) == Some("UP"))
-                            .count();
-                        return Some(json!({
-                            "servers": arr,
-                            "stats": {"total": arr.len(), "up": up}
-                        }));
-                    }
+    cache_cmds.push("cat \"$HOME/.config/mcp-control/state-cache.json\" 2>/dev/null".to_string());
+    for cmd in cache_cmds {
+        if let Ok(out) = ssh_exec_target(target, &cmd, 8) {
+            if let Ok(v) = serde_json::from_str::<Value>(out.trim()) {
+                if let Some(arr) = v.get("servers").and_then(|x| x.as_array()) {
+                    let up = arr
+                        .iter()
+                        .filter(|s| s.get("state").and_then(|x| x.as_str()) == Some("UP"))
+                        .count();
+                    return Some(json!({
+                        "servers": arr,
+                        "stats": {"total": arr.len(), "up": up}
+                    }));
                 }
             }
         }
@@ -4391,7 +4702,7 @@ pub fn ssh_call_tool_opts(
                 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
         .unwrap_or("2024-11-05");
-    let curl_t = timeout_secs.clamp(2, 60);
+    let curl_t = timeout_secs.clamp(2, 600);
     let scheme = if tls { "https" } else { "http" };
     let kflag = if tls { " -k" } else { "" };
     let extra_hdrs = ssh_custom_header_flags(headers);
@@ -8694,7 +9005,7 @@ tcp4       0      0  127.0.0.1.135          *.*                    LISTEN\n";
 
     #[test]
     fn parse_remote_env_output_linux_macos_windows_et_cli() {
-        let linux_out = "__MCC_OK__\nOS=Linux\nARCH=x86_64\nCLI=/home/u/.local/share/mcp-control/mcp-control\nCFGDIR=/home/u/.local/share/mcp-control\nPORT=5090\nHELLO={\"app\":\"mcp-control\",\"version\":\"0.8.8\",\"nonce\":\"abc\"}\n";
+        let linux_out = "__MCC_OK__\nOS=Linux\nARCH=x86_64\nCLI=/home/u/.local/share/mcp-control/mcp-control\nCFGDIR=/home/u/.local/share/mcp-control\nPORT=5090\nHELLO={\"app\":\"mcp-control\",\"version\":\"0.8.8\",\"nonce\":\"abc\"}\nMCP_PROCS=2\nSWARM_PROCS=1\nSYSTEMD=1\n";
         let info = parse_remote_env_output(linux_out).unwrap();
         assert_eq!(info.os, "linux");
         assert_eq!(info.arch, "x86_64");
@@ -8705,14 +9016,20 @@ tcp4       0      0  127.0.0.1.135          *.*                    LISTEN\n";
         assert!(info.cli_running);
         assert_eq!(info.cli_port, Some(5090));
         assert_eq!(info.cli_version.as_deref(), Some("0.8.8"));
+        assert_eq!(info.mcp_proc_count, Some(2));
+        assert_eq!(info.swarm_proc_count, Some(1));
+        assert_eq!(info.systemd_active, Some(true));
 
-        let mac_absent = "__MCC_OK__\nOS=Darwin\nARCH=arm64\nCLI=\nCFGDIR=\nPORT=\nHELLO=\n";
+        let mac_absent = "__MCC_OK__\nOS=Darwin\nARCH=arm64\nCLI=\nCFGDIR=\nPORT=\nHELLO=\nMCP_PROCS=0\nSWARM_PROCS=\nSYSTEMD=0\n";
         let info2 = parse_remote_env_output(mac_absent).unwrap();
         assert_eq!(info2.os, "macos");
         assert_eq!(info2.arch, "aarch64");
         assert_eq!(info2.cli_path, None);
         assert!(!info2.cli_running);
         assert_eq!(info2.cli_port, None);
+        assert_eq!(info2.mcp_proc_count, Some(0));
+        assert_eq!(info2.swarm_proc_count, None);
+        assert_eq!(info2.systemd_active, Some(false));
 
         let win_out = "__MCC_OK__\nOS=windows\nARCH=AMD64\nCLI=C:\\Users\\u\\AppData\\Local\\mcp-control\\mcp-control.exe\nCFGDIR=C:\\Users\\u\\AppData\\Local\\mcp-control\nPORT=\nHELLO=\n";
         let info3 = parse_remote_env_output(win_out).unwrap();
@@ -8720,8 +9037,43 @@ tcp4       0      0  127.0.0.1.135          *.*                    LISTEN\n";
         assert_eq!(info3.arch, "x86_64");
         assert!(info3.cli_path.is_some());
         assert!(!info3.cli_running);
+        assert_eq!(info3.mcp_proc_count, None);
+        assert_eq!(info3.systemd_active, None);
 
         assert!(parse_remote_env_output("bad").is_err());
+    }
+
+    #[test]
+    fn parse_ssh_config_str_extrait_hotes_concrets_et_ignore_wildcards() {
+        let cfg = r#"
+# Global defaults
+Host *
+  ServerAliveInterval 60
+
+Match host *.internal
+  User jump
+
+Host kali prod-kali
+  HostName 192.168.40.9
+  User demon
+  Port 2222
+  IdentityFile ~/.ssh/id_ed25519
+
+Host nas.local
+  User="admin"
+  Port=2200 # custom port
+"#;
+        let hosts = parse_ssh_config_str(cfg);
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0].alias, "kali");
+        assert_eq!(hosts[0].host, "192.168.40.9");
+        assert_eq!(hosts[0].user.as_deref(), Some("demon"));
+        assert_eq!(hosts[0].port, Some(2222));
+        assert_eq!(hosts[0].identity_file.as_deref(), Some("~/.ssh/id_ed25519"));
+        assert_eq!(hosts[1].alias, "nas.local");
+        assert_eq!(hosts[1].host, "nas.local");
+        assert_eq!(hosts[1].user.as_deref(), Some("admin"));
+        assert_eq!(hosts[1].port, Some(2200));
     }
 
     #[test]

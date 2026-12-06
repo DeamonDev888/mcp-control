@@ -220,13 +220,68 @@ fn extract_semver(text: &str) -> Option<String> {
 fn run_version_cmd(bin: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = std::process::Command::new(bin);
     crate::probe::probe_hidden_cmd(&mut cmd);
-    let out = cmd.args(args).output().ok()?;
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     extract_semver(&combined)
+}
+
+#[cfg(not(test))]
+fn find_agy_binary() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("AGY_BIN")
+        .or_else(|| std::env::var_os("ANTIGRAVITY_BIN"))
+        .filter(|s| !s.is_empty())
+    {
+        let p = PathBuf::from(v);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(h) = user_home_dir() {
+        let candidates: &[&str] = if cfg!(windows) {
+            &["AppData/Local/agy/bin/agy.exe", ".local/bin/agy.exe"]
+        } else {
+            &[".local/bin/agy", ".antigravity/bin/agy"]
+        };
+        for rel in candidates {
+            let p = h.join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    find_on_path(if cfg!(windows) {
+        &["agy.exe", "agy.cmd", "agy"]
+    } else {
+        &["agy"]
+    })
 }
 
 #[cfg(not(test))]
@@ -584,12 +639,7 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
             (v, None)
         }
         "antigravity" => {
-            let v = find_on_path(if cfg!(windows) {
-                &["agy.exe", "agy.cmd", "agy"]
-            } else {
-                &["agy"]
-            })
-            .and_then(|b| run_version_cmd(&b, &["update", "--check"]));
+            let v = find_agy_binary().and_then(|b| run_version_cmd(&b, &["update", "--check"]));
             (
                 v.or_else(|| current_version.map(String::from)),
                 Some("V\u{00e9}rification via agy CLI".to_string()),
@@ -645,23 +695,7 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
             &["update"],
         ),
         "antigravity" => {
-            let bin = std::env::var_os("AGY_BIN")
-                .or_else(|| std::env::var_os("ANTIGRAVITY_BIN"))
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .filter(|p| p.is_file())
-                .or_else(|| {
-                    user_home_dir()
-                        .map(|h| h.join("AppData/Local/agy/bin/agy.exe"))
-                        .filter(|p| p.is_file())
-                })
-                .or_else(|| {
-                    find_on_path(if cfg!(windows) {
-                        &["agy.exe", "agy.cmd", "agy"]
-                    } else {
-                        &["agy"]
-                    })
-                })
+            let bin = find_agy_binary()
                 .ok_or_else(|| "CLI agy introuvable sur cette machine".to_string())?;
             (bin, &["update"])
         }

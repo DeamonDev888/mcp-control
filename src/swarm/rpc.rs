@@ -38,12 +38,17 @@ pub fn call_server_mcp(
                 tls,
                 headers,
             } => {
-                let h = s
-                    .bound_host
-                    .as_deref()
-                    .or(host.as_deref())
-                    .unwrap_or("127.0.0.1")
-                    .to_string();
+                let h = if s.via_ssh {
+                    host.as_deref()
+                        .or(s.bound_host.as_deref())
+                        .unwrap_or("127.0.0.1")
+                } else {
+                    s.bound_host
+                        .as_deref()
+                        .or(host.as_deref())
+                        .unwrap_or("127.0.0.1")
+                }
+                .to_string();
                 (
                     Some((
                         h,
@@ -79,7 +84,7 @@ pub fn call_server_mcp(
                 );
             };
             let timeout_s = timeout_ms.div_ceil(1000).clamp(2, 600);
-            probe::ssh_call_tool(
+            probe::ssh_call_tool_opts(
                 &probe::SshTarget::from_host(&cfg),
                 port,
                 &path,
@@ -87,6 +92,8 @@ pub fn call_server_mcp(
                 tool,
                 arguments,
                 timeout_s,
+                tls,
+                &headers,
             )
         } else {
             probe::call_http_tool_with_opts(

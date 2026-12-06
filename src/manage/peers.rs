@@ -31,6 +31,23 @@ pub fn clear_ssh_status_all(state: &Arc<AppState>) {
     lockv(ssh_status_slot()).retain(|(ptr, _), _| *ptr != key_ptr);
 }
 
+fn ssh_host_lock_slot() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>,
+> {
+    static SLOT: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn ssh_host_mutex(ip: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    let key = ip.trim().to_ascii_lowercase();
+    let mut map = lockv(ssh_host_lock_slot());
+    map.entry(key)
+        .or_insert_with(|| std::sync::Arc::new(std::sync::Mutex::new(())))
+        .clone()
+}
+
 /// Ne saute notre propre port UI QUE sur les adresses loopback locales — jamais
 /// sur une IP distante du LAN (deux machines avec le même port 5090 par défaut).
 pub(crate) fn should_skip_peer_port(ip: &str, port: u16, own_port: u16) -> bool {
@@ -47,7 +64,7 @@ pub fn discover_peers(state: &Arc<AppState>) {
     let prefixes = network_prefixes();
     let my_ips: Vec<String> = crate::manage::local_ips();
     let mut hosts: Vec<String> = vec!["127.0.0.1".to_string()]; // autres instances locales
-    if std::env::var_os("MCC_NO_LOCAL_DISCOVERY").is_none() {
+    if !super::scans::local_discovery_disabled() {
         for (prefix, self_ip) in &prefixes {
             for h in probe::arp_hosts(prefix, self_ip) {
                 if !hosts.contains(&h) {
@@ -111,6 +128,7 @@ pub fn discover_peers(state: &Arc<AppState>) {
                             .unwrap_or(0);
                         let mut peers = lockv(&state.peers);
                         let is_new = !peers.contains_key(&ip);
+                        let keep_via_ssh = peers.get(&ip).is_some_and(|p| p.via_ssh);
                         peers.insert(
                             ip.clone(),
                             crate::types::Peer {
@@ -118,7 +136,7 @@ pub fn discover_peers(state: &Arc<AppState>) {
                                 ui_port: *port,
                                 last_seen: crate::types::now_ts(),
                                 servers,
-                                via_ssh: false,
+                                via_ssh: keep_via_ssh,
                             },
                         );
                         drop(peers);
@@ -210,7 +228,13 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
             if s.get("enabled") == Some(&json!(false)) {
                 continue;
             }
-            let (raw_host, port, path, name, version) = (
+            if s.get("server_name")
+                .and_then(|x| x.as_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("mcp-control"))
+            {
+                continue;
+            }
+            let (raw_host, port, path, tls, name, version) = (
                 s.get("transport_info")
                     .and_then(|t| t.get("host"))
                     .and_then(|x| x.as_str())
@@ -224,6 +248,10 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
                     .and_then(|x| x.as_str())
                     .unwrap_or("/mcp")
                     .to_string(),
+                s.get("transport_info")
+                    .and_then(|t| t.get("tls"))
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false),
                 s.get("server_name")
                     .and_then(|x| x.as_str())
                     .map(String::from),
@@ -278,7 +306,7 @@ pub fn import_peer(state: &Arc<AppState>, ip: &str) -> Value {
                     host: Some(host.clone()),
                     port,
                     path,
-                    tls: false,
+                    tls,
                     headers: Vec::new(),
                 },
                 origin: Origin::Discovered,
@@ -346,29 +374,13 @@ pub fn ssh_bootstrap_opts(
     force_install: bool,
     force_update: bool,
 ) -> Value {
-    let ip = host_cfg.ip.as_str();
-    let user = host_cfg.user.as_str();
-    let target = probe::SshTarget::from_host(host_cfg);
-    add_log(
-        state,
-        "info",
-        &format!("[ssh] connexion à {user}@{ip} — inspection de la machine et du CLI…"),
-    );
-    let env = match probe::ssh_inspect_remote(&target, 8) {
-        Ok(e) => e,
-        Err(e) => {
-            let st = crate::types::SshHostStatus {
-                last_check_ts: Some(crate::types::now_ts()),
-                last_error: Some(e.clone()),
-                ..Default::default()
-            };
-            set_ssh_status(state, ip, st);
-            add_log(state, "warn", &e);
-            return json!({"ok": false, "ssh_ok": false, "error": e});
-        }
-    };
+    let host_lock = ssh_host_mutex(&host_cfg.ip);
+    let _host_guard = lockv(&host_lock);
+    ssh_bootstrap_opts_locked(state, host_cfg, force_install, force_update)
+}
 
-    let mut status = crate::types::SshHostStatus {
+fn status_from_env(env: &probe::RemoteEnvInfo, latency_ms: u64) -> crate::types::SshHostStatus {
+    crate::types::SshHostStatus {
         os: Some(env.os.clone()),
         arch: Some(env.arch.clone()),
         cli_installed: env.cli_path.is_some(),
@@ -378,7 +390,191 @@ pub fn ssh_bootstrap_opts(
         cli_port: env.cli_port,
         last_check_ts: Some(crate::types::now_ts()),
         last_error: None,
+        latency_ms: Some(latency_ms),
+        mcp_proc_count: env.mcp_proc_count,
+        swarm_proc_count: env.swarm_proc_count,
+        systemd_active: env.systemd_active,
+    }
+}
+
+fn status_json(st: &crate::types::SshHostStatus, ok: bool, ssh_ok: bool) -> Value {
+    json!({
+        "ok": ok,
+        "ssh_ok": ssh_ok,
+        "os": st.os,
+        "arch": st.arch,
+        "cli_installed": st.cli_installed,
+        "cli_path": st.cli_path,
+        "cli_version": st.cli_version,
+        "cli_running": st.cli_running,
+        "cli_port": st.cli_port,
+        "latency_ms": st.latency_ms,
+        "mcp_proc_count": st.mcp_proc_count,
+        "swarm_proc_count": st.swarm_proc_count,
+        "systemd_active": st.systemd_active,
+        "error": st.last_error,
+    })
+}
+
+/// Teste la connexion SSH d'une machine et collecte ses diagnostics complets
+/// (latence, OS/arch, CLI, port, nombre de processus, service systemd) sans
+/// rien installer ni redémarrer.
+pub fn ssh_test_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost) -> Value {
+    let host_lock = ssh_host_mutex(&host_cfg.ip);
+    let _host_guard = lockv(&host_lock);
+    let ip = host_cfg.ip.as_str();
+    let user = host_cfg.user.as_str();
+    let target = probe::SshTarget::from_host(host_cfg);
+    let started = std::time::Instant::now();
+    let env = match probe::ssh_inspect_remote(&target, 8) {
+        Ok(e) => e,
+        Err(e) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let st = crate::types::SshHostStatus {
+                last_check_ts: Some(crate::types::now_ts()),
+                last_error: Some(e.clone()),
+                latency_ms: Some(elapsed_ms),
+                ..Default::default()
+            };
+            set_ssh_status(state, ip, st.clone());
+            add_log(
+                state,
+                "warn",
+                &format!("[ssh {user}@{ip}] test échoué : {e}"),
+            );
+            return status_json(&st, false, false);
+        }
     };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let status = status_from_env(&env, elapsed_ms);
+    set_ssh_status(state, ip, status.clone());
+    add_log(
+        state,
+        "info",
+        &format!(
+            "[ssh {ip}] test OK ({}/{} — {} ms, CLI {})",
+            env.os,
+            env.arch,
+            elapsed_ms,
+            if status.cli_running {
+                format!("actif :{}", status.cli_port.unwrap_or(5090))
+            } else if status.cli_installed {
+                "installé (arrêté)".to_string()
+            } else {
+                "absent".to_string()
+            }
+        ),
+    );
+    status_json(&status, true, true)
+}
+
+/// Contrôle du daemon `mcp-control` distant via SSH (`start` | `restart` | `stop` | `dedup`).
+pub fn ssh_cli_control(state: &Arc<AppState>, host_cfg: &crate::types::SshHost, op: &str) -> Value {
+    if !matches!(op, "start" | "restart" | "stop" | "dedup") {
+        return json!({"ok": false, "error": "opération CLI invalide (start | restart | stop | dedup)"});
+    }
+    let host_lock = ssh_host_mutex(&host_cfg.ip);
+    let _host_guard = lockv(&host_lock);
+    let ip = host_cfg.ip.as_str();
+    let target = probe::SshTarget::from_host(host_cfg);
+    let started = std::time::Instant::now();
+    let env = match probe::ssh_inspect_remote(&target, 8) {
+        Ok(e) => e,
+        Err(e) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let st = crate::types::SshHostStatus {
+                last_check_ts: Some(crate::types::now_ts()),
+                last_error: Some(e.clone()),
+                latency_ms: Some(elapsed_ms),
+                ..Default::default()
+            };
+            set_ssh_status(state, ip, st.clone());
+            return status_json(&st, false, false);
+        }
+    };
+
+    let mut killed_dups: Option<u32> = None;
+    let action_res: Result<(), String> = match op {
+        "stop" => probe::ssh_stop_cli(&target, &env.os, env.cli_port, true),
+        "start" => match env.cli_path.as_deref() {
+            Some(p) => probe::ssh_ensure_cli_running(&target, &env.os, p).map(|_| ()),
+            None => Err("CLI mcp-control non installé sur la machine distante".to_string()),
+        },
+        "restart" => match env.cli_path.as_deref() {
+            Some(p) => probe::ssh_restart_cli(&target, &env.os, p, env.cli_port).map(|_| ()),
+            None => Err("CLI mcp-control non installé sur la machine distante".to_string()),
+        },
+        "dedup" => match probe::ssh_dedup_cli(&target, &env.os, env.cli_port) {
+            Ok(n) => {
+                killed_dups = Some(n);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
+        _ => unreachable!(),
+    };
+    if let Err(e) = action_res {
+        let mut st = status_from_env(&env, started.elapsed().as_millis() as u64);
+        st.last_error = Some(e.clone());
+        set_ssh_status(state, ip, st.clone());
+        add_log(state, "warn", &format!("[ssh {ip}] CLI {op} échoué : {e}"));
+        return status_json(&st, false, true);
+    }
+
+    // Re-inspecte pour retourner l'état réel (port actif, nombre de procs, systemd).
+    let t2 = std::time::Instant::now();
+    let final_status = match probe::ssh_inspect_remote(&target, 8) {
+        Ok(env2) => status_from_env(&env2, t2.elapsed().as_millis() as u64),
+        Err(e) => {
+            let mut st = status_from_env(&env, started.elapsed().as_millis() as u64);
+            st.last_error = Some(e);
+            st
+        }
+    };
+    set_ssh_status(state, ip, final_status.clone());
+    if !final_status.cli_running {
+        lockv(&state.peers).remove(ip);
+    }
+    add_log(state, "info", &format!("[ssh {ip}] CLI {op} effectué"));
+    let mut out = status_json(&final_status, true, true);
+    out["op"] = json!(op);
+    if let Some(k) = killed_dups {
+        out["killed"] = json!(k);
+    }
+    out
+}
+
+fn ssh_bootstrap_opts_locked(
+    state: &Arc<AppState>,
+    host_cfg: &crate::types::SshHost,
+    force_install: bool,
+    force_update: bool,
+) -> Value {
+    let ip = host_cfg.ip.as_str();
+    let user = host_cfg.user.as_str();
+    let target = probe::SshTarget::from_host(host_cfg);
+    add_log(
+        state,
+        "info",
+        &format!("[ssh] connexion à {user}@{ip} — inspection de la machine et du CLI…"),
+    );
+    let started = std::time::Instant::now();
+    let env = match probe::ssh_inspect_remote(&target, 8) {
+        Ok(e) => e,
+        Err(e) => {
+            let st = crate::types::SshHostStatus {
+                last_check_ts: Some(crate::types::now_ts()),
+                last_error: Some(e.clone()),
+                latency_ms: Some(started.elapsed().as_millis() as u64),
+                ..Default::default()
+            };
+            set_ssh_status(state, ip, st);
+            add_log(state, "warn", &e);
+            return json!({"ok": false, "ssh_ok": false, "error": e});
+        }
+    };
+
+    let mut status = status_from_env(&env, started.elapsed().as_millis() as u64);
     set_ssh_status(state, ip, status.clone());
 
     let was_running = status.cli_running;
@@ -565,40 +761,20 @@ pub fn ssh_bootstrap_opts(
         && status.last_error.is_some()
         && (!status.cli_installed || !status.cli_running)
     {
-        return json!({
-            "ok": false,
-            "ssh_ok": true,
-            "os": status.os,
-            "arch": status.arch,
-            "cli_installed": status.cli_installed,
-            "cli_path": status.cli_path,
-            "cli_version": status.cli_version,
-            "cli_running": status.cli_running,
-            "cli_port": status.cli_port,
-            "error": status.last_error,
-        });
+        return status_json(&status, false, true);
     }
 
-    json!({
-        "ok": true,
-        "ssh_ok": true,
-        "os": status.os,
-        "arch": status.arch,
-        "cli_installed": status.cli_installed,
-        "cli_path": status.cli_path,
-        "cli_version": status.cli_version,
-        "cli_running": status.cli_running,
-        "cli_port": status.cli_port,
-        "error": status.last_error,
-    })
+    status_json(&status, true, true)
 }
 
 /// Découverte SSH complète d'une machine distante enregistrée (`SshHost`).
 pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost) -> Value {
+    let host_lock = ssh_host_mutex(&host_cfg.ip);
+    let _host_guard = lockv(&host_lock);
     let ip = host_cfg.ip.as_str();
     let target = probe::SshTarget::from_host(host_cfg);
 
-    let boot = ssh_bootstrap(state, host_cfg, false);
+    let boot = ssh_bootstrap_opts_locked(state, host_cfg, false, false);
     if boot.get("ok").and_then(|x| x.as_bool()) != Some(true) {
         return boot;
     }
@@ -706,6 +882,9 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
         let res = v.get("result").cloned().unwrap_or(json!({}));
         let si = res.get("serverInfo").cloned().unwrap_or(json!({}));
         let raw_name = si.get("name").and_then(|x| x.as_str());
+        if raw_name.is_some_and(|n| n.eq_ignore_ascii_case("mcp-control")) {
+            continue;
+        }
         let name = raw_name
             .map(String::from)
             .unwrap_or_else(|| format!("{ip}:{port}"));

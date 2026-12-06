@@ -707,12 +707,20 @@ pub(super) fn parse_settings(v: &Value, mut st: crate::types::Settings) -> crate
                 .collect();
         }
         if let Some(arr) = s.get("ssh_hosts").and_then(|x| x.as_array()) {
+            let mut seen_ips = std::collections::HashSet::new();
             st.ssh_hosts = arr
                 .iter()
                 .filter_map(|h| {
                     let ip = h.get("ip")?.as_str()?.trim();
                     let user = h.get("user")?.as_str()?.trim();
                     if ip.is_empty() || user.is_empty() {
+                        return None;
+                    }
+                    let key = ip
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .to_ascii_lowercase();
+                    if !seen_ips.insert(key) {
                         return None;
                     }
                     let port = h

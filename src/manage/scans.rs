@@ -1592,6 +1592,13 @@ pub fn scan_ports(state: &Arc<AppState>, range: Option<(u16, u16)>) -> u32 {
         mrx.into_iter().collect();
     decouverts.sort_by_key(|(p, _, _, _)| *p);
     for (port, host, path, p) in decouverts {
+        if p.name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case("mcp-control"))
+            || (p.framework.as_deref() == Some("litemcp") && probe::control_ui_at(port).is_some())
+        {
+            continue;
+        }
         let id = format!("disc-{}", port);
         let label = p.name.clone().unwrap_or_else(|| format!("port-{}", port));
         let mut servers = lockv(&state.servers);
@@ -1756,6 +1763,13 @@ pub fn scan_listening(state: &Arc<AppState>) {
         let Some((path, tls, p)) = probe_res else {
             continue;
         };
+        if p.name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case("mcp-control"))
+            || (p.framework.as_deref() == Some("litemcp") && probe::control_ui_at(port).is_some())
+        {
+            continue;
+        }
         let id = format!("disc-{}", port);
         let mut servers = lockv(&state.servers);
         if servers.iter().any(|s| {
@@ -1940,7 +1954,7 @@ pub(super) fn merge_duplicate_servers(state: &Arc<AppState>) -> usize {
     let mut groups: std::collections::HashMap<String, Vec<usize>> =
         std::collections::HashMap::new();
     for (i, s) in servers.iter().enumerate() {
-        if s.origin != Origin::Discovered {
+        if s.origin != Origin::Discovered && !s.via_ssh {
             continue;
         }
         let Transport::Http { host: Some(h), .. } = &s.transport else {
@@ -2174,7 +2188,7 @@ pub fn scan_network_range(
                                 .iter()
                                 .enumerate()
                                 .filter_map(|(real_idx, s)| {
-                                    if s.origin != Origin::Discovered
+                                    if (s.origin != Origin::Discovered && !s.via_ssh)
                                         || !s
                                             .server_name
                                             .as_deref()

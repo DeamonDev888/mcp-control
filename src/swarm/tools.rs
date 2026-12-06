@@ -130,6 +130,7 @@ pub fn has_any_instance_tool(s: &Server) -> bool {
         UPDATE_AGENT_CONFIG,
         RUN_AGENTS_PARALLEL,
         LIST_TEMPLATES,
+        AUTOCLAW_PROFILE,
     ]
     .iter()
     .any(|name| has_tool(s, name))

@@ -1000,6 +1000,80 @@ pub fn run_headless() -> RunOutcome {
     crate::auth::secret::ensure_server_identity(&state);
     crate::auth::net::set_config_path(&state.config_path);
 
+    let lock_path = std::path::Path::new(&state.config_path)
+        .parent()
+        .map(|p| p.join("mcp-control.lock"))
+        .unwrap_or_else(|| std::path::PathBuf::from("mcp-control.lock"));
+    let _instance_lock = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+    {
+        Ok(mut f) => match f.try_lock() {
+            Ok(()) => Some(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let mut content = String::new();
+                let _ = f.read_to_string(&mut content);
+                let locked_port = content
+                    .lines()
+                    .find_map(|l| l.strip_prefix("port="))
+                    .and_then(|s| s.trim().parse::<u16>().ok());
+                let base_port = settings.ui_port;
+                let mut probe_ports: Vec<u16> = Vec::new();
+                if let Some(lp) = locked_port {
+                    probe_ports.push(lp);
+                }
+                for p in base_port..=base_port.saturating_add(9) {
+                    if !probe_ports.contains(&p) {
+                        probe_ports.push(p);
+                    }
+                }
+                let mut reused_url = None;
+                for _ in 0..8 {
+                    for &cand_port in &probe_ports {
+                        if let Some(url) = probe::control_ui_at_hosts(
+                            cand_port,
+                            &["127.0.0.1", "::1", settings.ui_bind.as_str()],
+                        ) {
+                            reused_url = Some(url);
+                            break;
+                        }
+                    }
+                    if reused_url.is_some() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                if let Some(url) = reused_url {
+                    manage::add_log(
+                        &state,
+                        "info",
+                        &format!(
+                            "moteur déjà en cours sur {} — réutilisé : aucun second moteur lancé (verrou {})",
+                            url,
+                            lock_path.display()
+                        ),
+                    );
+                    return RunOutcome {
+                        url,
+                        session_url: String::new(),
+                        reused: true,
+                        config_path: config_path_out,
+                    };
+                }
+                eprintln!(
+                    "[fatal] un autre moteur mcp-control détient déjà le verrou {} mais reste injoignable",
+                    lock_path.display()
+                );
+                std::process::exit(1);
+            }
+            Err(_) => Some(f),
+        },
+        Err(_) => None,
+    };
+
     // P1 rang 5 : en bind loopback (cas par défaut), on ne bloque PAS avant
     // `TcpListener::bind` sur `manage::local_ips()` (qui lance `ipconfig.exe`
     // et provoquait des pics TCP à 1,5 s). Les IP LAN ne sont requises avant
@@ -1202,6 +1276,16 @@ pub fn run_headless() -> RunOutcome {
     {
         let mut st = lockv(&state.settings);
         st.ui_port = ui_port;
+    }
+    if let Some(mut lf) = _instance_lock {
+        use std::io::Seek;
+        let _ = lf.set_len(0);
+        let _ = lf.seek(std::io::SeekFrom::Start(0));
+        let _ = writeln!(lf, "pid={}\nport={}", std::process::id(), ui_port);
+        let _ = lf.flush();
+        *instance_lock_slot()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(lf);
     }
     // SÉCURITÉ (docs/auth.md §10, DA3 = a) : aucune nouvelle valeur de code
     // partagé `api_access` n'est générée au boot ; si une valeur héritée est
@@ -1491,11 +1575,19 @@ fn active_state_slot() -> &'static Mutex<Option<Arc<AppState>>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
+fn instance_lock_slot() -> &'static Mutex<Option<std::fs::File>> {
+    static SLOT: std::sync::OnceLock<Mutex<Option<std::fs::File>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
 /// Arrêt propre du moteur (appelé depuis le menu « Quitter » du tray Desktop et
 /// avant un redémarrage d'auto-mise à jour) : stoppe les threads de fond et
 /// termine tous les sous-processus supervisés appartenant à cette instance.
 pub fn shutdown_engine() {
     shutdown_bg();
+    *instance_lock_slot()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
     let state_opt = active_state_slot()
         .lock()
         .unwrap_or_else(|p| p.into_inner())

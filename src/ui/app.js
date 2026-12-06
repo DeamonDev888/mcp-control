@@ -386,7 +386,29 @@ function logout() {
   load();
 }
 
-let _sshDiscoverIv = null;
+const _sshPollIvs = new Set();
+let _sshEditIp = null;
+const _sshBusyIps = new Set();
+let _sshConfigHosts = null;
+function clearSshPolls() {
+  for (const iv of _sshPollIvs) clearInterval(iv);
+  _sshPollIvs.clear();
+}
+function trackSshPoll(ticksMax, ms) {
+  let ticks = 0;
+  const iv = setInterval(async () => {
+    ticks++;
+    await load();
+    const d = document.getElementById('machineDlg');
+    if (d && d.open) renderMachines();
+    if (ticks >= ticksMax) {
+      clearInterval(iv);
+      _sshPollIvs.delete(iv);
+    }
+  }, ms);
+  _sshPollIvs.add(iv);
+  return iv;
+}
 (function () {
   const cd = document.getElementById('confirmDlg');
   if (cd) {
@@ -416,7 +438,8 @@ let _sshDiscoverIv = null;
     d.addEventListener('click', e => { if (e.target === d) { d.close(); restoreFocus(); } });
     if (id === 'machineDlg') {
       d.addEventListener('close', () => {
-        if (_sshDiscoverIv) { clearInterval(_sshDiscoverIv); _sshDiscoverIv = null; }
+        clearSshPolls();
+        sshEditCancel(true);
       });
     }
   };
@@ -702,7 +725,7 @@ async function syncAnnouncements() {
     if (unfollowedAnnouncements.length) {
       unfollowedAnnouncements = [];
       renderAnnouncements();
-      if (!selectedId) renderOverview();
+      if (!selectedId && activeView !== 'swarm') renderOverview();
     } else {
       renderAnnouncements();
     }
@@ -720,7 +743,7 @@ async function syncAnnouncements() {
     unfollowedAnnouncements = [];
   }
   renderAnnouncements();
-  if (!selectedId) renderOverview();
+  if (!selectedId && activeView !== 'swarm') renderOverview();
 }
 function renderAnnouncements() {
   const sec = document.getElementById('annSec');
@@ -769,7 +792,7 @@ async function followAnnouncement(name, port) {
 /* Hôtes loopback EXPLICITES = CETTE machine : sans cela un serveur déclaré
    sur 127.0.0.1 / ::1 / localhost atterrissait sous « Machines distantes »
    et perdait son formulaire de commande de lancement (audit 04 #6). */
-const isLoopbackHost = h => ['127.0.0.1', '::1', 'localhost'].includes(String(h || '').toLowerCase());
+const isLoopbackHost = h => ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(String(h || '').toLowerCase());
 function hostOf(s) {
   if (s.transport !== 'http') return 'local';
   const h = s.transport_info.host;
@@ -989,24 +1012,34 @@ function toggleGroup(key) {
 }
 function groupHeadHtml(key, label, up, total, machine, bodyId) {
   const closed = groupClosed(key);
-  const tip = machine
-    ? `Machine distante ${esc(label)} &mdash; cliquer pour replier/d&eacute;plier`
-    : 'Serveurs MCP locaux &agrave; cette machine (loopback) &mdash; cliquer pour replier/d&eacute;plier';
+  let tip = 'Serveurs MCP locaux &agrave; cette machine (loopback) &mdash; cliquer pour replier/d&eacute;plier';
   let act = '';
+  let dotHtml = '';
   if (machine) {
     const hostCfg = ((state && state.settings && state.settings.ssh_hosts) || []).find(h => h.ip === label);
     const st = hostCfg && hostCfg.status ? hostCfg.status : null;
+    const peer = ((state && state.peers) || []).find(p => normHostKey(p.ip) === normHostKey(label));
+    const dotCls = (peer || (st && st.cli_running)) ? 'UP' : (st && st.last_error ? 'ERR' : 'IDLE');
+    dotHtml = `<span class="dot gdot ${dotCls}" aria-hidden="true"></span>`;
+    const tipParts = [`Machine distante ${esc(label)}`];
+    if (st && st.os) tipParts.push(`${esc(st.os)}${st.arch ? '/' + esc(st.arch) : ''}`);
+    if (st && st.cli_running) tipParts.push(`CLI ${st.cli_version ? 'v' + esc(st.cli_version) + ' ' : ''}:${esc(st.cli_port || 5090)}`);
+    if (st && Number.isFinite(st.latency_ms)) tipParts.push(`${esc(st.latency_ms)} ms`);
+    if (st && st.last_error) tipParts.push(`erreur : ${esc(st.last_error)}`);
+    tipParts.push('cliquer pour replier/d\u00e9plier');
+    tip = tipParts.join(' &mdash; ');
     if (hostCfg && st && st.cli_update_available) {
       const nextV = st.cli_latest_version ? 'v' + st.cli_latest_version : 'derni\u00e8re version';
       act += `<button type="button" class="gact srow-ver-upd" aria-label="Mettre \u00e0 jour le CLI mcp-control sur ${esc(label)}" title="Mise \u00e0 jour CLI disponible (${st.cli_version ? 'v' + esc(st.cli_version) + ' \u2192 ' : ''}${esc(nextV)})" data-act="ssh-update-cli" data-id="${esc(label)}" data-user="${esc(hostCfg.user)}">${ic('download')}</button>`;
     }
     if (hostCfg) {
+      act += `<button type="button" class="gact" aria-label="G\u00e9rer la machine SSH ${esc(label)}" title="G\u00e9rer cette machine SSH" data-act="ssh-manage-host" data-id="${esc(label)}">${ic('gear')}</button>`;
       act += `<button type="button" class="gact" aria-label="D\u00e9couvrir les serveurs sur ${esc(label)}" title="Re-sonder / d\u00e9couvrir les serveurs SSH sur ${esc(label)}" data-act="ssh-discover" data-id="${esc(label)}" data-user="${esc(hostCfg.user)}">${ic('refresh')}</button>`;
     }
-    act += `<button type="button" class="gact" aria-label="Oublier la machine ${esc(label)}" title="Oublier cette machine (les serveurs d&eacute;j&agrave; import&eacute;s restent)" data-act="ssh-forget" data-id="${esc(label)}">${ic('trash')}</button>`;
+    act += `<button type="button" class="gact danger" aria-label="Oublier la machine ${esc(label)}" title="Oublier cette machine SSH" data-act="ssh-forget" data-id="${esc(label)}">${ic('trash')}</button>`;
   }
   const ctrlAttr = bodyId ? ` aria-controls="${esc(bodyId)}"` : '';
-  return `<div class="grphead ${closed?'closed':''}" data-key="${esc(key)}"><button type="button" class="grp-toggle" data-act="group-toggle" data-key="${esc(key)}" aria-expanded="${closed ? 'false' : 'true'}"${ctrlAttr} title="${tip}"><span class="gchev" aria-hidden="true">&#9662;</span><span class="gname">${esc(label)}</span><span class="gcount">${esc(up)}/${esc(total)}</span></button>${act}</div>`;
+  return `<div class="grphead ${closed?'closed':''}" data-key="${esc(key)}"><button type="button" class="grp-toggle" data-act="group-toggle" data-key="${esc(key)}" aria-expanded="${closed ? 'false' : 'true'}"${ctrlAttr} title="${tip}"><span class="gchev" aria-hidden="true">&#9662;</span>${dotHtml}<span class="gname">${esc(label)}</span><span class="gcount">${esc(up)}/${esc(total)}</span></button>${act}</div>`;
 }
 /* Filtre courant de l'explorateur : texte (champ #srvFilter) + filtre de tuile
    d'accueil (overviewFilter). Renvoie true si le serveur doit être affiché. */
@@ -1422,7 +1455,7 @@ function setExpStateFilter(mode) {
     b.setAttribute('aria-pressed', sel ? 'true' : 'false');
   });
   renderServers();
-  if (!selectedId) renderOverview();
+  if (!selectedId && activeView !== 'swarm') renderOverview();
 }
 
 function setExplorerTab(tab) {
@@ -1937,13 +1970,26 @@ function rowDragEnd(ev, el) {
   dragId = null;
 }
 
+const normHostKey = h => String(h || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+
 function renderPeers() {
   const box = document.getElementById('peerList');
-  const sig = JSON.stringify(state.peers || []);
+  const sshSet = new Set(((state && state.settings && state.settings.ssh_hosts) || []).map(h => normHostKey(h.ip)));
+  const rawPeers = (state && state.peers) || [];
+  const seenHosts = new Set();
+  const visiblePeers = [];
+  for (const p of rawPeers) {
+    const k = normHostKey(p.ip);
+    if (!k || seenHosts.has(k)) continue;
+    if (p.via_ssh && sshSet.has(k)) continue;
+    seenHosts.add(k);
+    visiblePeers.push(p);
+  }
+  const sig = JSON.stringify(visiblePeers);
   if (sig === _sigPeers) return;
   _sigPeers = sig;
-  if (!state.peers || !state.peers.length) { box.innerHTML = '<div class="empty-sec">aucun pair d&eacute;tect&eacute;</div>'; return; }
-  box.innerHTML = state.peers.map(p => {
+  if (!visiblePeers.length) { box.innerHTML = '<div class="empty-sec">aucun pair d&eacute;tect&eacute;</div>'; return; }
+  box.innerHTML = visiblePeers.map(p => {
     const st = p.stats || {};
     return `<div class="peer-row">
       <div class="l1"><span class="dot UP"></span><span class="nm">${esc(p.ip)}</span></div>
@@ -2139,7 +2185,7 @@ function renderOverview() {
   }
   const downHtml = downSrvs.length
     ? downSrvs.slice(0, 6).map(x => `<div class="dash-item">
-        <button type="button" class="dash-link" data-act="select" data-id="${esc(x.id)}"><span class="nm">${esc(x.label)}</span><span class="meta">${esc(x.state)}${x.last_error ? ' &mdash; ' + esc(String(x.last_error).slice(0, 48)) : ''}</span></button>
+        <button type="button" class="dash-link" data-act="select" data-id="${esc(x.id)}" title="${esc(x.last_error || x.state || '')}"><span class="nm">${esc(x.label)}</span><span class="meta">${esc(x.state)}${x.last_error ? ' &mdash; ' + esc(x.last_error) : ''}</span></button>
         <button type="button" class="primary" data-act="row-act" data-op="${x.can_start ? 'start' : 'refresh'}" data-id="${esc(x.id)}">${ic(x.can_start ? 'play' : 'refresh')} ${x.can_start ? 'Relancer' : 'Sonder'}</button>
       </div>`).join('')
       + (downSrvs.length > 6 ? `<button type="button" class="dash-more" data-act="exp-state" data-mode="down">+${esc(downSrvs.length - 6)} autre${downSrvs.length - 6 > 1 ? 's' : ''} &mdash; voir dans l&rsquo;explorateur</button>` : '')
@@ -3995,16 +4041,28 @@ async function doPeers() {
 async function importPeer(ip) {
   await postAction({action: 'import_peer', ip});
   await load();
+  if (activeView === 'swarm' && typeof swarmRefresh === 'function') {
+    await swarmRefresh(false);
+  }
 }
 
 /* ===== Machines distantes (SSH) ===== */
-function openMachineDlg() {
+function openMachineDlg(editIp) {
   const d = document.getElementById('machineDlg');
   if (!d) return;
   if (!d.open) { rememberFocus(); d.showModal(); }
+  const picker = document.getElementById('sshConfigPicker');
+  if (picker) { picker.hidden = true; picker.innerHTML = ''; }
+  const msg = document.getElementById('machineMsg');
+  if (msg) msg.textContent = '';
   renderMachines();
-  const inp = document.getElementById('mIp');
-  if (inp) inp.focus();
+  if (editIp && typeof editIp === 'string') {
+    sshEdit(editIp);
+  } else {
+    sshEditCancel();
+    const inp = document.getElementById('mIp');
+    if (inp) inp.focus();
+  }
 }
 
 /* ===== Réglages du client (dialog ⚙ à volets) ===== */
@@ -4711,56 +4769,113 @@ async function resetRuntime() {
     closeSettings();
   });
 })();
+function sshFillForm(h) {
+  const mIp = document.getElementById('mIp');
+  const mUser = document.getElementById('mUser');
+  const mPort = document.getElementById('mPort');
+  const mKey = document.getElementById('mKey');
+  const mAuto = document.getElementById('mAutoCli');
+  if (mIp) mIp.value = h.ip || '';
+  if (mUser) mUser.value = h.user || '';
+  if (mPort) mPort.value = (h.port && h.port !== 22) ? String(h.port) : '';
+  if (mKey) mKey.value = h.identity_file || '';
+  if (mAuto) mAuto.checked = h.auto_install_cli !== false;
+}
+function sshEdit(ip) {
+  const hosts = (state && state.settings && state.settings.ssh_hosts) || [];
+  const h = hosts.find(x => x.ip === ip);
+  if (!h) return;
+  _sshEditIp = h.ip;
+  sshFillForm(h);
+  const b = document.getElementById('machineEditBanner');
+  const t = document.getElementById('machineEditTxt');
+  const sb = document.getElementById('mSaveBtn');
+  if (t) t.textContent = `Modification de ${h.user}@${h.ip}`;
+  if (b) b.hidden = false;
+  if (sb) sb.textContent = 'Mettre \u00e0 jour';
+  const mUser = document.getElementById('mUser');
+  if (mUser) mUser.focus();
+}
+function sshEditCancel(clearFields) {
+  _sshEditIp = null;
+  const b = document.getElementById('machineEditBanner');
+  const sb = document.getElementById('mSaveBtn');
+  if (b) b.hidden = true;
+  if (sb) sb.innerHTML = `${ic('save')} Enregistrer`;
+  if (clearFields) {
+    sshFillForm({ip: '', user: '', port: null, identity_file: '', auto_install_cli: true});
+  }
+}
 function renderMachines() {
   if (!state) return;
   const hosts = state.settings.ssh_hosts || [];
   const peers = state.peers || [];
+  const discAllBtn = document.getElementById('mDiscoverAllBtn');
+  if (discAllBtn) discAllBtn.disabled = !hosts.length;
   const box = document.getElementById('machineList');
   let html = hosts.length ? '' :
-    '<div class="empty-sec">aucune machine enregistr&eacute;e — entre une IP et un utilisateur SSH ci-dessus</div>';
+    '<div class="empty-sec">aucune machine enregistr&eacute;e \u2014 entre une IP et un utilisateur SSH ci-dessus</div>';
   html += hosts.map(h => {
-    const peer = peers.find(p => p.ip === h.ip);
+    const hKey = normHostKey(h.ip);
+    const peer = peers.find(p => normHostKey(p.ip) === hKey);
     const st = h.status || null;
+    const busy = _sshBusyIps.has(h.ip);
+    const dis = busy ? ' disabled' : '';
+    const dotCls = (peer || (st && st.cli_running)) ? 'UP' : (st && st.last_error ? 'ERR' : 'IDLE');
     const hostDisp = (h.port && h.port !== 22) ? `${h.ip}:${h.port}` : h.ip;
     const osBadge = st && st.os
       ? `<span class="tag">${esc(st.os)}${st.arch ? '/' + esc(st.arch) : ''}</span>` : '';
     const cliBadge = !st ? ''
-      : st.cli_running ? `<span class="tag ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) + ' ' : ''}:${esc(String(st.cli_port || 5090))}</span>`
-      : st.cli_installed ? `<span class="tag ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) : 'pr&ecirc;t'} (arr&ecirc;t&eacute;)</span>`
-      : '<span class="tag ssh-cli-tag">CLI absent</span>';
+      : st.cli_running ? `<span class="tag tag-ok ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) + ' ' : ''}:${esc(String(st.cli_port || 5090))}</span>`
+      : st.cli_installed ? `<span class="tag ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) : 'pr\u00eat'} (arr\u00eat\u00e9)</span>`
+      : '<span class="tag tag-err">CLI absent</span>';
+    const sysdBadge = (st && st.systemd_active === true) ? '<span class="tag tag-ok">systemd</span>' : '';
+    const mcpDupBadge = (st && (st.mcp_proc_count || 0) > 1)
+      ? `<span class="tag tag-warn" title="${esc(st.mcp_proc_count)} processus mcp-control en cours">${esc(st.mcp_proc_count)}\u00d7 mcp-control</span>` : '';
+    const swarmDupBadge = (st && (st.swarm_proc_count || 0) > 1)
+      ? `<span class="tag tag-warn" title="${esc(st.swarm_proc_count)} processus swarm-control en cours">${esc(st.swarm_proc_count)}\u00d7 swarm-control</span>` : '';
     const peerBadge = peer ? `<span class="tag sse">pair &middot; ${peer.via_ssh ? 'SSH' : 'LAN'}</span>` : '';
+    const latBadge = (st && Number.isFinite(st.latency_ms)) ? `<span class="m-lat">${esc(st.latency_ms)} ms</span>` : '';
     const parts = [];
     if (peer) {
-      parts.push(`moteur MCP Control d&eacute;tect&eacute; &mdash; ${esc((peer.stats||{}).up ?? '?')} UP / ${esc((peer.stats||{}).total ?? '?')} serveurs`);
+      parts.push(`moteur MCP Control d\u00e9tect\u00e9 &mdash; ${esc((peer.stats||{}).up ?? '?')} UP / ${esc((peer.stats||{}).total ?? '?')} serveurs`);
     } else {
-      parts.push('machine enregistr&eacute;e');
+      parts.push('machine enregistr\u00e9e');
     }
-    if (h.identity_file) parts.push(`cl&eacute; : ${esc(h.identity_file)}`);
-    if (h.auto_install_cli === false) parts.push('auto-install CLI d&eacute;sactiv&eacute;e');
-    if (st && st.last_error) parts.push(`note : ${esc(st.last_error)}`);
-    const bootBtn = (!st || !st.cli_running)
-      ? `<button type="button" data-act="ssh-bootstrap" data-id="${esc(h.ip)}" data-user="${esc(h.user)}">Installer / d&eacute;marrer CLI</button>`
+    if (h.identity_file) parts.push(`cl\u00e9 : ${esc(h.identity_file)}`);
+    if (h.auto_install_cli === false) parts.push('auto-install CLI d\u00e9sactiv\u00e9e');
+    if (st && st.last_check_ts) parts.push(`v\u00e9rifi\u00e9 \u00e0 ${esc(new Date(st.last_check_ts * 1000).toLocaleTimeString('fr-FR'))}`);
+    const errBox = (st && st.last_error) ? `<div class="ssh-err">${esc(st.last_error)}</div>` : '';
+    const dedupBtn = (st && (st.mcp_proc_count || 0) > 1)
+      ? `<button type="button" data-act="ssh-cli-op" data-op="dedup" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>D\u00e9dupliquer (${esc(st.mcp_proc_count)})</button>`
       : '';
+    const bootBtn = (!st || !st.cli_running)
+      ? `<button type="button" data-act="ssh-bootstrap" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>Installer / d\u00e9marrer CLI</button>`
+      : `<button type="button" data-act="ssh-cli-op" data-op="restart" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>Red\u00e9marrer CLI</button><button type="button" data-act="ssh-cli-op" data-op="stop" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>Arr\u00eater CLI</button>`;
     const updCliBtn = (st && st.cli_update_available)
-      ? `<button type="button" class="primary" data-act="ssh-update-cli" data-id="${esc(h.ip)}" data-user="${esc(h.user)}" title="Mettre \u00e0 jour le CLI mcp-control sur ${esc(h.ip)}">${ic('download')} Mettre &agrave; jour CLI${st.cli_latest_version ? ' (v' + esc(st.cli_latest_version) + ')' : ''}</button>`
+      ? `<button type="button" class="primary" data-act="ssh-update-cli" data-id="${esc(h.ip)}" data-user="${esc(h.user)}" title="Mettre \u00e0 jour le CLI mcp-control sur ${esc(h.ip)}"${dis}>${ic('download')} Mettre &agrave; jour CLI${st.cli_latest_version ? ' (v' + esc(st.cli_latest_version) + ')' : ''}</button>`
       : '';
     return `<div class="machine-row">
-      <div class="l1"><span class="dot ${peer ? 'UP' : 'IDLE'}"></span><span class="nm">${esc(hostDisp)}</span><span class="tag http">${esc(h.user)}</span>${osBadge}${cliBadge}${peerBadge}</div>
-      <div class="l2">${parts.join(' &middot; ')}</div>
+      <div class="l1"><span class="dot ${dotCls}"></span><span class="nm">${esc(hostDisp)}</span><span class="tag http">${esc(h.user)}</span>${osBadge}${cliBadge}${sysdBadge}${mcpDupBadge}${swarmDupBadge}${peerBadge}${latBadge}</div>
+      <div class="l2">${parts.join(' &middot; ')}</div>${errBox}
       <div class="macts">
-        <button class="primary" data-act="ssh-discover" data-id="${esc(h.ip)}" data-user="${esc(h.user)}">${ic('link')} SSH &amp; d&eacute;couvrir</button>
+        <button type="button" data-act="ssh-test" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>${ic('activity')} Tester</button>
+        <button type="button" class="primary" data-act="ssh-discover" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>${ic('link')} SSH &amp; d\u00e9couvrir</button>
+        ${dedupBtn}
         ${updCliBtn}
         ${bootBtn}
-        ${peer ? `<button data-act="import-peer" data-id="${esc(h.ip)}">Importer ses serveurs</button>` : ''}
-        <button class="danger" data-act="ssh-forget" data-id="${esc(h.ip)}">Oublier</button>
+        ${peer ? `<button type="button" data-act="import-peer" data-id="${esc(h.ip)}"${dis}>Importer ses serveurs</button>` : ''}
+        <button type="button" data-act="ssh-edit" data-id="${esc(h.ip)}"${dis}>Modifier</button>
+        <button type="button" class="danger" data-act="ssh-forget" data-id="${esc(h.ip)}"${dis}>Oublier</button>
       </div>
     </div>`;
   }).join('');
-  const autres = peers.filter(p => !hosts.find(h => h.ip === p.ip));
+  const hostSet = new Set(hosts.map(h => normHostKey(h.ip)));
+  const autres = peers.filter(p => !hostSet.has(normHostKey(p.ip)));
   html += autres.map(p => `<div class="machine-row">
       <div class="l1"><span class="dot UP"></span><span class="nm">${esc(p.ip)}</span><span class="tag sse">pair &middot; ${p.via_ssh ? 'SSH' : 'LAN'}</span></div>
       <div class="l2">UI :${esc(p.ui_port)} &mdash; ${esc((p.stats||{}).up ?? '?')} UP / ${esc((p.stats||{}).total ?? '?')} serveurs</div>
-      <div class="macts"><button data-act="import-peer" data-id="${esc(p.ip)}">Importer ses serveurs</button></div>
+      <div class="macts"><button type="button" data-act="import-peer" data-id="${esc(p.ip)}">Importer ses serveurs</button></div>
     </div>`).join('');
   box.innerHTML = html;
 }
@@ -4773,14 +4888,148 @@ function sshForm() {
   const auto_install_cli = Boolean(document.getElementById('mAutoCli')?.checked ?? true);
   return {ip, user, port, identity_file, auto_install_cli};
 }
+async function sshTest(ip, user) {
+  const fromForm = !ip;
+  const f = sshForm();
+  ip = ip || f.ip; user = user || f.user;
+  if (!ip || !user) { toast('IP et utilisateur SSH requis', 'err', 3500); return; }
+  const msg = document.getElementById('machineMsg');
+  _sshBusyIps.add(ip);
+  renderMachines();
+  if (msg) msg.textContent = `Test SSH de ${user}@${ip} en cours\u2026`;
+  try {
+    const payload = {action: 'ssh_test', ip, user};
+    if (fromForm || (f.ip && f.ip === ip)) {
+      payload.port = f.port;
+      payload.identity_file = f.identity_file;
+    }
+    const j = await postAction(payload, {quiet: true});
+    if (j.ok) {
+      const osArch = [j.os, j.arch].filter(Boolean).join('/');
+      const cli = j.cli_running ? `CLI :${j.cli_port || 5090}` : (j.cli_installed ? 'CLI arr\u00eat\u00e9' : 'CLI absent');
+      const lat = Number.isFinite(j.latency_ms) ? ` (${j.latency_ms} ms)` : '';
+      const dups = (j.mcp_proc_count || 0) > 1 ? ` \u2014 ${j.mcp_proc_count}\u00d7 processus mcp-control` : '';
+      if (msg) msg.textContent = `\u2713 ${ip}${osArch ? ' [' + osArch + ']' : ''} \u2014 ${cli}${lat}${dups}`;
+    } else if (msg) {
+      msg.textContent = `\u2717 ${ip} : ${j.error || '\u00e9chec du test SSH'}`;
+    }
+    await load();
+    renderMachines();
+  } finally {
+    _sshBusyIps.delete(ip);
+    renderMachines();
+  }
+}
+async function sshCliControl(ip, user, op) {
+  if (!ip || !op) return;
+  if (op === 'stop') {
+    const ok = await askConfirm({
+      title: 'Arr\u00eater le CLI distant',
+      msg: `Arr\u00eater le d\u00e9mon mcp-control sur ${ip} ?`,
+      okLabel: 'Arr\u00eater',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  const msg = document.getElementById('machineMsg');
+  _sshBusyIps.add(ip);
+  renderMachines();
+  if (msg) msg.textContent = `Action CLI (${op}) sur ${ip}\u2026`;
+  try {
+    const j = await postAction({action: 'ssh_cli_control', ip, user, op}, {quiet: true});
+    if (j.ok) {
+      if (op === 'dedup') {
+        if (msg) msg.textContent = `\u2713 ${ip} : ${j.killed || 0} doublon(s) arr\u00eat\u00e9(s)`;
+      } else if (op === 'stop') {
+        if (msg) msg.textContent = `\u2713 ${ip} : CLI arr\u00eat\u00e9`;
+      } else {
+        if (msg) msg.textContent = `\u2713 ${ip} : CLI ${op === 'restart' ? 'red\u00e9marr\u00e9' : 'd\u00e9marr\u00e9'} (${j.cli_port ? ':' + j.cli_port : 'OK'})`;
+      }
+    } else if (msg) {
+      msg.textContent = `\u2717 ${j.error || '\u00e9chec ' + op}`;
+    }
+    await load();
+    renderMachines();
+  } finally {
+    _sshBusyIps.delete(ip);
+    renderMachines();
+  }
+}
+async function sshImportConfig() {
+  const picker = document.getElementById('sshConfigPicker');
+  const msg = document.getElementById('machineMsg');
+  const j = await postAction({action: 'ssh_config_hosts'}, {quiet: true});
+  if (!j.ok) {
+    if (msg) msg.textContent = '\u2717 ' + (j.error || 'lecture ~/.ssh/config impossible');
+    return;
+  }
+  _sshConfigHosts = Array.isArray(j.hosts) ? j.hosts : [];
+  if (!picker) return;
+  picker.hidden = false;
+  if (!_sshConfigHosts.length) {
+    picker.innerHTML = '<div class="ssh-picker-head"><span>H\u00f4tes ~/.ssh/config (0)</span></div><div class="empty-sec">Aucun h\u00f4te concret trouv\u00e9 dans ~/.ssh/config.</div>';
+    return;
+  }
+  picker.innerHTML = `<div class="ssh-picker-head"><span>H\u00f4tes ~/.ssh/config (${_sshConfigHosts.length})</span></div>` +
+    _sshConfigHosts.map((h, i) => {
+      const sub = [h.user ? `${h.user}@${h.host}` : (h.host !== h.alias ? h.host : ''), h.port ? `:${h.port}` : '', h.identity_file || ''].filter(Boolean).join(' \u00b7 ');
+      return `<div class="ssh-picker-row"><div class="ssh-picker-meta"><span>${esc(h.alias)}</span>${sub ? `<span class="ssh-picker-sub">${esc(sub)}</span>` : ''}</div><div class="ssh-picker-acts"><button type="button" data-act="ssh-pick-config" data-i="${i}">Pr\u00e9remplir</button><button type="button" class="primary" data-act="ssh-add-config" data-i="${i}">Ajouter</button></div></div>`;
+    }).join('');
+}
+function sshPickConfig(idx) {
+  if (!Array.isArray(_sshConfigHosts) || !_sshConfigHosts[idx]) return;
+  const h = _sshConfigHosts[idx];
+  sshEditCancel();
+  sshFillForm({ip: h.host, user: h.user || '', port: h.port || null, identity_file: h.identity_file || '', auto_install_cli: true});
+  const mUser = document.getElementById('mUser');
+  if (!h.user && mUser) mUser.focus();
+  const msg = document.getElementById('machineMsg');
+  if (msg) msg.textContent = `Formulaire pr\u00e9rempli depuis ~/.ssh/config (${h.alias})`;
+}
+async function sshAddConfig(idx) {
+  if (!Array.isArray(_sshConfigHosts) || !_sshConfigHosts[idx]) return;
+  const h = _sshConfigHosts[idx];
+  const user = (h.user || '').trim();
+  if (!user) {
+    sshPickConfig(idx);
+    toast('Utilisateur manquant dans ~/.ssh/config \u2014 compl\u00e8te le champ utilisateur', 'warn', 3500);
+    return;
+  }
+  const j = await postAction({
+    action: 'ssh_save',
+    ip: h.host,
+    user,
+    port: (h.port && h.port !== 22) ? h.port : null,
+    identity_file: h.identity_file || '',
+    auto_install_cli: true,
+  }, {quiet: true});
+  const msg = document.getElementById('machineMsg');
+  if (msg) msg.textContent = j.ok ? `\u2713 ${h.host} ajout\u00e9 depuis ~/.ssh/config` : `\u2717 ${j.error || 'erreur'}`;
+  await load();
+  renderMachines();
+}
+async function sshDiscoverAll() {
+  const hosts = (state && state.settings && state.settings.ssh_hosts) || [];
+  if (!hosts.length) { toast('Aucune machine enregistr\u00e9e', 'warn', 3000); return; }
+  clearSshPolls();
+  const msg = document.getElementById('machineMsg');
+  if (msg) msg.textContent = `D\u00e9couverte SSH lanc\u00e9e sur ${hosts.length} machine(s)\u2026`;
+  const j = await postAction({action: 'ssh_discover'}, {quiet: true});
+  if (j.ok && j.started) {
+    trackSshPoll(12, 3500);
+  } else if (!j.ok && msg) {
+    msg.textContent = '\u2717 ' + (j.error || '\u00e9chec');
+  }
+}
 async function sshDiscover(ip, user) {
   const fromForm = !ip;
   const f = sshForm();
   ip = ip || f.ip; user = user || f.user;
   if (!ip || !user) { toast('IP et utilisateur SSH requis', 'err', 3500); return; }
-  if (_sshDiscoverIv) { clearInterval(_sshDiscoverIv); _sshDiscoverIv = null; }
+  clearSshPolls();
   const dlgOpen = !!(document.getElementById('machineDlg') && document.getElementById('machineDlg').open);
   const msg = document.getElementById('machineMsg');
+  _sshBusyIps.add(ip);
   const btns = [...document.querySelectorAll('#machineDlg [data-act="ssh-discover"]')];
   btns.forEach(b => { b.disabled = true; });
   if (msg) msg.textContent = 'Connexion SSH + inspection OS/CLI + sonde des ports\u2026 (jusqu\u2019\u00e0 ~30 s, vois le journal)';
@@ -4788,26 +5037,22 @@ async function sshDiscover(ip, user) {
   try {
     const payload = {action: 'ssh_discover', ip, user};
     if (fromForm || (f.ip && f.ip === ip)) {
-      if (f.port) payload.port = f.port;
-      if (f.identity_file) payload.identity_file = f.identity_file;
+      payload.port = f.port;
+      payload.identity_file = f.identity_file;
       payload.auto_install_cli = f.auto_install_cli;
     }
     const j = await postAction(payload, {quiet: true});
     if (j.ok && j.started) {
       if (msg) msg.textContent = 'D\u00e9couverte lanc\u00e9e sur ' + ip + ' \u2014 le journal et la liste se remplissent pendant la sonde.';
-      let t = 0;
-      _sshDiscoverIv = setInterval(async () => {
-        await load();
-        const d = document.getElementById('machineDlg');
-        if (d && d.open) renderMachines();
-        if (++t >= 10) { clearInterval(_sshDiscoverIv); _sshDiscoverIv = null; }
-      }, 4000);
+      trackSshPoll(10, 4000);
     } else if (!j.ok) {
       if (msg) msg.textContent = '\u2717 ' + (j.error || '\u00e9chec');
       if (!dlgOpen) toast(j.error || '\u00e9chec de la d\u00e9couverte SSH', 'err', 4000);
     }
   } finally {
+    _sshBusyIps.delete(ip);
     btns.forEach(b => { b.disabled = false; });
+    renderMachines();
   }
 }
 async function sshBootstrap(ip, user, forceUpdate) {
@@ -4816,6 +5061,7 @@ async function sshBootstrap(ip, user, forceUpdate) {
   if (!ip || !user) { toast('IP et utilisateur SSH requis', 'err', 3500); return; }
   const dlgOpen = !!(document.getElementById('machineDlg') && document.getElementById('machineDlg').open);
   const msg = document.getElementById('machineMsg');
+  _sshBusyIps.add(ip);
   const btns = [...document.querySelectorAll('#machineDlg [data-act="ssh-bootstrap"], #machineDlg [data-act="ssh-update-cli"]')];
   btns.forEach(b => { b.disabled = true; });
   const actionLabel = forceUpdate ? 'Mise \u00e0 jour du CLI mcp-control sur ' : 'V\u00e9rification / installation et d\u00e9marrage du CLI mcp-control sur ';
@@ -4825,8 +5071,8 @@ async function sshBootstrap(ip, user, forceUpdate) {
     const payload = {action: 'ssh_bootstrap', ip, user};
     if (forceUpdate) payload.update = true;
     if (f.ip && f.ip === ip) {
-      if (f.port) payload.port = f.port;
-      if (f.identity_file) payload.identity_file = f.identity_file;
+      payload.port = f.port;
+      payload.identity_file = f.identity_file;
     }
     const j = await postAction(payload, {quiet: true});
     if (j.ok && j.started) {
@@ -4834,15 +5080,7 @@ async function sshBootstrap(ip, user, forceUpdate) {
         ? '\u2713 Mise \u00e0 jour CLI lanc\u00e9e sur ' + ip + ' \u2014 suivi en direct dans le journal\u2026'
         : '\u2713 D\u00e9ploiement CLI lanc\u00e9 sur ' + ip + ' \u2014 suivi en direct dans le journal\u2026';
       if (msg) msg.textContent = startedTxt;
-      let ticks = 0;
-      const poll = setInterval(async () => {
-        ticks++;
-        await load();
-        if (document.getElementById('machineDlg') && document.getElementById('machineDlg').open) {
-          renderMachines();
-        }
-        if (ticks >= 10) clearInterval(poll);
-      }, 3000);
+      trackSshPoll(10, 3000);
     } else if (j.ok) {
       const osArch = [j.os, j.arch].filter(Boolean).join('/');
       const cliTxt = j.cli_running ? ('CLI actif :' + (j.cli_port || 5090)) : (j.cli_installed ? 'CLI install\u00e9' : 'CLI absent');
@@ -4851,30 +5089,56 @@ async function sshBootstrap(ip, user, forceUpdate) {
       if (msg) msg.textContent = '\u2717 ' + (j.error || 'bootstrap CLI \u00e9chou\u00e9');
       if (!dlgOpen) toast(j.error || 'bootstrap CLI \u00e9chou\u00e9', 'err', 4000);
     }
-    await load(); renderMachines();
+    await load();
   } finally {
+    _sshBusyIps.delete(ip);
     btns.forEach(b => { b.disabled = false; });
+    renderMachines();
   }
 }
 async function sshSave() {
   const f = sshForm();
   if (!f.ip || !f.user) { toast('IP et utilisateur SSH requis', 'err', 3500); return; }
-  const payload = {action: 'ssh_save', ip: f.ip, user: f.user, auto_install_cli: f.auto_install_cli};
-  if (f.port) payload.port = f.port;
-  if (f.identity_file) payload.identity_file = f.identity_file;
+  const payload = {
+    action: 'ssh_save',
+    ip: f.ip,
+    user: f.user,
+    port: f.port,
+    identity_file: f.identity_file,
+    auto_install_cli: f.auto_install_cli,
+  };
   const j = await postAction(payload, {quiet: true});
-  document.getElementById('machineMsg').textContent = j.ok ? '\u2713 machine enregistr\u00e9e' : '\u2717 ' + (j.error || 'erreur');
+  document.getElementById('machineMsg').textContent = j.ok
+    ? (_sshEditIp ? '\u2713 machine mise \u00e0 jour' : '\u2713 machine enregistr\u00e9e')
+    : '\u2717 ' + (j.error || 'erreur');
+  if (j.ok) sshEditCancel(true);
   await load(); renderMachines();
 }
 async function sshForget(ip) {
-  const ok = await askConfirm({
+  const srvCount = ((state && state.servers) || []).filter(
+    s => s.via_ssh && s.transport === 'http' && s.transport_info && normHostKey(s.transport_info.host) === normHostKey(ip)
+  ).length;
+  const inputs = srvCount > 0 ? [{
+    id: 'remove_servers',
+    type: 'select',
+    label: 'Serveurs import\u00e9s de cette machine',
+    value: '0',
+    options: [
+      {value: '0', label: 'Conserver les serveurs import\u00e9s'},
+      {value: '1', label: `Supprimer aussi les ${srvCount} serveur(s) SSH`},
+    ],
+  }] : null;
+  const ans = await askConfirm({
     title: 'Oublier cette machine',
     msg: 'Oublier la machine ' + ip + ' ? Ses r\u00e9glages SSH enregistr\u00e9s seront retir\u00e9s.',
     okLabel: 'Oublier',
     danger: true,
+    inputs,
   });
-  if (!ok) return;
-  await postAction({action: 'ssh_forget', ip});
+  if (!ans) return;
+  const remove_servers = typeof ans === 'object' && ans.remove_servers === '1';
+  await postAction({action: 'ssh_forget', ip, remove_servers});
+  if (_sshEditIp === ip) sshEditCancel();
   await load(); renderMachines();
 }
 
@@ -4902,9 +5166,29 @@ function resetAddForm() {
   const msg = document.getElementById('importMsg');
   if (msg) msg.textContent = '';
 }
+function syncSshHostDatalist() {
+  const dl = document.getElementById('sshHostList');
+  if (!dl) return;
+  const hosts = (state && state.settings && state.settings.ssh_hosts) || [];
+  dl.innerHTML = hosts.map(h => {
+    const lbl = `${h.user ? h.user + '@' : ''}${h.ip}${(h.port && h.port !== 22) ? ':' + h.port : ''}`;
+    return `<option value="${esc(h.ip)}">${esc(lbl)}</option>`;
+  }).join('');
+}
+function onHttpHostInput(el) {
+  if (!el) return;
+  const val = (el.value || '').trim();
+  const sshEl = document.getElementById('fViaSsh');
+  if (!sshEl) return;
+  const hosts = (state && state.settings && state.settings.ssh_hosts) || [];
+  if (hosts.some(h => normHostKey(h.ip) === normHostKey(val))) {
+    sshEl.checked = true;
+  }
+}
 function toggleAdd() {
   const d = document.getElementById('dlg');
   if (!d) return;
+  syncSshHostDatalist();
   if (!d.open) { rememberFocus(); d.showModal(); }
   const msg = document.getElementById('importMsg');
   if (msg) msg.textContent = '';
@@ -6807,7 +7091,8 @@ const ACT = {
   'swarm-filter-change': () => swarmFilterChange(),
   'swarm-filter-reset': () => swarmFilterReset(),
   'swarm-toggle-create': () => swarmToggleCreate(),
-  'swarm-quick-create': () => swarmQuickCreate(),
+  'swarm-quick-create': el => swarmQuickCreate(el.dataset.inst || ''),
+  'swarm-new-inst': el => swarmNewInstChange(el),
   'swarm-new-cls': el => swarmNewClassChange(el),
   'swarm-pick-tpl': el => swarmPickTemplate(el.dataset.tpl),
   'swarm-pick-runner': el => swarmPickRunner(el.dataset.runner),
@@ -6980,9 +7265,19 @@ const ACT = {
   'configure-credentials': el => configureServerCredentials(el.dataset.id),
   'uninstall-store': el => uninstallStore(el.dataset.id, el),
   // -- machines distantes (SSH)
+  'http-host-input': el => onHttpHostInput(el),
+  'ssh-manage-host': (el, ev) => { if (ev) ev.stopPropagation(); openMachineDlg(el.dataset.id); },
+  'ssh-test': (el, ev) => { if (ev) ev.stopPropagation(); sshTest(el.dataset.id, el.dataset.user); },
   'ssh-discover': (el, ev) => { if (ev) ev.stopPropagation(); sshDiscover(el.dataset.id, el.dataset.user); },
+  'ssh-discover-all': () => sshDiscoverAll(),
   'ssh-bootstrap': (el, ev) => { if (ev) ev.stopPropagation(); sshBootstrap(el.dataset.id, el.dataset.user, false); },
   'ssh-update-cli': (el, ev) => { if (ev) ev.stopPropagation(); sshBootstrap(el.dataset.id, el.dataset.user, true); },
+  'ssh-cli-op': (el, ev) => { if (ev) ev.stopPropagation(); sshCliControl(el.dataset.id, el.dataset.user, el.dataset.op); },
+  'ssh-edit': (el, ev) => { if (ev) ev.stopPropagation(); sshEdit(el.dataset.id); },
+  'ssh-edit-cancel': () => sshEditCancel(true),
+  'ssh-import-config': () => sshImportConfig(),
+  'ssh-pick-config': el => sshPickConfig(+el.dataset.i),
+  'ssh-add-config': el => sshAddConfig(+el.dataset.i),
   'ssh-save': () => sshSave(),
   'peers-scan': () => { doPeers().then(() => load()).then(() => renderMachines()); },
   // -- réglages

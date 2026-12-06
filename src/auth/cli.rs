@@ -830,7 +830,7 @@ fn cmd_state() -> i32 {
     };
     let (status, _, corps) = match http_with_headers(
         "127.0.0.1",
-        port,
+        sess.port,
         "GET",
         "/api/state",
         &[

@@ -372,6 +372,10 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
                             "cli_latest_version": if cli_upd { Some(cli_target_ver.as_str()) } else { None },
                             "last_check_ts": st.last_check_ts,
                             "last_error": st.last_error,
+                            "latency_ms": st.latency_ms,
+                            "mcp_proc_count": st.mcp_proc_count,
+                            "swarm_proc_count": st.swarm_proc_count,
+                            "systemd_active": st.systemd_active,
                         }));
                     }
                     v

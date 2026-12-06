@@ -648,7 +648,7 @@ fn auto_follow_resident_url(
     explicit_label: Option<&str>,
     cls: Option<&str>,
 ) -> Option<String> {
-    let (raw_host, port, path) = parse_http_url_parts(url)?;
+    let (raw_host, port, path, tls) = parse_http_url_parts_tls(url)?;
     let (inst_host, inst_via_ssh) = instance_host_scope(state, inst_id);
     let url_is_local = raw_host
         .as_deref()
@@ -693,6 +693,7 @@ fn auto_follow_resident_url(
         "transport": "http",
         "port": port,
         "path": path,
+        "tls": tls,
     });
     if let Some(h) = eff_host {
         add_req["host"] = json!(h);
@@ -771,11 +772,14 @@ fn server_url_str(transport: &Transport, bound_host: Option<&str>) -> Option<Str
     }
 }
 
-fn parse_http_url_parts(url: &str) -> Option<(Option<String>, u16, String)> {
-    let rest = url
-        .trim()
-        .strip_prefix("http://")
-        .or_else(|| url.trim().strip_prefix("https://"))?;
+fn parse_http_url_parts_tls(url: &str) -> Option<(Option<String>, u16, String, bool)> {
+    let trimmed = url.trim();
+    let (tls, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (true, r)
+    } else {
+        let r = trimmed.strip_prefix("http://")?;
+        (false, r)
+    };
     let (hostport, path) = match rest.find('/') {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, "/mcp"),
@@ -787,7 +791,7 @@ fn parse_http_url_parts(url: &str) -> Option<(Option<String>, u16, String)> {
     } else {
         Some(host.to_string())
     };
-    Some((h, port, path.to_string()))
+    Some((h, port, path.to_string(), tls))
 }
 
 fn call_and_unwrap(
@@ -853,6 +857,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         label: String,
         state: SState,
         url: Option<String>,
+        host: Option<String>,
+        via_ssh: bool,
         version: Option<String>,
         instance: Option<String>,
         workspace: Option<String>,
@@ -911,20 +917,25 @@ fn build_overview(state: &Arc<AppState>) -> Value {
             }
             if let Some(m) = meta {
                 match m.kind {
-                    SwarmKind::Instance => insts.push(InstanceSnap {
-                        id: s.id.clone(),
-                        label: s.label.clone(),
-                        state: s.state,
-                        url,
-                        version: s.version.clone(),
-                        instance: m.instance,
-                        workspace: m.workspace,
-                        locked: auth.locked,
-                        paired: auth.paired,
-                        supports_templates: tools::supports_templates(s),
-                        resident_list_tool: tools::resident_list_tool(s),
-                        tools_v030: tools::server_is_v030(s),
-                    }),
+                    SwarmKind::Instance => {
+                        let (inst_host, inst_via_ssh) = server_host_scope(s);
+                        insts.push(InstanceSnap {
+                            id: s.id.clone(),
+                            label: s.label.clone(),
+                            state: s.state,
+                            url,
+                            host: inst_host,
+                            via_ssh: inst_via_ssh,
+                            version: s.version.clone(),
+                            instance: m.instance,
+                            workspace: m.workspace,
+                            locked: auth.locked,
+                            paired: auth.paired,
+                            supports_templates: tools::supports_templates(s),
+                            resident_list_tool: tools::resident_list_tool(s),
+                            tools_v030: tools::server_is_v030(s),
+                        })
+                    }
                     SwarmKind::Resident => ress.push(ResidentSnap {
                         id: s.id.clone(),
                         label: s.label.clone(),
@@ -1062,6 +1073,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         "label": inst.label,
                         "state": inst.state.as_str(),
                         "url": inst.url,
+                        "host": inst.host,
+                        "via_ssh": inst.via_ssh,
                         "version": inst.version,
                         "instance": inst.instance,
                         "workspace": inst.workspace,
@@ -1332,6 +1345,49 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if let Some(t) = template {
                 args.insert("template".into(), json!(t));
             }
+            let create_tool = tools::name(state, inst, Tool::CreateAgent);
+            let req_runner = req_str(req, "runner");
+            let is_autoclaw_req = req_runner == Some("autoclaw");
+            let wanted_resident = !is_autoclaw_req
+                && req
+                    .get("resident")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            let mut agy_env = Map::new();
+            for (req_k, env_k) in [
+                ("agyEffort", "AGY_EFFORT"),
+                ("agyMode", "AGY_MODE"),
+                ("agyAccount", "AGY_ACCOUNT"),
+                ("agyAgent", "AGY_AGENT"),
+                ("agyProject", "AGY_PROJECT"),
+                ("agyPrintTimeout", "AGY_PRINT_TIMEOUT"),
+                ("agyJsonSchema", "AGY_JSON_SCHEMA"),
+                ("agyAddDirs", "AGY_ADD_DIRS"),
+            ] {
+                if let Some(v) = req_str(req, req_k) {
+                    agy_env.insert(env_k.into(), json!(v));
+                }
+            }
+            if req.get("agySandbox").and_then(Value::as_bool) == Some(true) {
+                agy_env.insert("AGY_SANDBOX".into(), json!("1"));
+            }
+            if req.get("agySkipPermissions").and_then(Value::as_bool) == Some(false) {
+                agy_env.insert("AGY_SKIP_PERMISSIONS".into(), json!("0"));
+            }
+            if req.get("agyDisableSlash").and_then(Value::as_bool) == Some(true) {
+                agy_env.insert("AGY_DISABLE_SLASH_COMMANDS".into(), json!("1"));
+            }
+            if req.get("agyRemoteAgent").and_then(Value::as_bool) == Some(true) {
+                agy_env.insert("AGY_REMOTE_AGENT".into(), json!("1"));
+            }
+            if req.get("agyRemoteControl").and_then(Value::as_bool) == Some(true) {
+                agy_env.insert("AGY_REMOTE_CONTROL".into(), json!("1"));
+            }
+            let has_post_create_cfg = req_str(req, "skill").is_some()
+                || ((req_runner.is_none() || req_runner == Some("antigravity"))
+                    && !agy_env.is_empty());
+            let defer_resident = wanted_resident && has_post_create_cfg;
+
             for k in [
                 "runner",
                 "model",
@@ -1344,12 +1400,25 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     args.insert(k.into(), json!(v));
                 }
             }
-            for k in ["resident", "executable", "unit"] {
-                if let Some(b) = req.get(k).and_then(Value::as_bool) {
-                    args.insert(k.into(), json!(b));
+            if let Some(am) = req_str(req, "authMode") {
+                if server_tool_accepts_prop(state, inst, create_tool, "authMode") {
+                    args.insert("authMode".into(), json!(am));
                 }
             }
-            let create_tool = tools::name(state, inst, Tool::CreateAgent);
+            if is_autoclaw_req {
+                args.insert("resident".into(), json!(false));
+            } else {
+                for k in ["resident", "executable", "unit"] {
+                    if let Some(b) = req.get(k).and_then(Value::as_bool) {
+                        let val = if k == "resident" && defer_resident {
+                            false
+                        } else {
+                            b
+                        };
+                        args.insert(k.into(), json!(val));
+                    }
+                }
+            }
             // Envoyer `class` uniquement si l'instance cible l'accepte dans son schéma `.strict()`.
             if let Some(ref cls) = wanted_class {
                 if server_tool_accepts_prop(state, inst, create_tool, "class") {
@@ -1364,7 +1433,10 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             match call_and_unwrap(state, inst, create_tool, Value::Object(args), 25_000) {
                 Ok((mut data, elapsed_ms)) => {
                     invalidate_templates_cache(inst);
-                    let runner_str = req_str(req, "runner");
+                    let runner_owned = req_runner
+                        .map(String::from)
+                        .or_else(|| data.get("runner").and_then(Value::as_str).map(String::from));
+                    let runner_str = runner_owned.as_deref();
                     let cfg_tool = tools::name(state, inst, Tool::ConfigSet);
                     if let Some(skill_md) = req_str(req, "skill") {
                         let mut cfg_args = Map::new();
@@ -1385,55 +1457,19 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             }
                         }
                     }
-                    if runner_str == Some("antigravity") {
-                        let mut agy_env = Map::new();
-                        for (req_k, env_k) in [
-                            ("agyEffort", "AGY_EFFORT"),
-                            ("agyMode", "AGY_MODE"),
-                            ("agyAccount", "AGY_ACCOUNT"),
-                            ("agyAgent", "AGY_AGENT"),
-                            ("agyProject", "AGY_PROJECT"),
-                            ("agyPrintTimeout", "AGY_PRINT_TIMEOUT"),
-                            ("agyJsonSchema", "AGY_JSON_SCHEMA"),
-                            ("agyAddDirs", "AGY_ADD_DIRS"),
-                        ] {
-                            if let Some(v) = req_str(req, req_k) {
-                                agy_env.insert(env_k.into(), json!(v));
-                            }
+                    if runner_str == Some("antigravity") && !agy_env.is_empty() {
+                        let mut cfg_args = Map::new();
+                        if cfg_tool == tools::AGENT_CONFIG {
+                            cfg_args.insert("action".into(), json!("set"));
                         }
-                        if req.get("agySandbox").and_then(Value::as_bool) == Some(true) {
-                            agy_env.insert("AGY_SANDBOX".into(), json!("1"));
-                        }
-                        if req.get("agySkipPermissions").and_then(Value::as_bool) == Some(false) {
-                            agy_env.insert("AGY_SKIP_PERMISSIONS".into(), json!("0"));
-                        }
-                        if req.get("agyDisableSlash").and_then(Value::as_bool) == Some(true) {
-                            agy_env.insert("AGY_DISABLE_SLASH_COMMANDS".into(), json!("1"));
-                        }
-                        if req.get("agyRemoteAgent").and_then(Value::as_bool) == Some(true) {
-                            agy_env.insert("AGY_REMOTE_AGENT".into(), json!("1"));
-                        }
-                        if req.get("agyRemoteControl").and_then(Value::as_bool) == Some(true) {
-                            agy_env.insert("AGY_REMOTE_CONTROL".into(), json!("1"));
-                        }
-                        if !agy_env.is_empty() {
-                            let mut cfg_args = Map::new();
-                            if cfg_tool == tools::AGENT_CONFIG {
-                                cfg_args.insert("action".into(), json!("set"));
-                            }
-                            cfg_args.insert("name".into(), json!(name));
-                            cfg_args.insert("runner".into(), json!("antigravity"));
-                            cfg_args.insert("env".into(), Value::Object(agy_env));
-                            if let Err(e) = call_and_unwrap(
-                                state,
-                                inst,
-                                cfg_tool,
-                                Value::Object(cfg_args),
-                                10_000,
-                            ) {
-                                if let Some(obj) = data.as_object_mut() {
-                                    obj.insert("profileError".into(), json!(e));
-                                }
+                        cfg_args.insert("name".into(), json!(name));
+                        cfg_args.insert("runner".into(), json!("antigravity"));
+                        cfg_args.insert("env".into(), Value::Object(agy_env));
+                        if let Err(e) =
+                            call_and_unwrap(state, inst, cfg_tool, Value::Object(cfg_args), 10_000)
+                        {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.insert("profileError".into(), json!(e));
                             }
                         }
                     }
@@ -1459,6 +1495,35 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             }
                         }
                         super::autoclaw::invalidate_cache();
+                    }
+                    if defer_resident {
+                        let res_tool = tools::name(state, inst, Tool::ResidentStart);
+                        let mut res_args = Map::new();
+                        if res_tool == tools::AGENT_RESIDENT {
+                            res_args.insert("action".into(), json!("start"));
+                        }
+                        res_args.insert("name".into(), json!(name));
+                        if let Some(r) = runner_str {
+                            res_args.insert("runner".into(), json!(r));
+                        }
+                        match call_and_unwrap(
+                            state,
+                            inst,
+                            res_tool,
+                            Value::Object(res_args),
+                            20_000,
+                        ) {
+                            Ok((res_data, _)) => {
+                                if let Some(obj) = data.as_object_mut() {
+                                    obj.insert("resident".into(), res_data);
+                                }
+                            }
+                            Err(e) => {
+                                if let Some(obj) = data.as_object_mut() {
+                                    obj.insert("residentError".into(), json!(e));
+                                }
+                            }
+                        }
                     }
                     let effective_cls = wanted_class.or_else(|| {
                         normalize_swarm_class(
@@ -1615,6 +1680,13 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             for k in ["runner", "model", "prompt", "mode", "file", "config"] {
                 if let Some(v) = req_str(req, k) {
                     args.insert(k.into(), json!(v));
+                }
+            }
+            for k in ["provider", "authMode"] {
+                if let Some(v) = req_str(req, k) {
+                    if server_tool_accepts_prop(state, inst, cfg_tool, k) {
+                        args.insert(k.into(), json!(v));
+                    }
                 }
             }
             if let Some(v) = req.get("content").and_then(Value::as_str) {
@@ -2338,6 +2410,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 }
             }
             if let Some(ref ag_name) = target_agent {
+                let runner_arg = req_str(req, "runner");
                 let inst_id = req_str(req, "instance_id")
                     .map(ToOwned::to_owned)
                     .or_else(|| {
@@ -2358,6 +2431,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             "name": ag_name,
                             "class": valid.as_deref().unwrap_or("auto"),
                         });
+                        if let Some(r) = runner_arg {
+                            if server_tool_accepts_prop(state, iid, cfg_tool, "runner") {
+                                cfg_args["runner"] = json!(r);
+                            }
+                        }
                         if cfg_tool == tools::AGENT_CONFIG {
                             cfg_args["action"] = json!("set");
                         }
@@ -2672,15 +2750,15 @@ mod tests {
     #[test]
     fn parse_http_url_parts_et_server_url_str() {
         assert_eq!(
-            parse_http_url_parts("http://127.0.0.1:23080/mcp"),
-            Some((None, 23080, "/mcp".into()))
+            parse_http_url_parts_tls("http://127.0.0.1:23080/mcp"),
+            Some((None, 23080, "/mcp".into(), false))
         );
         assert_eq!(
-            parse_http_url_parts("https://192.168.1.50:23085/custom"),
-            Some((Some("192.168.1.50".into()), 23085, "/custom".into()))
+            parse_http_url_parts_tls("https://192.168.1.50:23085/custom"),
+            Some((Some("192.168.1.50".into()), 23085, "/custom".into(), true))
         );
-        assert_eq!(parse_http_url_parts("http://127.0.0.1:bad/mcp"), None);
-        assert_eq!(parse_http_url_parts("ftp://127.0.0.1:80/mcp"), None);
+        assert_eq!(parse_http_url_parts_tls("http://127.0.0.1:bad/mcp"), None);
+        assert_eq!(parse_http_url_parts_tls("ftp://127.0.0.1:80/mcp"), None);
 
         let url = server_url_str(
             &Transport::Http {

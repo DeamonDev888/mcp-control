@@ -431,6 +431,24 @@ fn autostart_boot_decision(
 /// une instance de test, de développement ou lancée depuis un autre dossier
 /// ne casse plus le démarrage automatique de l'installation réelle.
 pub fn sync_autostart_at_boot(state: &Arc<AppState>) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let systemd_active = std::process::Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", "mcp-control.service"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            || std::process::Command::new("systemctl")
+                .args(["is-active", "--quiet", "mcp-control.service"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        if !has_display || systemd_active {
+            return;
+        }
+    }
     let want = lockv(&state.settings).autostart;
     let recorded = recorded_entry_path();
     let current = std::env::current_exe()

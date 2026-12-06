@@ -47,6 +47,9 @@ pub const ACTIONS: &[&str] = &[
     "ssh_forget",
     "ssh_discover",
     "ssh_bootstrap",
+    "ssh_test",
+    "ssh_cli_control",
+    "ssh_config_hosts",
     "set_settings",
     "set_notify",
     "set_autostart",
@@ -1810,37 +1813,26 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             if !matches!(srv.transport, Transport::Http { .. }) {
                 return json!({"ok": false, "error": "set_host : serveurs stdio non concernés (toujours locaux)"});
             }
-            let old = match &mut srv.transport {
-                Transport::Http { host, .. } => host.take(),
-                _ => unreachable!(),
-            };
-            if let Transport::Http { host, .. } = &mut srv.transport {
-                *host = Some(host_arg.clone());
-            }
-            let is_seed = srv.origin == Origin::Seed;
-            drop(servers);
-            // Un serveur seed ne doit PAS être réécrit : au boot suivant la
-            // config par défaut réimposerait son host. Refus + restauration.
-            if let Err(e) = save_config_checked(state) {
-                return json!({"ok": false, "error": format!("config non écrite : {e}")});
-            }
-            if is_seed {
-                let mut servers = lockv(&state.servers);
-                if let Some(srv) = servers.iter_mut().find(|s| s.id == id) {
-                    if let Transport::Http { host, .. } = &mut srv.transport {
-                        *host = old;
-                    }
-                }
+            if srv.origin == Origin::Seed {
                 drop(servers);
-                if let Err(e) = save_config_checked(state) {
-                    return json!({"ok": false, "error": format!("config non écrite : {e}")});
-                }
                 add_log(
                     state,
                     "warn",
                     &format!("[set_host] refusé sur seed : {}", id),
                 );
                 return json!({"ok": false, "error": "serveur seed : host non modifiable (retire-le durablement puis réajoute-le)"});
+            }
+            let old = match &mut srv.transport {
+                Transport::Http { host, .. } => {
+                    let prev = host.clone();
+                    *host = Some(host_arg.clone());
+                    prev
+                }
+                _ => unreachable!(),
+            };
+            drop(servers);
+            if let Err(e) = save_config_checked(state) {
+                return json!({"ok": false, "error": format!("config non écrite : {e}")});
             }
             add_log(
                 state,
@@ -1860,6 +1852,10 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string();
+            let remove_servers = req
+                .get("remove_servers")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let removed = {
                 let mut st = lockv(&state.settings);
                 let before = st.ssh_hosts.len();
@@ -1869,11 +1865,37 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
             if !removed {
                 return json!({"ok": false, "error": "machine SSH inconnue"});
             }
+            let mut removed_servers = 0usize;
+            if remove_servers {
+                let mut removed_ids = Vec::new();
+                {
+                    let mut srvs = lockv(&state.servers);
+                    srvs.retain(|s| {
+                        let on_host = s.via_ssh
+                            && matches!(
+                                &s.transport,
+                                crate::types::Transport::Http { host: Some(h), .. } if h == &ip
+                            );
+                        if on_host {
+                            removed_ids.push(s.id.clone());
+                        }
+                        !on_host
+                    });
+                }
+                removed_servers = removed_ids.len();
+                if !removed_ids.is_empty() {
+                    lockv(&state.settings)
+                        .server_order
+                        .retain(|x| !removed_ids.iter().any(|r| r == x));
+                    save_cache(state);
+                }
+            }
             clear_ssh_status_one(state, &ip);
+            lockv(&state.peers).remove(&ip);
             if let Err(e) = save_config_checked(state) {
                 return json!({"ok": false, "error": format!("config non écrite : {e}")});
             }
-            json!({"ok": true})
+            json!({"ok": true, "removed_servers": removed_servers})
         }
         "open_path" => {
             // « Ouvrir dans l'explorateur » (menu contextuel de l'explorateur).
@@ -2870,6 +2892,57 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                     "bootstrap CLI SSH lancé — vois le journal, l'état se recharge"
                 }
             })
+        }
+        "ssh_test" => {
+            let ip = req
+                .get("ip")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if ip.is_empty() {
+                return json!({"ok": false, "error": "ip requise"});
+            }
+            let Some(safe_ip) = probe::ssh_safe(&ip) else {
+                return json!({"ok": false, "error": "hôte SSH invalide"});
+            };
+            let host_cfg = match resolve_ssh_host_from_req(state, &req, safe_ip, false) {
+                Ok(c) => c,
+                Err(err_json) => return err_json,
+            };
+            ssh_test_host(state, &host_cfg)
+        }
+        "ssh_cli_control" => {
+            let ip = req
+                .get("ip")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if ip.is_empty() {
+                return json!({"ok": false, "error": "ip requise"});
+            }
+            let op = req
+                .get("op")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if op.is_empty() {
+                return json!({"ok": false, "error": "op requise (start | restart | stop | dedup)"});
+            }
+            let host_cfg = match resolve_ssh_host_from_req(state, &req, ip, false) {
+                Ok(c) => c,
+                Err(err_json) => return err_json,
+            };
+            ssh_cli_control(state, &host_cfg, &op)
+        }
+        "ssh_config_hosts" => {
+            let hosts: Vec<Value> = probe::read_local_ssh_config_hosts()
+                .iter()
+                .map(probe::LocalSshConfigHost::to_json)
+                .collect();
+            json!({"ok": true, "hosts": hosts})
         }
         "import_peer" => {
             let ip = req.get("ip").and_then(|x| x.as_str()).unwrap_or("");

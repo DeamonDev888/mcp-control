@@ -129,7 +129,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <div class="grphead" id="localHead"><button type="button" class="grp-toggle" data-act="group-toggle" data-key="local" aria-expanded="true" aria-controls="srvList" title="Serveurs MCP locaux &agrave; cette machine (loopback) — cliquer pour replier/d&eacute;plier"><span class="gchev" aria-hidden="true">&#9662;</span><span class="gname">Serveurs locaux</span><span class="gcount" id="localCount"></span></button></div>
       <div class="grpbody" id="srvList" role="list" aria-label="Serveurs locaux"></div>
     </div>
-    <div class="sec-label" id="remoteLabel" hidden>Machines distantes</div>
+    <div class="sec-label sec-label-row" id="remoteLabel" hidden><span>Machines distantes</span><button type="button" class="sec-act-btn" data-act="machines" title="Ajouter ou g&eacute;rer les machines SSH">+ SSH</button></div>
     <div id="remoteGroups"></div>
     <div class="sec-label">Machines &amp; pairs</div>
     <div id="peerList"></div>
@@ -187,7 +187,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           <div><label for="fPath">Chemin MCP</label><input id="fPath" value="/mcp"></div>
         </div>
         <div class="row">
-          <div><label for="fHttpHost">H&ocirc;te (optionnel)</label><input id="fHttpHost" placeholder="127.0.0.1 ou IP LAN/SSH"></div>
+          <div><label for="fHttpHost">H&ocirc;te (optionnel)</label><input id="fHttpHost" list="sshHostList" data-act="http-host-input" placeholder="127.0.0.1 ou IP LAN/SSH"><datalist id="sshHostList"></datalist></div>
           <div class="chk-field"><input id="fViaSsh" type="checkbox"><label for="fViaSsh">Passer par SSH (machine enregistr&eacute;e)</label></div>
           <div class="chk-field"><input id="fTls" type="checkbox"><label for="fTls">HTTPS (TLS)</label></div>
         </div>
@@ -272,6 +272,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     doit accepter ta cl&eacute; publique. L'app inspecte l'OS et l'architecture distants, peut installer et
     d&eacute;marrer automatiquement le CLI officiel <b>mcp-control</b> (empreinte SHA-256 v&eacute;rifi&eacute;e),
     liste les ports en &eacute;coute, y sonde les serveurs MCP et permet de piloter leurs outils &agrave; distance.</div>
+    <div id="machineEditBanner" class="machine-edit-banner" hidden><span id="machineEditTxt"></span><button type="button" data-act="ssh-edit-cancel">Annuler la modification</button></div>
     <div class="machine-form">
       <label for="mIp" class="sr-only">IP ou h&ocirc;te SSH</label>
       <input id="mIp" placeholder="IP ou h&ocirc;te (ex. 192.168.1.42)">
@@ -280,17 +281,23 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <label for="mPort" class="sr-only">Port SSH</label>
       <input id="mPort" type="number" min="1" max="65535" placeholder="Port (22)">
       <label for="mKey" class="sr-only">Cl&eacute; priv&eacute;e SSH (optionnel)</label>
-      <input id="mKey" placeholder="Cl&eacute; SSH optionnelle (ex. ~/.ssh/id_ed25519)">
+      <input id="mKey" placeholder="Cl&eacute; SSH (ex. ~/.ssh/id_ed25519)">
+      <button type="button" data-act="ssh-test" title="Tester la connexion SSH et mesurer la latence sans rien installer"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M22 12h-4l-3 8L9 4l-3 8H2'/></svg> Tester SSH</button>
       <button type="button" class="primary" data-act="ssh-discover"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7'/><path d='M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'/></svg> SSH &amp; d&eacute;couvrir</button>
-      <button type="button" data-act="ssh-save"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M5 3.5h11L20.5 8v11a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z'/><path d='M8 3.5V8h7V3.5M7.5 20.5v-6h9v6'/></svg> Enregistrer</button>
+      <button type="button" id="mSaveBtn" data-act="ssh-save"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M5 3.5h11L20.5 8v11a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z'/><path d='M8 3.5V8h7V3.5M7.5 20.5v-6h9v6'/></svg> Enregistrer</button>
     </div>
     <div class="machine-opts">
       <input id="mAutoCli" type="checkbox" checked>
       <label for="mAutoCli">Auto-installer et d&eacute;marrer le CLI <b>mcp-control</b> si absent (v&eacute;rifi&eacute; SHA-256)</label>
     </div>
+    <div class="machine-toolbar">
+      <button type="button" data-act="ssh-import-config"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 4v11.5m0 0L7.5 11M12 15.5l4.5-4.5'/><path d='M4 16.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-2.5'/></svg> Importer ~/.ssh/config</button>
+      <button type="button" id="mDiscoverAllBtn" data-act="ssh-discover-all"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M21 12a9 9 0 1 1-2.6-6.4L21 8'/><path d='M21 3v5h-5'/></svg> Tout re-sonder</button>
+      <button type="button" data-act="peers-scan"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx='12' cy='12' r='8.5'/><path d='M3.5 12h17M12 3.5c2.4 2.4 3.8 5.3 3.8 8.5s-1.4 6.1-3.8 8.5c-2.4-2.4-3.8-5.3-3.8-8.5s1.4-6.1 3.8-8.5Z'/></svg> Pairs LAN</button>
+    </div>
     <div id="machineMsg" class="machine-msg" aria-live="polite"></div>
+    <div id="sshConfigPicker" class="ssh-picker" hidden></div>
     <div id="machineList"></div>
-    <div class="stack"><button type="button" data-act="peers-scan"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M21 12a9 9 0 1 1-2.6-6.4L21 8'/><path d='M21 3v5h-5'/></svg> D&eacute;tecter les moteurs MCP Control sur le LAN</button></div>
   </div>
 </dialog>
 
@@ -2894,5 +2901,30 @@ mod tests {
                 "APP_JS doit enregistrer l'action `{act}`"
             );
         }
+    }
+
+    #[test]
+    fn toutes_constantes_swarm_referencees_sont_declarees() {
+        let mut declared = std::collections::HashSet::new();
+        for line in SWARM_JS.lines() {
+            let t = line.trim_start();
+            if let Some(rest) = t.strip_prefix("const ") {
+                if let Some(name) = rest.split(['=', ' ', ';']).next() {
+                    if name.starts_with("SWARM_") {
+                        declared.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        for token in SWARM_JS.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if token.starts_with("SWARM_") {
+                assert!(
+                    declared.contains(token),
+                    "constante {token} utilisée dans swarm.js sans déclaration `const {token}`"
+                );
+            }
+        }
+        assert!(declared.contains("SWARM_HERMES_MODELS"));
+        assert!(APP_JS.contains("'swarm-new-inst'"));
     }
 }

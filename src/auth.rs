@@ -43,7 +43,7 @@ pub use registry::{
 /// les sept actions d'appairage et de registre du lot M1.
 /// Lot M4 : `server_pair` (appairage sortant de MCP Control avec un serveur
 /// LiteMCP verrouillé, point 5).
-pub const ADMIN_ACTIONS: [&str; 60] = [
+pub const ADMIN_ACTIONS: [&str; 64] = [
     "pair_list",
     "pair_approve",
     "pair_reject",
@@ -61,6 +61,9 @@ pub const ADMIN_ACTIONS: [&str; 60] = [
     "install_update",
     "call_tool",
     "ssh_bootstrap",
+    "ssh_test",
+    "ssh_cli_control",
+    "ssh_config_hosts",
     "open_path",
     "stop_server_force",
     "set_settings",
@@ -77,6 +80,7 @@ pub const ADMIN_ACTIONS: [&str; 60] = [
     "import_peer",
     "set_favorite",
     "swarm_overview",
+    "swarm_refresh_antigravity",
     "swarm_create_agent",
     "swarm_delete_agent",
     "swarm_get_configs",
