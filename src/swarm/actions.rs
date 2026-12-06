@@ -3326,6 +3326,282 @@ mod tests {
         assert_eq!(item.version, "0.7.2");
         assert!(item.desc.contains("AutoClaw"));
     }
+
+    type RecordedRpcCalls = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+    /// Lance un serveur MCP HTTP minimal sur `127.0.0.1:0` enregistrant chaque `tools/call`
+    /// `(nom_outil, arguments)` pour tester les contrats RPC sans processus externe.
+    fn spawn_mock_swarm_mcp(
+        expected_calls: usize,
+    ) -> (u16, RecordedRpcCalls, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock MCP");
+        listener
+            .set_nonblocking(true)
+            .expect("mode non bloquant mock MCP");
+        let port = listener.local_addr().expect("local_addr mock MCP").port();
+        let calls: RecordedRpcCalls = Arc::new(Mutex::new(Vec::new()));
+        let calls_srv = Arc::clone(&calls);
+
+        let handle = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut handled_calls = 0usize;
+            while handled_calls < expected_calls && Instant::now() < deadline {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            let head = String::from_utf8_lossy(&raw[..pos]);
+                            for line in head.lines() {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        content_len = v.trim().parse().unwrap_or(0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end {
+                        if raw.len() >= end + content_len {
+                            break;
+                        }
+                    }
+                }
+                let body_bytes = header_end.map(|e| &raw[e..]).unwrap_or(&[]);
+                let req_json: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+                let id = req_json.get("id").cloned().unwrap_or(json!(1));
+                let method = req_json.get("method").and_then(Value::as_str).unwrap_or("");
+
+                let (status, extra_hdr, resp_body) = if method == "initialize" {
+                    (
+                        "200 OK",
+                        "Mcp-Session-Id: mock-session\r\n",
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "protocolVersion": "2025-03-26",
+                                "capabilities": { "tools": {} },
+                                "serverInfo": { "name": "swarm-control", "version": "0.7.2" }
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else if method == "notifications/initialized" {
+                    ("202 Accepted", "", String::new())
+                } else if method == "tools/call" {
+                    handled_calls += 1;
+                    let name = req_json
+                        .pointer("/params/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let args = req_json
+                        .pointer("/params/arguments")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    calls_srv.lock().unwrap().push((name, args));
+                    (
+                        "200 OK",
+                        "",
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{ "type": "text", "text": "{\"ok\":true}" }]
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        "",
+                        json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string(),
+                    )
+                };
+
+                let http = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(http.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (port, calls, handle)
+    }
+
+    fn register_mock_swarm_instance(state: &AppState, id: &str, port: u16) {
+        let mut inst = mk_server(
+            id,
+            "Swarm Control 0.7.2",
+            Transport::Http {
+                host: Some("127.0.0.1".into()),
+                port,
+                path: "/mcp".into(),
+                tls: false,
+                headers: Vec::new(),
+            },
+        );
+        inst.version = Some("0.7.2".into());
+        for t in [
+            tools::CREATE_AGENT,
+            tools::DELETE_AGENT,
+            tools::LIST_AGENTS,
+            tools::RUN_AGENT,
+            tools::AGENT_RESIDENT,
+            tools::AGENT_CONFIG,
+            tools::RUN_CONTROL,
+            tools::AUTOCLAW_PROFILE,
+        ] {
+            inst.tools.push(ToolInfo {
+                name: t.into(),
+                desc: String::new(),
+                input_schema: None,
+            });
+        }
+        lockv(&state.servers).push(inst);
+    }
+
+    #[test]
+    fn anti_regression_swarm_create_agent_propage_config_aux_appels_post_creation() {
+        let state = test_state();
+        // 1) AutoClaw : create_agent + skill.md + autoclawMode = 3 appels
+        // 2) Antigravity + résident différé : create_agent + agy_env + resident start = 3 appels
+        let (port, calls, handle) = spawn_mock_swarm_mcp(6);
+        register_mock_swarm_instance(&state, "inst-mock-create", port);
+
+        let r1 = handle_swarm_action(
+            &state,
+            "swarm_create_agent",
+            &json!({
+                "instance_id": "inst-mock-create",
+                "name": "bot-ac",
+                "prompt": "Tu es un agent AutoClaw.",
+                "runner": "autoclaw",
+                "config": "/srv/swarm-ws",
+                "skill": "# Skill test",
+                "autoclawMode": "headless",
+            }),
+        )
+        .expect("swarm_create_agent gérée");
+        assert_eq!(r1["ok"], true, "{r1}");
+
+        let r2 = handle_swarm_action(
+            &state,
+            "swarm_create_agent",
+            &json!({
+                "instance_id": "inst-mock-create",
+                "name": "bot-agy",
+                "prompt": "Tu es un agent Antigravity.",
+                "runner": "antigravity",
+                "config": "/srv/swarm-ws",
+                "agyEffort": "high",
+                "resident": true,
+            }),
+        )
+        .expect("swarm_create_agent gérée");
+        assert_eq!(r2["ok"], true, "{r2}");
+
+        handle.join().expect("serveur mock terminé");
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded.len(), 6, "appels enregistrés: {recorded:?}");
+        for (tool, args) in recorded.iter() {
+            assert_eq!(
+                args.get("config").and_then(Value::as_str),
+                Some("/srv/swarm-ws"),
+                "config non propagée sur {tool}: {args}"
+            );
+        }
+        assert_eq!(recorded[0].0, tools::CREATE_AGENT);
+        assert_eq!(recorded[1].0, tools::AGENT_CONFIG);
+        assert_eq!(recorded[1].1["file"], "skill.md");
+        assert_eq!(recorded[2].0, tools::AGENT_CONFIG);
+        assert_eq!(recorded[2].1["mode"], "headless");
+        assert_eq!(recorded[3].0, tools::CREATE_AGENT);
+        assert_eq!(recorded[4].0, tools::AGENT_CONFIG);
+        assert_eq!(recorded[4].1["env"]["AGY_EFFORT"], "high");
+        assert_eq!(recorded[5].0, tools::AGENT_RESIDENT);
+        assert_eq!(recorded[5].1["action"], "start");
+    }
+
+    #[test]
+    fn anti_regression_swarm_autoclaw_toutes_ops_config_et_force_false() {
+        let state = test_state();
+        let ops = [
+            "list", "inspect", "launch", "stop", "adopt", "purge", "models", "doctor",
+        ];
+        let (port, calls, handle) = spawn_mock_swarm_mcp(ops.len());
+        register_mock_swarm_instance(&state, "inst-mock-ac", port);
+
+        // Opérations invalides refusées avant tout appel RPC.
+        for bad in ["nuke", "delete", "restart"] {
+            let res = handle_swarm_action(
+                &state,
+                "swarm_autoclaw",
+                &json!({"instance_id": "inst-mock-ac", "op": bad}),
+            )
+            .expect("swarm_autoclaw gérée");
+            assert_eq!(res["ok"], false, "{bad}: {res}");
+        }
+        assert!(calls.lock().unwrap().is_empty());
+
+        for op in ops {
+            let res = handle_swarm_action(
+                &state,
+                "swarm_autoclaw",
+                &json!({
+                    "instance_id": "inst-mock-ac",
+                    "op": op,
+                    "profile": "compte1",
+                    "config": "/srv/swarm-ws",
+                    "force": false,
+                }),
+            )
+            .expect("swarm_autoclaw gérée");
+            assert_eq!(res["ok"], true, "op={op}: {res}");
+        }
+
+        handle.join().expect("serveur mock terminé");
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded.len(), ops.len());
+        for (idx, op) in ops.iter().enumerate() {
+            let (tool, args) = &recorded[idx];
+            assert_eq!(tool, tools::AUTOCLAW_PROFILE);
+            assert_eq!(args["action"], *op);
+            assert_eq!(args["profile"], "compte1");
+            assert_eq!(args["config"], "/srv/swarm-ws");
+            assert_eq!(
+                args.get("force").and_then(Value::as_bool),
+                Some(false),
+                "force=false doit être préservé sur op={op}: {args}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

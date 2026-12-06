@@ -6967,3 +6967,34 @@ fn ssh_actions_config_test_cli_control_et_forget_remove_servers() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn anti_regression_parse_github_release_swarm_control_v072() {
+    let valid_sha = "a".repeat(64);
+    let payload = json!({
+        "tag_name": "v0.7.2",
+        "assets": [
+            {
+                "name": "swarm-control.exe",
+                "browser_download_url": "https://github.com/DeamonDev888/swarm-control/releases/download/v0.7.2/swarm-control.exe",
+                "digest": format!("sha256:{valid_sha}")
+            },
+            {
+                "name": "swarm-control-x86_64-unknown-linux-musl",
+                "browser_download_url": "https://github.com/DeamonDev888/swarm-control/releases/download/v0.7.2/swarm-control-x86_64-unknown-linux-musl",
+                "digest": "sha256:invalide-trop-court"
+            }
+        ]
+    });
+    let (tag, assets) = store::parse_github_release_json(&payload).expect("release v0.7.2 parsée");
+    assert_eq!(tag, "v0.7.2");
+    assert_eq!(assets.len(), 2);
+    assert_eq!(assets[0].name, "swarm-control.exe");
+    assert_eq!(assets[0].sha256.as_deref(), Some(valid_sha.as_str()));
+    assert!(
+        assets[1].sha256.is_none(),
+        "un digest SHA-256 mal formé doit être ignoré"
+    );
+
+    assert!(store::parse_github_release_json(&json!({"tag_name": ""})).is_none());
+}
