@@ -1,3 +1,9 @@
+## [0.8.36] — 2026-12-06
+
+### Essaim Swarm & Boutique — Alignement complet sur `swarm-control` 0.7.2
+- **Actions `swarm_autoclaw` et `swarm_create_agent` (`src/swarm/actions.rs`)** : validation explicite des `8` actions de `autoclaw_profile` (`list | inspect | launch | stop | adopt | purge | models | doctor`, en plus de `meta`), transmission de `config` vers `autoclaw_profile` et vers les `4` appels post-création (`skill.md`, variables `AGY_*`, `autoclawMode` et démarrage `agent_resident` différé), conservation d'un `force: false` explicite et invalidation du cache local sur `adopt`.
+- **Catalogue Boutique (`src/manage/store.rs`)** : mise à jour de l'entrée `swarm-control` de `0.4.1` vers `0.7.2` avec mention d'`AutoClaw` dans la description.
+
 ## [0.8.35] — 2026-12-05
 
 ### Machines SSH — Gestion complète, diagnostics et anti-doublon
