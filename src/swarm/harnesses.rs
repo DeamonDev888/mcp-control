@@ -50,9 +50,34 @@ pub fn attach_update_info(harness: &str, mut val: Value) -> Value {
 }
 
 #[cfg(not(test))]
+const HERMES_CLI_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HermesCliInfo {
+    pub version: Option<String>,
+    pub channel: Option<String>,
+    pub commit: Option<String>,
+    pub install_method: Option<String>,
+    pub python_version: Option<String>,
+    pub cli_up_to_date: Option<bool>,
+}
+
+#[cfg(not(test))]
 fn hermes_cache() -> &'static Mutex<Option<(Instant, Value)>> {
     static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(test))]
+fn hermes_cli_cache() -> &'static Mutex<Option<(Instant, HermesCliInfo)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, HermesCliInfo)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(test))]
+fn hermes_probing_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &FLAG
 }
 
 #[cfg(not(test))]
@@ -66,6 +91,9 @@ pub fn invalidate_cache(harness: &str) {
     {
         if harness == "all" || harness == "hermes" {
             if let Ok(mut c) = hermes_cache().lock() {
+                *c = None;
+            }
+            if let Ok(mut c) = hermes_cli_cache().lock() {
                 *c = None;
             }
         }
@@ -93,30 +121,52 @@ pub fn probe_hermes_meta() -> Value {
         json!({
             "installed": true,
             "version": "0.9.1",
-            "binary": "C:\\Users\\u\\.local\\bin\\hermes.exe",
-            "profilesRoot": "C:\\Users\\u\\.hermes",
+            "version_live": true,
+            "probing": false,
+            "channel": "stable",
+            "commit": "a6d60eda2aa6",
+            "install_method": "git",
+            "binary": "C:\\Users\\u\\AppData\\Local\\hermes\\bin\\hermes.exe",
+            "profilesRoot": "C:\\Users\\u\\AppData\\Local\\hermes",
+            "active_profile": "veille",
+            "active_provider": "zai",
+            "auth_providers": [
+                {"name": "zai", "auth_types": ["api_key"], "pool_count": 2, "active_count": 2},
+                {"name": "openrouter", "auth_types": ["api_key"], "pool_count": 1, "active_count": 1}
+            ],
+            "shared_env_keys": ["ZAI_API_KEY", "OPENROUTER_API_KEY"],
             "count": 2,
             "profiles": [
                 {
                     "name": "default",
                     "is_default": true,
-                    "path": "C:\\Users\\u\\.hermes",
+                    "is_active": false,
+                    "delete_incomplete": false,
+                    "path": "C:\\Users\\u\\AppData\\Local\\hermes",
                     "provider": "zai",
                     "model": "glm-5.4",
                     "base_url": "https://api.z.ai/api/paas/v4",
+                    "mcp_count": 1,
+                    "skills_count": 4,
+                    "has_credentials": true,
                     "env_keys": ["ZAI_API_KEY", "OPENROUTER_API_KEY"]
                 },
                 {
                     "name": "veille",
                     "is_default": false,
-                    "path": "C:\\Users\\u\\.hermes\\profiles\\veille",
+                    "is_active": true,
+                    "delete_incomplete": false,
+                    "path": "C:\\Users\\u\\AppData\\Local\\hermes\\profiles\\veille",
                     "provider": "openrouter",
                     "model": "deepseek-chat",
                     "base_url": "",
+                    "mcp_count": 0,
+                    "skills_count": 2,
+                    "has_credentials": true,
                     "env_keys": ["OPENROUTER_API_KEY"]
                 }
             ],
-            "update_cmd": "hermes update",
+            "update_cmd": "hermes update --yes",
         }),
     )
 }
@@ -186,17 +236,9 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Implémentation réelle (lecture seule disque + CLI version + check MAJ)
+// Parseurs purs (partagés prod + tests)
 // ---------------------------------------------------------------------------
 
-#[cfg(not(test))]
-fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-}
-
-#[cfg(not(test))]
 fn extract_semver(text: &str) -> Option<String> {
     for tok in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
         let t = tok.trim_start_matches('v');
@@ -216,40 +258,241 @@ fn extract_semver(text: &str) -> Option<String> {
     None
 }
 
+/// Parse la sortie réelle de `hermes --version` :
+/// ```text
+/// Hermes Agent v0.23.6 (2026.9.24) · stable · local a6d60eda2aa6
+/// Install directory: C:\Users\...\hermes\hermes-agent
+/// Install method: git
+/// Python: 3.14.9
+/// OpenAI SDK: 2.54.0
+/// Up to date
+/// ```
+pub(crate) fn parse_hermes_version_output(text: &str) -> HermesCliInfo {
+    let mut info = HermesCliInfo::default();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if info.version.is_none()
+            && (trimmed.starts_with("Hermes Agent") || trimmed.starts_with("hermes"))
+        {
+            // Extrait la version principale (avant la date entre parenthèses).
+            let head = trimmed.split('(').next().unwrap_or(trimmed);
+            info.version = extract_semver(head).or_else(|| extract_semver(trimmed));
+            // Segments séparés par `·` : ex. `Hermes Agent v0.23.6 (2026.9.24) · stable · local a6d60eda2aa6`
+            let segs: Vec<&str> = trimmed.split('\u{00b7}').map(str::trim).collect();
+            for seg in segs.iter().skip(1) {
+                let low = seg.to_ascii_lowercase();
+                if let Some(rest) = low.strip_prefix("local ") {
+                    let sha = rest.trim();
+                    if !sha.is_empty() {
+                        info.commit = Some(sha.to_string());
+                    }
+                } else if info.channel.is_none()
+                    && !seg.is_empty()
+                    && !seg.contains(' ')
+                    && seg
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    info.channel = Some(seg.to_string());
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("Install method:") {
+            let v = rest.trim();
+            if !v.is_empty() {
+                info.install_method = Some(v.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("Python:") {
+            let v = rest.trim();
+            if !v.is_empty() {
+                info.python_version = Some(v.to_string());
+            }
+        } else if trimmed.eq_ignore_ascii_case("up to date") {
+            info.cli_up_to_date = Some(true);
+        } else if trimmed.to_ascii_lowercase().contains("update available") {
+            info.cli_up_to_date = Some(false);
+        }
+    }
+    if info.version.is_none() {
+        info.version = extract_semver(text);
+    }
+    info
+}
+
+/// Parse la sortie de `hermes update --check` :
+/// ```text
+/// → Update channel: stable
+/// ✓ Up to date with the latest release (stable v0.23.6 (a6d60eda2aa6)).
+/// ```
+pub(crate) fn parse_hermes_update_check(
+    text: &str,
+    current_version: Option<&str>,
+) -> (Option<String>, Option<bool>, Option<String>) {
+    let mut channel: Option<String> = None;
+    let mut latest: Option<String> = None;
+    let mut up_to_date: Option<bool> = None;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let low = trimmed.to_ascii_lowercase();
+        if let Some(idx) = low.find("update channel:") {
+            let ch = trimmed[idx + "update channel:".len()..].trim();
+            if !ch.is_empty() {
+                channel = Some(ch.to_string());
+            }
+        }
+        if low.contains("up to date") {
+            up_to_date = Some(true);
+            if let Some(v) = extract_semver(trimmed) {
+                latest = Some(v);
+            }
+        } else if low.contains("update available")
+            || low.contains("behind")
+            || low.contains("new release")
+            || low.contains("latest:")
+        {
+            up_to_date = Some(false);
+            if let Some(v) = extract_semver(trimmed) {
+                latest = Some(v);
+            }
+        }
+    }
+
+    if latest.is_none() && up_to_date == Some(true) {
+        latest = current_version.map(String::from);
+    }
+
+    let note = match (channel.as_deref(), up_to_date) {
+        (Some(ch), Some(true)) => Some(format!(
+            "Canal {ch} \u{00b7} v\u{00e9}rifi\u{00e9} via hermes update --check"
+        )),
+        (Some(ch), Some(false)) => Some(format!(
+            "Canal {ch} \u{00b7} mise \u{00e0} jour disponible (hermes update --check)"
+        )),
+        (Some(ch), None) => Some(format!("Canal {ch} (hermes update --check)")),
+        (None, Some(_)) => Some("V\u{00e9}rifi\u{00e9} via hermes update --check".to_string()),
+        (None, None) => None,
+    };
+
+    (latest, up_to_date, note)
+}
+
+// ---------------------------------------------------------------------------
+// Implémentation réelle (lecture seule disque + CLI version + check MAJ)
+// ---------------------------------------------------------------------------
+
 #[cfg(not(test))]
-fn run_version_cmd(bin: &Path, args: &[&str]) -> Option<String> {
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+#[cfg(not(test))]
+fn local_app_data_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| user_home_dir().map(|h| h.join("AppData").join("Local")))
+}
+
+/// Résout `HERMES_HOME` à l'identique du CLI officiel `hermes` :
+/// `HERMES_HOME` env → `%LOCALAPPDATA%\hermes` sous Windows (repli `~/.hermes`) → `~/.hermes` ailleurs.
+#[cfg(not(test))]
+fn hermes_home_dir() -> PathBuf {
+    if let Some(v) = std::env::var_os("HERMES_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(v);
+    }
+    if cfg!(windows) {
+        if let Some(local) = local_app_data_dir() {
+            let native = local.join("hermes");
+            if native.is_dir() {
+                return native;
+            }
+            if let Some(h) = user_home_dir() {
+                let dot = h.join(".hermes");
+                if dot.is_dir() {
+                    return dot;
+                }
+            }
+            return native;
+        }
+    }
+    user_home_dir()
+        .map(|h| h.join(".hermes"))
+        .unwrap_or_default()
+}
+
+#[cfg(not(test))]
+fn run_cmd_capture(
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+    extra_env: &[(&str, &std::ffi::OsStr)],
+) -> Option<String> {
+    use std::io::Read;
     let mut cmd = std::process::Command::new(bin);
     crate::probe::probe_hidden_cmd(&mut cmd);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
     let mut child = cmd.spawn().ok()?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let read_all = |pipe: Option<std::process::ChildStdout>| {
+        let mut s = String::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    };
+    let read_err = |pipe: Option<std::process::ChildStderr>| {
+        let mut s = String::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    };
+    let out_handle = std::thread::spawn(move || read_all(out_pipe));
+    let err_handle = std::thread::spawn(move || read_err(err_pipe));
+    let deadline = Instant::now() + timeout;
+    let exited = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => break true,
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return None;
+                    break false;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                break false;
             }
         }
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    if !exited {
+        return None;
     }
-    let out = child.wait_with_output().ok()?;
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    Some(format!("{stdout}\n{stderr}"))
+}
+
+#[cfg(not(test))]
+fn run_version_cmd(bin: &Path, args: &[&str]) -> Option<String> {
+    let combined = run_cmd_capture(bin, args, Duration::from_secs(5), &[])?;
     extract_semver(&combined)
 }
 
@@ -306,13 +549,34 @@ fn find_hermes_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    // Emplacements natifs de l'installeur officiel NousResearch/hermes-agent (prioritaires sur PATH
+    // pour éviter les wrappers `.cmd` obsolètes comme overmind/hermes/bin/hermes.cmd).
+    if cfg!(windows) {
+        if let Some(local) = local_app_data_dir() {
+            for rel in [
+                "hermes/bin/hermes.exe",
+                "hermes/hermes-agent/.venv/Scripts/hermes.exe",
+                "hermes/hermes-agent/.hermes/bin/hermes.exe",
+            ] {
+                let p = local.join(rel);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
     if let Some(h) = user_home_dir() {
-        for rel in [
-            ".local/bin/hermes.exe",
-            ".local/bin/hermes",
-            ".hermes/venv/Scripts/hermes.exe",
-            ".hermes/venv/bin/hermes",
-        ] {
+        let candidates: &[&str] = if cfg!(windows) {
+            &[".local/bin/hermes.exe", ".hermes/venv/Scripts/hermes.exe"]
+        } else {
+            &[
+                ".local/bin/hermes",
+                ".hermes/bin/hermes",
+                ".hermes/hermes-agent/venv/bin/hermes",
+                ".hermes/venv/bin/hermes",
+            ]
+        };
+        for rel in candidates {
             let p = h.join(rel);
             if p.is_file() {
                 return Some(p);
@@ -320,7 +584,9 @@ fn find_hermes_binary() -> Option<PathBuf> {
         }
     }
     if cfg!(windows) {
-        find_on_path(&["hermes.exe", "hermes.cmd", "hermes.bat", "hermes"])
+        // Préfère toujours un vrai `hermes.exe` sur le PATH avant tout wrapper `.cmd`/`.bat`.
+        find_on_path(&["hermes.exe"])
+            .or_else(|| find_on_path(&["hermes.cmd", "hermes.bat", "hermes"]))
     } else {
         find_on_path(&["hermes"])
     }
@@ -377,14 +643,16 @@ fn read_env_key_names(path: &Path) -> Vec<String> {
 }
 
 #[cfg(not(test))]
-fn parse_hermes_yaml_model(path: &Path) -> (String, String, String) {
+fn parse_hermes_yaml_meta(path: &Path) -> (String, String, String, usize) {
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return (String::new(), String::new(), String::new());
+        return (String::new(), String::new(), String::new(), 0);
     };
-    let mut in_model = false;
+    let mut section = "";
     let mut provider = String::new();
     let mut model = String::new();
     let mut base_url = String::new();
+    let mut mcp_count: usize = 0;
+    let mut mcp_indent: Option<usize> = None;
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -392,10 +660,17 @@ fn parse_hermes_yaml_model(path: &Path) -> (String, String, String) {
         }
         let indent = line.len() - line.trim_start().len();
         if indent == 0 {
-            in_model = trimmed == "model:";
+            section = if trimmed == "model:" {
+                "model"
+            } else if trimmed == "mcp_servers:" {
+                mcp_indent = None;
+                "mcp_servers"
+            } else {
+                ""
+            };
             continue;
         }
-        if in_model {
+        if section == "model" {
             if let Some((k, v)) = trimmed.split_once(':') {
                 let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
                 match k.trim() {
@@ -405,9 +680,190 @@ fn parse_hermes_yaml_model(path: &Path) -> (String, String, String) {
                     _ => {}
                 }
             }
+        } else if section == "mcp_servers" {
+            let expected = *mcp_indent.get_or_insert(indent);
+            if indent == expected && trimmed.ends_with(':') {
+                mcp_count += 1;
+            }
         }
     }
-    (provider, model, base_url)
+    (provider, model, base_url, mcp_count)
+}
+
+#[cfg(not(test))]
+fn count_hermes_skills(skills_dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(skills_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let s = name.to_string_lossy();
+            if s.starts_with('.') {
+                return false;
+            }
+            e.file_type()
+                .ok()
+                .is_some_and(|t| t.is_dir() || t.is_file())
+        })
+        .count()
+}
+
+/// Lit uniquement les métadonnées publiques d'un `auth.json` Hermes (zéro secret).
+#[cfg(not(test))]
+fn read_hermes_auth_into(
+    dir: &Path,
+    active_provider: &mut Option<String>,
+    by_provider: &mut std::collections::BTreeMap<String, (Vec<String>, usize, usize)>,
+) -> bool {
+    let Ok(raw) = std::fs::read_to_string(dir.join("auth.json")) else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let mut found_any = false;
+    if let Some(ap) = doc.get("active_provider").and_then(Value::as_str) {
+        let t = ap.trim();
+        if !t.is_empty() {
+            *active_provider = Some(t.to_string());
+        }
+    }
+    if let Some(provs) = doc.get("providers").and_then(Value::as_object) {
+        for (name, val) in provs {
+            found_any = true;
+            let entry = by_provider.entry(name.clone()).or_default();
+            if let Some(atype) = val
+                .get("auth_type")
+                .or_else(|| val.get("mode"))
+                .and_then(Value::as_str)
+            {
+                let t = atype.trim();
+                if !t.is_empty() && !entry.0.iter().any(|x| x == t) {
+                    entry.0.push(t.to_string());
+                }
+            }
+        }
+    }
+    if let Some(pools) = doc.get("credential_pool").and_then(Value::as_object) {
+        for (name, arr) in pools {
+            let Some(items) = arr.as_array() else {
+                continue;
+            };
+            if items.is_empty() {
+                continue;
+            }
+            found_any = true;
+            let entry = by_provider.entry(name.clone()).or_default();
+            entry.1 = items.len();
+            entry.2 = items
+                .iter()
+                .filter(|item| {
+                    item.get("status")
+                        .and_then(Value::as_str)
+                        .is_none_or(|s| s.eq_ignore_ascii_case("active"))
+                })
+                .count();
+            for item in items {
+                if let Some(atype) = item.get("auth_type").and_then(Value::as_str) {
+                    let t = atype.trim();
+                    if !t.is_empty() && !entry.0.iter().any(|x| x == t) {
+                        entry.0.push(t.to_string());
+                    }
+                }
+            }
+        }
+    }
+    found_any
+}
+
+/// Lecture rapide (<50 ms) de la version Hermes sur disque (install-stamp.json ou git tag)
+/// pendant que la sonde CLI `hermes --version` tourne en arrière-plan.
+#[cfg(not(test))]
+fn fast_hermes_version_from_disk(root: &Path) -> HermesCliInfo {
+    let mut info = HermesCliInfo::default();
+    let repo = root.join("hermes-agent");
+    // 1. Paquet / Docker / Nix / Desktop : install-stamp.json
+    if let Ok(raw) = std::fs::read_to_string(repo.join("install-stamp.json")) {
+        if let Ok(doc) = serde_json::from_str::<Value>(&raw) {
+            if let Some(v) = doc
+                .get("base_version")
+                .or_else(|| doc.get("version"))
+                .and_then(Value::as_str)
+                .and_then(extract_semver)
+            {
+                info.version = Some(v);
+            }
+            if let Some(c) = doc.get("commit").and_then(Value::as_str) {
+                let s = c.trim();
+                if !s.is_empty() {
+                    info.commit = Some(s.chars().take(12).collect());
+                }
+            }
+            if info.version.is_some() {
+                return info;
+            }
+        }
+    }
+    // 2. Installation git officielle : `git -C <root>/hermes-agent describe --tags --abbrev=0`
+    if repo.join(".git").exists() {
+        let git_bin = Path::new("git");
+        let repo_str = repo.to_string_lossy().into_owned();
+        if let Some(out) = run_cmd_capture(
+            git_bin,
+            &["-C", &repo_str, "describe", "--tags", "--abbrev=0"],
+            Duration::from_secs(2),
+            &[],
+        ) {
+            if let Some(v) = extract_semver(&out) {
+                info.version = Some(v);
+                info.install_method = Some("git".to_string());
+            }
+        }
+        if let Some(sha_out) = run_cmd_capture(
+            git_bin,
+            &["-C", &repo_str, "rev-parse", "--short=12", "HEAD"],
+            Duration::from_secs(2),
+            &[],
+        ) {
+            let sha = sha_out.lines().next().unwrap_or("").trim();
+            if !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                info.commit = Some(sha.to_string());
+            }
+        }
+    }
+    info
+}
+
+#[cfg(not(test))]
+fn spawn_hermes_cli_probe(bin: PathBuf, root: PathBuf) {
+    use std::sync::atomic::Ordering;
+    if hermes_probing_flag()
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let env = [
+            ("HERMES_HOME", root.as_os_str()),
+            ("PYTHONIOENCODING", std::ffi::OsStr::new("utf-8")),
+        ];
+        if let Some(out) = run_cmd_capture(&bin, &["--version"], Duration::from_secs(20), &env) {
+            let parsed = parse_hermes_version_output(&out);
+            if parsed.version.is_some() {
+                if let Ok(mut cache) = hermes_cli_cache().lock() {
+                    *cache = Some((Instant::now(), parsed));
+                }
+                // Invalide le cache global pour que le prochain poll récupère la version CLI live.
+                if let Ok(mut mc) = hermes_cache().lock() {
+                    *mc = None;
+                }
+            }
+        }
+        hermes_probing_flag().store(false, Ordering::SeqCst);
+    });
 }
 
 #[cfg(not(test))]
@@ -421,25 +877,77 @@ pub fn probe_hermes_meta() -> Value {
     }
     let bin = find_hermes_binary();
     let installed = bin.as_deref().is_some_and(|b| b.is_file());
-    let version = bin
-        .as_deref()
-        .and_then(|b| run_version_cmd(b, &["--version"]));
-    let root = user_home_dir()
-        .map(|h| h.join(".hermes"))
-        .unwrap_or_default();
+    let root = hermes_home_dir();
+
+    // Version CLI en cache (5 min) ou lecture rapide disque + sonde CLI en arrière-plan.
+    let (cli_info, version_live) = {
+        let cached = hermes_cli_cache()
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .filter(|(ts, _)| ts.elapsed() < HERMES_CLI_CACHE_TTL);
+        if let Some((_, info)) = cached {
+            (info, true)
+        } else {
+            if let Some(ref b) = bin {
+                spawn_hermes_cli_probe(b.clone(), root.clone());
+            }
+            (fast_hermes_version_from_disk(&root), false)
+        }
+    };
+    let probing = !version_live
+        && installed
+        && hermes_probing_flag().load(std::sync::atomic::Ordering::SeqCst);
+
+    let active_profile = std::fs::read_to_string(root.join("active_profile"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut active_provider: Option<String> = None;
+    let mut shared_auth_map: std::collections::BTreeMap<String, (Vec<String>, usize, usize)> =
+        std::collections::BTreeMap::new();
+    let shared_has_auth = read_hermes_auth_into(&root, &mut active_provider, &mut shared_auth_map);
+    let shared_env_keys = read_env_key_names(&root.join(".env"));
+    let shared_has_creds = shared_has_auth || !shared_env_keys.is_empty();
+
+    let auth_providers: Vec<Value> = shared_auth_map
+        .iter()
+        .map(|(name, (types, pool_count, active_count))| {
+            json!({
+                "name": name,
+                "auth_types": types,
+                "pool_count": pool_count,
+                "active_count": active_count,
+            })
+        })
+        .collect();
+
+    let deleted_dir = root.join("profiles").join(".deleted");
     let mut profiles = Vec::new();
     if root.is_dir() {
-        let (provider, model, base_url) = parse_hermes_yaml_model(&root.join("config.yaml"));
-        let env_keys = read_env_key_names(&root.join(".env"));
-        if !provider.is_empty() || !model.is_empty() || !env_keys.is_empty() {
+        let (provider, model, base_url, mcp_count) =
+            parse_hermes_yaml_meta(&root.join("config.yaml"));
+        let skills_count = count_hermes_skills(&root.join("skills"));
+        let is_active = active_profile.as_deref().is_none_or(|p| p == "default");
+        if !provider.is_empty()
+            || !model.is_empty()
+            || !shared_env_keys.is_empty()
+            || shared_has_auth
+        {
             profiles.push(json!({
                 "name": "default",
                 "is_default": true,
+                "is_active": is_active,
+                "delete_incomplete": false,
                 "path": root.display().to_string(),
                 "provider": provider,
                 "model": model,
                 "base_url": base_url,
-                "env_keys": env_keys,
+                "mcp_count": mcp_count,
+                "skills_count": skills_count,
+                "has_credentials": shared_has_creds,
+                "env_keys": shared_env_keys,
             }));
         }
         if let Ok(entries) = std::fs::read_dir(root.join("profiles")) {
@@ -450,17 +958,41 @@ pub fn probe_hermes_meta() -> Value {
                         return None;
                     }
                     let name = e.file_name().to_string_lossy().into_owned();
+                    // Ignore les dossiers internes/cachés (.deleted, _backups_*, etc.)
+                    if name.starts_with('.') || name.starts_with('_') {
+                        return None;
+                    }
                     let dir = e.path();
-                    let (provider, model, base_url) =
-                        parse_hermes_yaml_model(&dir.join("config.yaml"));
+                    let has_config = dir.join("config.yaml").is_file();
+                    let delete_incomplete = deleted_dir.join(&name).exists();
+                    if !has_config && !delete_incomplete {
+                        return None;
+                    }
+                    // Si supprimé ET sans config.yaml, résidu vide : on l'ignore comme `hermes profile list`.
+                    if !has_config && delete_incomplete {
+                        return None;
+                    }
+                    let (provider, model, base_url, mcp_count) =
+                        parse_hermes_yaml_meta(&dir.join("config.yaml"));
                     let env_keys = read_env_key_names(&dir.join(".env"));
+                    let skills_count = count_hermes_skills(&dir.join("skills"));
+                    let mut p_ap = None;
+                    let mut p_auth_map = std::collections::BTreeMap::new();
+                    let own_auth = read_hermes_auth_into(&dir, &mut p_ap, &mut p_auth_map);
+                    let has_credentials = own_auth || !env_keys.is_empty() || shared_has_creds;
+                    let is_active = active_profile.as_deref() == Some(name.as_str());
                     Some(json!({
                         "name": name,
                         "is_default": false,
+                        "is_active": is_active,
+                        "delete_incomplete": delete_incomplete,
                         "path": dir.display().to_string(),
                         "provider": provider,
                         "model": model,
                         "base_url": base_url,
+                        "mcp_count": mcp_count,
+                        "skills_count": skills_count,
+                        "has_credentials": has_credentials,
                         "env_keys": env_keys,
                     }))
                 })
@@ -475,12 +1007,22 @@ pub fn probe_hermes_meta() -> Value {
     }
     let meta = json!({
         "installed": installed,
-        "version": version,
+        "version": cli_info.version,
+        "version_live": version_live,
+        "probing": probing,
+        "channel": cli_info.channel,
+        "commit": cli_info.commit,
+        "install_method": cli_info.install_method,
+        "python_version": cli_info.python_version,
         "binary": bin.as_deref().map(|b| b.display().to_string()),
         "profilesRoot": root.display().to_string(),
+        "active_profile": active_profile,
+        "active_provider": active_provider,
+        "auth_providers": auth_providers,
+        "shared_env_keys": shared_env_keys,
         "count": profiles.len(),
         "profiles": profiles,
-        "update_cmd": "hermes update",
+        "update_cmd": "hermes update --yes",
     });
     if let Ok(mut cache) = hermes_cache().lock() {
         *cache = Some((Instant::now(), meta.clone()));
@@ -621,6 +1163,44 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
             (v, None)
         }
         "hermes" => {
+            // Aligne la vérification sur le CLI officiel `hermes update --check` (respecte le canal
+            // configuré stable/canary/main et le commit local), avec repli GitHub/PyPI si absent.
+            let root = hermes_home_dir();
+            let cli_check = find_hermes_binary().and_then(|b| {
+                let env = [
+                    ("HERMES_HOME", root.as_os_str()),
+                    ("PYTHONIOENCODING", std::ffi::OsStr::new("utf-8")),
+                ];
+                run_cmd_capture(&b, &["update", "--check"], Duration::from_secs(20), &env)
+                    .map(|out| parse_hermes_update_check(&out, current_version))
+            });
+            if let Some((latest, up_to_date, note)) = cli_check {
+                if latest.is_some() || up_to_date.is_some() {
+                    let avail = match (up_to_date, latest.as_deref(), current_version) {
+                        (Some(true), _, _) => false,
+                        (Some(false), _, _) => true,
+                        (None, Some(l), Some(c)) => crate::manage::version_newer(l, c),
+                        _ => false,
+                    };
+                    if let Ok(mut map) = update_cache().lock() {
+                        map.insert(
+                            "hermes".to_string(),
+                            UpdateInfo {
+                                latest_version: latest.clone(),
+                                update_available: avail,
+                                note: note.clone(),
+                            },
+                        );
+                    }
+                    return json!({
+                        "harness": "hermes",
+                        "current_version": current_version,
+                        "latest_version": latest,
+                        "update_available": avail,
+                        "note": note,
+                    });
+                }
+            }
             let v = fetch_https_json(
                 "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest",
             )
@@ -692,7 +1272,7 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
         "hermes" => (
             find_hermes_binary()
                 .ok_or_else(|| "CLI hermes introuvable sur cette machine".to_string())?,
-            &["update"],
+            &["update", "--yes"],
         ),
         "antigravity" => {
             let bin = find_agy_binary()
@@ -714,6 +1294,11 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
     };
     let mut cmd = std::process::Command::new(&bin);
     crate::probe::probe_hidden_cmd(&mut cmd);
+    cmd.stdin(std::process::Stdio::null());
+    if harness == "hermes" {
+        cmd.env("HERMES_HOME", hermes_home_dir())
+            .env("PYTHONIOENCODING", "utf-8");
+    }
     let out = cmd
         .args(args)
         .output()
@@ -741,4 +1326,49 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
         "updated": true,
         "output": if combined.is_empty() { format!("{harness} mis \u{00e0} jour") } else { combined },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_hermes_update_check, parse_hermes_version_output};
+
+    #[test]
+    fn parse_hermes_version_real_cli_output() {
+        let sample = "\
+Hermes Agent v0.23.6 (2026.9.24) · stable · local a6d60eda2aa6
+Install directory: C:\\Users\\Deamon\\AppData\\Local\\hermes\\hermes-agent
+Install method: git
+Python: 3.14.9
+OpenAI SDK: 2.54.0
+Up to date
+";
+        let info = parse_hermes_version_output(sample);
+        assert_eq!(info.version.as_deref(), Some("0.23.6"));
+        assert_eq!(info.channel.as_deref(), Some("stable"));
+        assert_eq!(info.commit.as_deref(), Some("a6d60eda2aa6"));
+        assert_eq!(info.install_method.as_deref(), Some("git"));
+        assert_eq!(info.python_version.as_deref(), Some("3.14.9"));
+        assert_eq!(info.cli_up_to_date, Some(true));
+    }
+
+    #[test]
+    fn parse_hermes_update_check_real_cli_output() {
+        let up_to_date = "\
+→ Update channel: stable
+✓ Up to date with the latest release (stable v0.23.6 (a6d60eda2aa6)).
+";
+        let (latest, ok, note) = parse_hermes_update_check(up_to_date, Some("0.23.6"));
+        assert_eq!(latest.as_deref(), Some("0.23.6"));
+        assert_eq!(ok, Some(true));
+        assert!(note.as_deref().unwrap_or("").contains("stable"));
+
+        let outdated = "\
+→ Update channel: stable
+Update available: v0.24.0
+";
+        let (latest2, ok2, note2) = parse_hermes_update_check(outdated, Some("0.23.6"));
+        assert_eq!(latest2.as_deref(), Some("0.24.0"));
+        assert_eq!(ok2, Some(false));
+        assert!(note2.as_deref().unwrap_or("").contains("stable"));
+    }
 }
