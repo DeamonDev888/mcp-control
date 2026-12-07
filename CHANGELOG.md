@@ -1,3 +1,10 @@
+## [0.8.40] — 2026-12-06
+
+### Essaim Swarm — Découverte d'endpoints & Diagnostic d'auth Hermes
+- **Découverte d'endpoints (`src/swarm/endpoints.rs`)** : génération atomique d'un manifeste `endpoints.json` sans secret distinguant les contrôleurs `instances` (`swarm-control-N`) des agents `residents` (`swarm-<agent>`).
+- **Diagnostic d'auth Hermes (`inspect_hermes_profile_auth`)** : détection en lecture seule (sans jamais exposer de secret) d'une variable `*_API_KEY` / `*_AUTH_TOKEN` dans `.env` qui masque le `credential_pool` de `auth.json` (`envOverridesPool: true`).
+- **Boutique & Dépendances (`Cargo.toml`, `src/manage/store.rs`)** : alignement sur `litemcp` `0.12.3` et `swarm-control` `0.7.5`.
+
 ## [0.8.39] — 2026-12-06
 
 ### Essaim Swarm — Barre latérale unifiée (résidents distants & agents compilés)

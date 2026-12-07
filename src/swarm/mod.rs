@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod autoclaw;
 pub mod detect;
+pub mod endpoints;
 pub mod harnesses;
 pub mod jobs;
 pub mod logos;
@@ -23,3 +24,6 @@ pub use actions::{
     get_swarm_class, handle_swarm_action, resolve_server_swarm_class, snapshot_swarm_classes,
 };
 pub use detect::{detect_announcement, detect_server, SwarmKind, SwarmMeta};
+pub use endpoints::{
+    build_endpoints_manifest, inspect_hermes_profile_auth, write_endpoints_manifest, HermesAuthDiag,
+};

@@ -3399,7 +3399,7 @@ mod tests {
 
         let item = crate::manage::find_store_item("swarm-control")
             .expect("swarm-control présent dans la boutique");
-        assert_eq!(item.version, "0.7.4");
+        assert_eq!(item.version, "0.7.5");
         assert!(item.desc.contains("AutoClaw"));
     }
 
