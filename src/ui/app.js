@@ -3500,6 +3500,7 @@ function rowCtxSingle(ev, id) {
     add('—', null, false);
   }
   add(ic('copy') + ' Copier toutes les infos', () => copyText(srvInfoText(s)));
+  add(ic('terminal') + ' Copier la config MCP (JSON)', () => copyText(mcpJson(s)));
   add(ic('tag') + ' Copier le nom', () => copyText(s.label));
   if (ctxUrl(s)) add(ic('link') + " Copier l'URL", () => copyText(ctxUrl(s)));
   if (srvCmd(s)) add(ic('terminal') + ' Copier la commande', () => copyText(srvCmd(s)));
@@ -3686,6 +3687,11 @@ document.addEventListener('contextmenu', (ev) => {  const t = ev.target && ev.ta
   if (hiveRow && typeof swarmHiveCtx === 'function') { ev.preventDefault(); ev.stopPropagation(); swarmHiveCtx(ev); return; }
   const row = t.closest('.srow');
   if (row && row.dataset.id) { ev.preventDefault(); ev.stopPropagation(); rowCtx(ev, row.dataset.id); return; }
+  if (row && row.dataset.inst && row.dataset.name && typeof swarmAgentCtx === 'function') {
+    ev.preventDefault(); ev.stopPropagation();
+    swarmAgentCtx(ev, row.dataset.inst, row.dataset.name, row.dataset.runner || '');
+    return;
+  }
   const tool = t.closest('.tool');
   if (tool && tool.dataset.tool && selectedId) {
     ev.preventDefault(); ev.stopPropagation(); toolCtx(ev, selectedId, tool.dataset.tool);
@@ -7344,6 +7350,7 @@ const ACT = {
   'swarm-cfg-set-provider': () => swarmCfgSetProvider(),
   'swarm-cfg-set-tokens': () => swarmCfgSetTokens(),
   'swarm-cfg-set-compress': () => swarmCfgSetCompress(),
+  'swarm-cfg-reset-compress': () => swarmCfgResetCompress(),
   'swarm-save-prompt': () => swarmSavePrompt(),
   'swarm-copy-prompt': () => swarmCopyPrompt(),
   'swarm-revert-prompt': () => swarmRevertPrompt(),
@@ -7354,6 +7361,7 @@ const ACT = {
   'swarm-mcp-custom-toggle': () => swarmMcpCustomToggle(),
   'swarm-mcp-custom-type': el => swarmMcpCustomTypeChange(el),
   'swarm-mcp-add-mcc': el => swarmAgentMcpAddFromMcc(el.dataset.sid),
+  'swarm-mcp-add-agent': el => swarmAgentMcpAddSwarmAgent(el.dataset.key, el.dataset.url, el.dataset.name),
   'swarm-mcp-add-gw': () => swarmAgentMcpAddGateway(),
   'swarm-mcp-add-custom': () => swarmAgentMcpAddCustom(),
   'swarm-mcp-remove': el => swarmAgentMcpRemove(el.dataset.key),

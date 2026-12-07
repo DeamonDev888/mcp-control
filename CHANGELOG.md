@@ -1,3 +1,9 @@
+## [0.8.41] — 2026-12-06
+
+### Essaim Swarm — Seuil de compression unifié (défaut `0.50`) & boutons Reset
+- **Compression unifiée tous harnais (`src/ui/swarm.js`, `src/ui/app.js`)** : seuil déclencheur `0.05 – 0.95` unifié avec valeur par défaut `0.50` (`50 %`) et puces rapides (`0.15`, `0.30`, `0.50 (défaut)`, `0.70`, `0.85`) pour **Hermes**, **Claude** (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), **Antigravity**, **AutoClaw** et runners génériques.
+- **Boutons Reset dédiés** : ajout du bouton **Réinitialiser (0.50)** (`swarm-cfg-reset-compress`) dans la carte Compression (remet le seuil à `0.50` et les défauts propres au harnais) ainsi que du bouton **Reset session** (`swarm-res-sess-reset`) directement accessible sur la même barre pour les agents résidents.
+
 ## [0.8.40] — 2026-12-06
 
 ### Essaim Swarm — Découverte d'endpoints & Diagnostic d'auth Hermes

@@ -2262,6 +2262,94 @@ function swarmWiredMcpSet(filesMap, runner) {
   return wired;
 }
 
+function swarmSanitizeMcpKey(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'agent';
+}
+
+function swarmResolveAgentMcpUrl(ag, matchedRes, currentInstId) {
+  const sameInst = Boolean(currentInstId && ag && ag._instanceId === currentInstId);
+  const directUrl = String((ag && ag.resident && ag.resident.url) || '').trim();
+  const resUrl = String((matchedRes && matchedRes.url) || '').trim();
+  if (sameInst) {
+    return directUrl || resUrl;
+  }
+  const targetScope = ag && ag._instanceId ? swarmInstHostScope(ag._instanceId) : '';
+  const isLoop = h => !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  if (directUrl) {
+    try {
+      const u = new URL(directUrl);
+      if (isLoop(u.hostname.toLowerCase()) && targetScope && !isLoop(targetScope)) {
+        u.hostname = targetScope.includes(':') ? '[' + targetScope + ']' : targetScope;
+        return u.toString();
+      }
+    } catch (_) {}
+    return directUrl;
+  }
+  return resUrl;
+}
+
+function swarmAgentMcpCandidates() {
+  const selfName = (swarmCfgAgent || '').trim().toLowerCase();
+  const curInstId = swarmSelectedInst || '';
+  const out = [];
+  const seen = new Set();
+
+  for (const a of swarmAllAgents()) {
+    const nm = String(a.name || '').trim();
+    if (!nm) continue;
+    const low = nm.toLowerCase();
+    if (low === selfName && (!curInstId || a._instanceId === curInstId)) continue;
+    const matchedRes = swarmFindResidentFor(nm, a._instanceId);
+    const url = swarmResolveAgentMcpUrl(a, matchedRes, curInstId);
+    const sameInst = Boolean(curInstId && a._instanceId === curInstId);
+    const isUp = Boolean((a.resident && a.resident.url) || (matchedRes && matchedRes.state === 'UP'));
+    const dedup = (a._instanceId || '') + '::' + low;
+    if (seen.has(dedup)) continue;
+    seen.add(dedup);
+    out.push({
+      name: nm,
+      key: swarmSanitizeMcpKey(nm),
+      runner: a.runner || '',
+      instId: a._instanceId || '',
+      instLabel: a._instanceLabel || a._instanceId || '',
+      sameInst,
+      url,
+      isUp,
+      toolsCount: (matchedRes && matchedRes.tools_count != null) ? matchedRes.tools_count : null,
+    });
+  }
+
+  for (const r of ((swarmData && swarmData.residents) || [])) {
+    const nm = String(r.agent || (r.label || '').replace(/^swarm-/i, '') || '').trim();
+    if (!nm) continue;
+    const low = nm.toLowerCase();
+    if (low === selfName) continue;
+    if (out.some(x => x.name.toLowerCase() === low)) continue;
+    out.push({
+      name: nm,
+      key: swarmSanitizeMcpKey(nm),
+      runner: (r.status && r.status.runner) || '',
+      instId: '',
+      instLabel: '',
+      sameInst: false,
+      url: String(r.url || '').trim(),
+      isUp: r.state === 'UP',
+      toolsCount: r.tools_count != null ? r.tools_count : null,
+    });
+  }
+
+  return out.sort((a, b) => {
+    const rankA = (a.sameInst && a.url ? 0 : (a.url ? 1 : (a.sameInst ? 2 : 3)));
+    const rankB = (b.sameInst && b.url ? 0 : (b.url ? 1 : (b.sameInst ? 2 : 3)));
+    if (rankA !== rankB) return rankA - rankB;
+    return a.name.localeCompare(b.name, 'fr', {sensitivity: 'base'});
+  });
+}
+
 function swarmMcpCandidates() {
   const selfName = (swarmCfgAgent || '').toLowerCase();
   const raw = (state && Array.isArray(state.servers))
@@ -2588,14 +2676,22 @@ function swarmParseMcpEntries(filesMap, runner) {
   }
 
   const cands = swarmMcpCandidates();
+  const swarmAgents = swarmAgentMcpCandidates();
   const gwUrl = swarmGatewayMcpUrl();
   return rawList.map(item => {
     const kl = item.key.toLowerCase();
     const argsStr = (item.args || []).join(' ');
     const isBridge = item.command && item.args && item.args.includes('bridge') && argsStr.includes('/mcp/s/');
     const isGateway = (item.url && item.url === gwUrl) || kl === 'mcp-control';
+    let swarmAgent = null;
     let mccServer = null;
     if (!isGateway) {
+      swarmAgent = swarmAgents.find(a =>
+        a.key.toLowerCase() === kl
+        || a.name.toLowerCase() === kl
+        || ('swarm-' + a.name.toLowerCase()) === kl
+        || (item.url && a.url && item.url === a.url)
+      ) || null;
       mccServer = cands.find(s => {
         const sn = typeof srvName === 'function' ? srvName(s) : '';
         if (s.id && s.id.toLowerCase() === kl) return true;
@@ -2608,8 +2704,8 @@ function swarmParseMcpEntries(filesMap, runner) {
     }
     const modeTag = isBridge ? 'HYBRIDE' : (item.command ? 'STDIO' : 'HTTP');
     const endpoint = item.url || (item.command ? [item.command].concat(item.args || []).join(' ') : '');
-    const source = isGateway ? 'gateway' : (mccServer ? 'mcc' : 'custom');
-    return Object.assign({}, item, {modeTag, endpoint, source, mccServer});
+    const source = isGateway ? 'gateway' : (swarmAgent ? 'swarm' : (mccServer ? 'mcc' : 'custom'));
+    return Object.assign({}, item, {modeTag, endpoint, source, mccServer, swarmAgent});
   });
 }
 
@@ -2728,20 +2824,23 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
     schedule = parsed && typeof parsed.schedule === 'object' ? parsed.schedule : null;
     if (runner === 'claude') {
       const disabled = String(env.DISABLE_AUTO_COMPACT || '').toLowerCase();
+      const rawPct = String(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || '').trim();
+      const pctNum = rawPct && Number.isFinite(Number(rawPct)) ? Number(rawPct) : 50;
+      const clampedFrac = Math.min(0.95, Math.max(0.05, pctNum / 100));
       compress = {
         enabled: !(disabled === '1' || disabled === 'true'),
-        threshold: '',
+        threshold: clampedFrac.toFixed(2),
         thresholdTokens: '',
         targetRatio: '',
         protectLastN: '',
         summaryModel: '',
-        pctOverride: String(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || ''),
+        pctOverride: String(Math.round(clampedFrac * 100)),
       };
     } else {
       const cObj = (parsed && typeof parsed.compression === 'object' && parsed.compression) ? parsed.compression : {};
       compress = {
         enabled: cObj.enabled !== undefined ? Boolean(cObj.enabled) : true,
-        threshold: cObj.threshold != null ? String(cObj.threshold) : '',
+        threshold: cObj.threshold != null && String(cObj.threshold).trim() !== '' ? String(cObj.threshold) : '0.50',
         thresholdTokens: '',
         targetRatio: '',
         protectLastN: '',
@@ -2959,6 +3058,7 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
   }
 
   const configured = swarmParseMcpEntries(filesMap, activeRunner);
+  const swarmAgents = swarmAgentMcpCandidates();
   const candidates = swarmMcpCandidates();
   const q = (swarmMcpSearch || '').trim().toLowerCase();
   const filteredCands = q
@@ -2973,9 +3073,11 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
     ? `<div class="sw-mcp-rows">${configured.map(item => {
         const srcBadge = item.source === 'gateway'
           ? '<span class="tag swarm">Passerelle MCC</span>'
-          : (item.mccServer
-              ? `<span class="tag swarm-res"><span class="dot ${esc(item.mccServer.state || 'DOWN')}"></span> MCP Control</span>`
-              : '<span class="d-meta-pill">Personnalis&eacute;</span>');
+          : (item.source === 'swarm'
+              ? '<span class="tag sw-a2a">Swarm A2A</span>'
+              : (item.mccServer
+                  ? `<span class="tag swarm-res"><span class="dot ${esc(item.mccServer.state || 'DOWN')}"></span> MCP Control</span>`
+                  : '<span class="d-meta-pill">Personnalis&eacute;</span>'));
         const ep = item.endpoint || '(non sp&eacute;cifi&eacute;)';
         return `<div class="sw-mcp-row">
           <div class="sw-mcp-row-l">
@@ -2994,14 +3096,53 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
       }).join('')}</div>`
     : '<div class="sw-empty">Aucun serveur MCP configur&eacute; sur cet agent. Ajoutez-en depuis MCP Control ou manuellement ci-dessous.</div>';
 
+  const multiInst = ((swarmData && swarmData.instances) || []).length > 1;
+  const swarmAgentRowsHtml = swarmAgents.map(ag => {
+    const existing = configured.find(c =>
+      c.key.toLowerCase() === ag.key.toLowerCase()
+      || c.key.toLowerCase() === ag.name.toLowerCase()
+      || c.key.toLowerCase() === ('swarm-' + ag.name.toLowerCase())
+      || (ag.url && c.url && c.url === ag.url)
+    );
+    const isAdded = Boolean(existing);
+    const removeKey = existing ? existing.key : ag.key;
+    const toolsN = ag.toolsCount != null ? `${ag.toolsCount} outils` : '';
+    const ep = ag.url || 'R\u00e9sident OFF \u2014 d\u00e9marrer en r\u00e9sident pour obtenir son URL MCP';
+    return `<div class="sw-mcp-row ${isAdded ? 'is-added' : ''}">
+      <div class="sw-mcp-row-l">
+        <div class="sw-mcp-row-info">
+          <span class="dot ${ag.isUp ? 'UP' : 'DOWN'}"></span>
+          <b>${esc(ag.name)}</b>
+          <span class="tag sw-a2a">A2A</span>
+          ${ag.runner ? `<span class="d-meta-pill">${esc(ag.runner)}</span>` : ''}
+          ${multiInst && ag.instLabel ? `<span class="d-meta-pill">${esc(ag.instLabel)}</span>` : ''}
+          ${toolsN ? `<span class="d-meta-pill">${esc(toolsN)}</span>` : ''}
+          ${isAdded ? '<span class="tag sw-idle">Actif</span>' : ''}
+        </div>
+        <div class="sw-mcp-row-ep" title="${esc(ep)}">${esc(ep)}</div>
+      </div>
+      <div class="sw-toolbar">
+        ${isAdded
+          ? `<button type="button" class="danger" data-act="swarm-mcp-remove" data-key="${esc(removeKey)}" ${isReadOnly ? 'disabled' : ''}>Retirer</button>`
+          : (ag.url
+              ? `<button type="button" class="primary" data-act="swarm-mcp-add-agent" data-key="${esc(ag.key)}" data-url="${esc(ag.url)}" data-name="${esc(ag.name)}" ${isReadOnly ? 'disabled' : ''}>+ Ajouter</button>`
+              : (ag.instId && ag.runner !== 'autoclaw'
+                  ? `<button type="button" data-act="swarm-agent-start" data-inst="${esc(ag.instId)}" data-name="${esc(ag.name)}" data-runner="${esc(ag.runner || '')}" title="D\u00e9marrer cet agent en r\u00e9sident pour l\u2019ajouter comme serveur MCP">${ic('play')} D\u00e9marrer</button>`
+                  : '<button type="button" disabled>R&eacute;sident OFF</button>'))}
+      </div>
+    </div>`;
+  }).join('');
+
   const mccRowsHtml = filteredCands.map(t => {
     const spec = swarmBuildMccMcpSpec(t);
     if (!spec) return '';
     const sn = typeof srvName === 'function' ? srvName(t) : '';
+    const agLow = t.swarm_agent ? String(t.swarm_agent).toLowerCase() : '';
     const existing = configured.find(c =>
       c.key.toLowerCase() === spec.key.toLowerCase()
       || (t.id && c.key.toLowerCase() === String(t.id).toLowerCase())
       || (sn && c.key.toLowerCase() === sn.toLowerCase())
+      || (agLow && c.key.toLowerCase() === agLow)
       || (t.hybrid_path && c.endpoint.includes(t.hybrid_path))
     );
     const isAdded = Boolean(existing) || configuredKeys.has(spec.key.toLowerCase());
@@ -3076,6 +3217,16 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
       </div>
       ${configuredHtml}
     </div>
+
+    ${swarmAgents.length ? `<div class="sw-mcp-section">
+      <div class="sw-sec-head">
+        <h2>Agents MCP Swarm Control (A2A) <span class="sw-tab-badge">${esc(String(swarmAgents.length))}</span></h2>
+        <span class="d-meta-pill">URL directe de l&rsquo;agent r&eacute;sident</span>
+      </div>
+      <div class="sw-mcp-rows">
+        ${swarmAgentRowsHtml}
+      </div>
+    </div>` : ''}
 
     <div class="sw-mcp-section">
       <div class="sw-sec-head">
@@ -3154,15 +3305,11 @@ function renderSwarmAgentWorkspace(opts) {
 
   const compSummary = model.compress.enabled === false
     ? 'OFF'
-    : (activeRunner === 'hermes'
-        ? `ON (${Math.round(Number(model.compress.threshold || 0.5) * 100)}%)`
-        : (activeRunner === 'claude'
-            ? (model.compress.pctOverride ? `Auto ${model.compress.pctOverride}%` : 'Auto-compact ON')
-            : (model.compress.threshold ? `ON (${Math.round(Number(model.compress.threshold) * 100)}%)` : 'D\u00e9faut')));
+    : `ON (${Math.round(Number(model.compress.threshold || 0.5) * 100)}%)`;
   const compSub = activeRunner === 'hermes'
     ? `cible ${Math.round(Number(model.compress.targetRatio || 0.2) * 100)}% · prot\u00e8ge ${model.compress.protectLastN || '20'} msg`
     : (activeRunner === 'claude'
-        ? (model.compress.enabled ? 'CLAUDE_AUTOCOMPACT' : 'DISABLE_AUTO_COMPACT=1')
+        ? (model.compress.enabled ? `CLAUDE_AUTOCOMPACT=${Math.round(Number(model.compress.threshold || 0.5) * 100)}%` : 'DISABLE_AUTO_COMPACT=1')
         : 'compression du contexte');
 
   const totalStaticTok = model.promptTokens + model.skillTokens;
@@ -3292,12 +3439,16 @@ function renderSwarmAgentWorkspace(opts) {
             </div>
           </div>`);
 
+  const compPresetsHtml = `<div class="sw-preset-row">
+    ${['0.15', '0.30', '0.50', '0.70', '0.85'].map(v => `<button type="button" class="sw-preset-chip ${Number(model.compress.threshold || 0.5).toFixed(2) === v ? 'is-sel' : ''}" data-act="swarm-preset-tok" data-target="swCompThresh" data-val="${v}">${v === '0.50' ? '0.50 (d&eacute;faut)' : v}</button>`).join('')}
+  </div>`;
+
   const compressCardBody = activeRunner === 'hermes'
     ? `<label class="sw-check"><input type="checkbox" id="swCompEnabled"${model.compress.enabled !== false ? ' checked' : ''}> Activer la compression automatique du contexte (<code>compression.enabled</code>)</label>
       <div class="sw-studio-grid">
         <div class="sw-field">
-          <label for="swCompThresh"><span>Seuil d&eacute;clencheur (fraction)</span><span class="sw-lbl-hint">0.10 &ndash; 0.95</span></label>
-          <input id="swCompThresh" type="number" step="0.05" min="0.1" max="0.95" value="${esc(model.compress.threshold)}">
+          <label for="swCompThresh"><span>Seuil d&eacute;clencheur (fraction)</span><span class="sw-lbl-hint">0.05 &ndash; 0.95 (d&eacute;faut 0.50)</span></label>
+          <input id="swCompThresh" type="number" step="0.05" min="0.05" max="0.95" value="${esc(model.compress.threshold || '0.50')}">
         </div>
         <div class="sw-field">
           <label for="swCompRatio"><span>Ratio cible (<code>target_ratio</code>)</span></label>
@@ -3312,6 +3463,7 @@ function renderSwarmAgentWorkspace(opts) {
           <input id="swCompThreshTok" type="number" min="1024" step="1024" placeholder="auto" value="${esc(model.compress.thresholdTokens)}">
         </div>
       </div>
+      ${compPresetsHtml}
       <div class="sw-field">
         <label for="swCompModel"><span>Mod&egrave;le auxiliaire de r&eacute;sum&eacute;</span><span class="sw-lbl-hint">optionnel</span></label>
         <input id="swCompModel" placeholder="mod&egrave;le par d&eacute;faut" value="${esc(model.compress.summaryModel)}">
@@ -3319,14 +3471,16 @@ function renderSwarmAgentWorkspace(opts) {
     : (activeRunner === 'claude'
         ? `<label class="sw-check"><input type="checkbox" id="swCompEnabled"${model.compress.enabled !== false ? ' checked' : ''}> Activer l'auto-compaction Claude (<code>DISABLE_AUTO_COMPACT</code>)</label>
           <div class="sw-field">
-            <label for="swCompPct"><span>Seuil auto-compact % (<code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE</code>)</span><span class="sw-lbl-hint">10 &ndash; 95 %</span></label>
-            <input id="swCompPct" type="number" min="10" max="95" placeholder="ex. 80 (d&eacute;faut Claude)" value="${esc(model.compress.pctOverride)}">
-          </div>`
+            <label for="swCompThresh"><span>Seuil d&eacute;clencheur (<code>CLAUDE_AUTOCOMPACT_PCT_OVERRIDE</code>)</span><span class="sw-lbl-hint">0.05 &ndash; 0.95 (d&eacute;faut 0.50 = 50 %)</span></label>
+            <input id="swCompThresh" type="number" step="0.05" min="0.05" max="0.95" placeholder="0.50" value="${esc(model.compress.threshold || '0.50')}">
+          </div>
+          ${compPresetsHtml}`
         : `<label class="sw-check"><input type="checkbox" id="swCompEnabled"${model.compress.enabled !== false ? ' checked' : ''}> Activer la compression du contexte</label>
           <div class="sw-field">
-            <label for="swCompThresh"><span>Seuil d&eacute;clencheur (fraction)</span></label>
-            <input id="swCompThresh" type="number" step="0.05" min="0.1" max="0.95" placeholder="ex. 0.75" value="${esc(model.compress.threshold)}">
-          </div>`);
+            <label for="swCompThresh"><span>Seuil d&eacute;clencheur (fraction)</span><span class="sw-lbl-hint">0.05 &ndash; 0.95 (d&eacute;faut 0.50)</span></label>
+            <input id="swCompThresh" type="number" step="0.05" min="0.05" max="0.95" placeholder="0.50" value="${esc(model.compress.threshold || '0.50')}">
+          </div>
+          ${compPresetsHtml}`);
 
   const schedRow = activeRunner !== 'hermes'
     ? `<div class="sw-quick-sched">
@@ -3391,6 +3545,8 @@ function renderSwarmAgentWorkspace(opts) {
         ${compressCardBody}
         <div class="sw-toolbar">
           <button type="button" class="primary" data-act="swarm-cfg-set-compress" ${isGlobalRo ? 'disabled' : ''}>Appliquer compression</button>
+          <button type="button" data-act="swarm-cfg-reset-compress" ${isGlobalRo ? 'disabled' : ''}>R&eacute;initialiser (0.50)</button>
+          ${resServerId ? `<button type="button" class="danger" data-act="swarm-res-sess-reset" data-id="${esc(resServerId)}" ${isGlobalRo ? 'disabled' : ''}>Reset session</button>` : ''}
         </div>
       </div>
     </div>
@@ -4948,27 +5104,33 @@ async function swarmCfgSetCompress() {
   }
 
   if (runner === 'claude') {
-    const pct = (document.getElementById('swCompPct')?.value || '').trim();
+    const rawThresh = (document.getElementById('swCompThresh')?.value || '').trim();
+    const frac = rawThresh && Number.isFinite(Number(rawThresh))
+      ? Math.min(0.95, Math.max(0.05, Number(rawThresh)))
+      : 0.5;
+    const pct = String(Math.round(frac * 100));
     const env = {
       DISABLE_AUTO_COMPACT: enabled ? '' : '1',
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: pct || '',
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: pct,
     };
     const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, env});
     if (j && j.ok) {
-      toast('Auto-compaction Claude mise \u00e0 jour', 'ok', 2200);
+      toast(`Auto-compaction Claude mise \u00e0 jour (${pct}%)`, 'ok', 2200);
       await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, true);
     }
     return;
   }
 
   const thresh = (document.getElementById('swCompThresh')?.value || '').trim();
+  const frac = thresh && Number.isFinite(Number(thresh))
+    ? Math.min(0.95, Math.max(0.05, Number(thresh)))
+    : 0.5;
   const rawSettings = (swarmCfgData && swarmCfgData.files && swarmCfgData.files['settings.json']) || '{}';
   if (!(await swarmConfirmMaskedSettingsRewrite(rawSettings))) return;
   let doc = {};
   try { doc = JSON.parse(rawSettings); } catch (_) {}
   if (!doc || typeof doc !== 'object') doc = {};
-  doc.compression = {enabled};
-  if (thresh) doc.compression.threshold = Number(thresh);
+  doc.compression = {enabled, threshold: Number(frac.toFixed(2))};
   const j = await postAction({
     action: 'swarm_update_config',
     instance_id: swarmSelectedInst,
@@ -4978,9 +5140,26 @@ async function swarmCfgSetCompress() {
     content: JSON.stringify(doc, null, 2),
   });
   if (j && j.ok) {
-    toast('Compression enregistr\u00e9e', 'ok', 2200);
+    toast(`Compression enregistr\u00e9e (${Math.round(frac * 100)}%)`, 'ok', 2200);
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, true);
   }
+}
+
+async function swarmCfgResetCompress() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  const enabledEl = document.getElementById('swCompEnabled');
+  if (enabledEl) enabledEl.checked = true;
+  const threshEl = document.getElementById('swCompThresh');
+  if (threshEl) threshEl.value = '0.50';
+  const ratioEl = document.getElementById('swCompRatio');
+  if (ratioEl) ratioEl.value = '0.20';
+  const protectEl = document.getElementById('swCompProtect');
+  if (protectEl) protectEl.value = '20';
+  const tokEl = document.getElementById('swCompThreshTok');
+  if (tokEl) tokEl.value = '';
+  const modEl = document.getElementById('swCompModel');
+  if (modEl) modEl.value = '';
+  await swarmCfgSetCompress();
 }
 
 async function swarmSavePrompt() {
@@ -5174,6 +5353,22 @@ async function swarmAgentMcpWriteEntry(op, key, jsonSpec, hermesSpec, toastMsg) 
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, activeRunner, true);
     await swarmRefresh(false);
   }
+}
+
+async function swarmAgentMcpAddSwarmAgent(key, url, name) {
+  const cleanKey = swarmSanitizeMcpKey(key || name);
+  const cleanUrl = String(url || '').trim();
+  if (!cleanKey || !cleanUrl) {
+    toast('URL MCP de l\u2019agent Swarm introuvable (d\u00e9marrez-le en r\u00e9sident)', 'err', 2800);
+    return;
+  }
+  await swarmAgentMcpWriteEntry(
+    'upsert',
+    cleanKey,
+    {type: 'http', url: cleanUrl},
+    {url: cleanUrl},
+    `Agent Swarm \u00ab ${name || cleanKey} \u00bb ajout\u00e9 (A2A)`
+  );
 }
 
 async function swarmAgentMcpAddFromMcc(sid) {
@@ -6445,6 +6640,19 @@ function swarmHiveCtx(ev) {
   showMenu(ev, items);
 }
 
+function swarmMcpConfigJson(srv, fallbackName, fallbackUrl) {
+  if (srv && typeof mcpJson === 'function') {
+    return mcpJson(srv);
+  }
+  const url = String(fallbackUrl || '').trim();
+  if (!url) return '';
+  const key = String(fallbackName || 'agent')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'agent';
+  return JSON.stringify({mcpServers: {[key]: {type: 'http', url}}}, null, 2);
+}
+
 function swarmInstCtx(ev, instId) {
   if (ev) {
     ev.preventDefault();
@@ -6492,6 +6700,10 @@ function swarmInstCtx(ev, instId) {
         () => act(up ? 'kill' : 'start', inst.id));
   }
   add(ic('refresh') + ' Actualiser / Sonder maintenant', () => { act('refresh', inst.id); swarmRefresh(false); });
+  const instMcpCfg = swarmMcpConfigJson(srv, inst.label || inst.id, inst.url);
+  if (instMcpCfg) {
+    add(ic('terminal') + ' Copier la config MCP (JSON)', () => copyText(instMcpCfg));
+  }
   if (inst.url) {
     add(ic('link') + ' Copier l\u2019URL MCP', () => copyText(inst.url));
   }
@@ -6539,8 +6751,11 @@ function swarmResCtx(ev, serverId) {
       add(ic('refresh') + ' Recharger .env', () => swarmResReload(r.id));
     }
   }
+  const srv = (state && state.servers ? state.servers : []).find(x => x.id === r.id) || null;
+  const resMcpCfg = swarmMcpConfigJson(srv, agName, r.url);
   add('\u2014', null, false);
   add(ic('gear') + ' Ouvrir la fiche MCP', () => select(r.id));
+  if (resMcpCfg) add(ic('terminal') + ' Copier la config MCP (JSON)', () => copyText(resMcpCfg));
   if (r.url) add(ic('link') + ' Copier l\u2019URL MCP', () => copyText(r.url));
   if (up) {
     add(ic('stop') + ' Stopper cet agent r\u00e9sident', () => swarmResStop(r.id, false));
@@ -6581,6 +6796,20 @@ function swarmAgentCtx(ev, instId, agentName, runner) {
   }
   if (SWARM_NATIVE_RUNNERS.includes(ag.runner)) {
     add(ic('lock') + ' Ouvrir le harnais ' + esc(ag.runner), () => swarmOpenHarness(ag.runner));
+  }
+  const resSrv = matchedRes
+    ? ((state && state.servers ? state.servers : []).find(x => x.id === matchedRes.id) || null)
+    : null;
+  const resUrl = (ag.resident && ag.resident.url) || (matchedRes && matchedRes.url) || '';
+  const agMcpCfg = swarmMcpConfigJson(resSrv, ag.name, resUrl);
+  add('\u2014', null, false);
+  if (agMcpCfg) {
+    add(ic('terminal') + ' Copier la config MCP (JSON)', () => copyText(agMcpCfg));
+  } else {
+    add(ic('terminal') + ' Copier la config MCP (JSON) (r\u00e9sident OFF)', () => {}, true);
+  }
+  if (resUrl) {
+    add(ic('link') + ' Copier l\u2019URL MCP', () => copyText(resUrl));
   }
   add('\u2014', null, false);
   add(ic('trash') + ' Supprimer l\u2019agent', () => swarmAgentDelete(ag._instanceId, ag.name, ag.runner || ''));
