@@ -1,3 +1,9 @@
+## [0.8.43] — 2026-12-08
+
+### Essaim Swarm — Configuration graphique complète OpenCode (`variant`, `fallbackModels`, `agent`, `autoApprove`)
+- **Studio de création & fiche agent OpenCode (`src/ui/swarm.js`, `src/ui/app.js`, `src/swarm/actions.rs`)** : ajout des champs dédiés OpenCode (`--variant`, `--agent`, `fallbackModels` anti-429, `--attach`, case `autoApprove` / `permission: allow`) dès la création (`ocVariant`, `ocAgent`, `ocFallbackModels`, `ocAttach`, `ocAutoApprove` transmis en post-création) et dans la configuration rapide (`swarm-cfg-set-opencode-profile`).
+- **Puces rapides modèles gratuits** : la fiche Moteur & Budget affiche jusqu'à 8 puces rapides de modèles OpenCode (gratuits en priorité) ainsi que la variante active dans la carte KPI.
+
 ## [0.8.42] — 2026-12-08
 
 ### Essaim Swarm — Harnais natif OpenCode & catalogue des modèles gratuits

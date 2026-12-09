@@ -1456,9 +1456,25 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
             if req.get("agyRemoteControl").and_then(Value::as_bool) == Some(true) {
                 agy_env.insert("AGY_REMOTE_CONTROL".into(), json!("1"));
             }
+            let mut oc_env = Map::new();
+            for (req_k, env_k) in [
+                ("ocVariant", "OPENCODE_VARIANT"),
+                ("ocAgent", "OPENCODE_AGENT"),
+                ("ocFallbackModels", "OPENCODE_FALLBACK_MODELS"),
+                ("ocAttach", "OPENCODE_ATTACH"),
+                ("ocTitle", "OPENCODE_TITLE"),
+            ] {
+                if let Some(v) = req_str(req, req_k) {
+                    oc_env.insert(env_k.into(), json!(v));
+                }
+            }
+            if req.get("ocAutoApprove").and_then(Value::as_bool) == Some(false) {
+                oc_env.insert("OPENCODE_AUTO_APPROVE".into(), json!("0"));
+            }
             let has_post_create_cfg = req_str(req, "skill").is_some()
                 || ((req_runner.is_none() || req_runner == Some("antigravity"))
-                    && !agy_env.is_empty());
+                    && !agy_env.is_empty())
+                || (req_runner == Some("opencode") && !oc_env.is_empty());
             let defer_resident = wanted_resident && has_post_create_cfg;
 
             for k in [
@@ -1545,6 +1561,25 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             cfg_args.insert("config".into(), json!(c));
                         }
                         cfg_args.insert("env".into(), Value::Object(agy_env));
+                        if let Err(e) =
+                            call_and_unwrap(state, inst, cfg_tool, Value::Object(cfg_args), 10_000)
+                        {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.insert("profileError".into(), json!(e));
+                            }
+                        }
+                    }
+                    if runner_str == Some("opencode") && !oc_env.is_empty() {
+                        let mut cfg_args = Map::new();
+                        if cfg_tool == tools::AGENT_CONFIG {
+                            cfg_args.insert("action".into(), json!("set"));
+                        }
+                        cfg_args.insert("name".into(), json!(name));
+                        cfg_args.insert("runner".into(), json!("opencode"));
+                        if let Some(c) = req_config {
+                            cfg_args.insert("config".into(), json!(c));
+                        }
+                        cfg_args.insert("env".into(), Value::Object(oc_env));
                         if let Err(e) =
                             call_and_unwrap(state, inst, cfg_tool, Value::Object(cfg_args), 10_000)
                         {

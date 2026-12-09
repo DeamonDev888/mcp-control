@@ -1924,6 +1924,33 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     <span class="sw-lbl-hint">Mod&egrave;les &amp; cr&eacute;dits : <code>gemini-4-neon-medium</code> (&eacute;quilibr&eacute;), <code>-low</code> / <code>carbon</code> (&eacute;co), <code>orchestrator</code> / <code>claude-5.5</code></span>
   </div>` : '';
 
+  const ocExtraFieldsHtml = defNewRunner === 'opencode' ? `<div class="sw-field">
+      <div class="sw-studio-grid">
+        <div class="sw-field">
+          <label for="swNewOcVariant"><span>Variante raisonnement</span><span class="sw-lbl-hint">--variant</span></label>
+          <select id="swNewOcVariant">
+            <option value="">D&eacute;faut du mod&egrave;le</option>
+            ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(v => `<option value="${v}">${v}</option>`).join('')}
+          </select>
+        </div>
+        <div class="sw-field">
+          <label for="swNewOcAgent"><span>Agent OpenCode</span><span class="sw-lbl-hint">--agent (opt.)</span></label>
+          <input id="swNewOcAgent" placeholder="ex. build, plan">
+        </div>
+        <div class="sw-field">
+          <label for="swNewOcFallback"><span>Mod&egrave;les fallback (anti-429)</span><span class="sw-lbl-hint">virgules</span></label>
+          <input id="swNewOcFallback" placeholder="ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free">
+        </div>
+        <div class="sw-field">
+          <label for="swNewOcAttach"><span>Serveur OpenCode (--attach)</span><span class="sw-lbl-hint">optionnel</span></label>
+          <input id="swNewOcAttach" placeholder="ex. http://127.0.0.1:4096">
+        </div>
+      </div>
+      <div class="sw-agy-flags">
+        <label class="sw-check"><input type="checkbox" id="swNewOcAutoApprove" checked><span>Auto-approuver les outils en mode headless (<code>permission: allow</code>)</span></label>
+      </div>
+    </div>` : '';
+
   const agyExtraFieldsHtml = defNewRunner === 'antigravity' ? `<div class="sw-field">
             <label for="swNewAgyEffort"><span>Effort (cr&eacute;dits)</span><span class="sw-lbl-hint">--effort</span></label>
             <select id="swNewAgyEffort">
@@ -2099,6 +2126,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
           ${hermesExtraFieldsHtml}
           ${claudeExtraFieldsHtml}
           ${agyExtraFieldsHtml}
+          ${ocExtraFieldsHtml}
           ${acExtraFieldsHtml}
         </div>
       </div>
@@ -2798,6 +2826,11 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
   let envKeys = [];
   let schedule = null;
   let agyEffort = '';
+  let ocVariant = '';
+  let ocAgent = '';
+  let ocFallbackModels = '';
+  let ocAttach = '';
+  let ocAutoApprove = true;
   let agyMode = '';
   let agyAccount = '';
   let agyAgent = '';
@@ -2865,6 +2898,13 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
     agyDisableSlash = agyBool(parsed && parsed.disableSlashCommands, env.AGY_DISABLE_SLASH_COMMANDS, false);
     agyRemoteAgent = agyBool(parsed && parsed.remoteAgent, env.AGY_REMOTE_AGENT, false);
     agyRemoteControl = agyBool(parsed && parsed.remoteControl, env.AGY_REMOTE_CONTROL, false);
+    ocVariant = String((parsed && parsed.variant) || env.OPENCODE_VARIANT || '');
+    ocAgent = String((parsed && parsed.opencodeAgent) || env.OPENCODE_AGENT || '');
+    ocFallbackModels = Array.isArray(parsed && parsed.fallbackModels)
+      ? parsed.fallbackModels.join(', ')
+      : String(env.OPENCODE_FALLBACK_MODELS || '');
+    ocAttach = String((parsed && parsed.attach) || env.OPENCODE_ATTACH || '');
+    ocAutoApprove = agyBool(parsed && parsed.autoApprove, env.OPENCODE_AUTO_APPROVE, true);
     acMode = String((parsed && parsed.mode) || '');
     schedule = parsed && typeof parsed.schedule === 'object' ? parsed.schedule : null;
     if (runner === 'claude') {
@@ -2921,6 +2961,11 @@ function swarmExtractAgentModel(filesMap, runner, agentObj, resStatus) {
     agyDisableSlash,
     agyRemoteAgent,
     agyRemoteControl,
+    ocVariant,
+    ocAgent,
+    ocFallbackModels,
+    ocAttach,
+    ocAutoApprove,
     acMode,
     promptText,
     skillText,
@@ -3034,10 +3079,31 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     ? swarmAntigravityModels().map(m => m.id)
     : (activeRunner === 'autoclaw'
         ? swarmAutoclawModels().map(m => m.id)
-        : (activeRunner === 'hermes'
-            ? swarmHermesModels()
-            : ['sonnet', 'opus', 'haiku']));
+        : (activeRunner === 'opencode'
+            ? swarmOpencodeModels().slice().sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free))).map(m => m.id)
+            : (activeRunner === 'hermes'
+                ? swarmHermesModels()
+                : ['sonnet', 'opus', 'haiku'])));
   const quickModelDatalist = `<datalist id="swQuickModelPresets">${quickModels.map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist>`;
+  const ocDetailRow = activeRunner === 'opencode'
+    ? `<div class="sw-quick-agy-wrap">
+        <div class="sw-quick-agy">
+          <select id="swQuickOcVariant" aria-label="Variante OpenCode">
+            <option value=""${!model.ocVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
+            ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${model.ocVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
+          </select>
+          <input id="swQuickOcAgent" placeholder="Agent OpenCode (--agent, ex. build)" value="${esc(model.ocAgent)}">
+          <input id="swQuickOcAttach" placeholder="Serveur --attach (opt.)" value="${esc(model.ocAttach)}">
+          <button type="button" data-act="swarm-cfg-set-opencode-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil OpenCode</button>
+        </div>
+        <div class="sw-quick-agy-adv">
+          <input id="swQuickOcFallback" placeholder="Mod&egrave;les fallback anti-429 (ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free)" value="${esc(model.ocFallbackModels)}">
+        </div>
+        <div class="sw-agy-flags">
+          <label class="sw-check"><input type="checkbox" id="swQuickOcAutoApprove"${model.ocAutoApprove !== false ? ' checked' : ''}><span>Auto-approuver les outils en mode headless (<code>permission: allow</code>)</span></label>
+        </div>
+      </div>`
+    : '';
   const agyQuickRow = activeRunner === 'antigravity'
     ? `<div class="sw-quick-agy">
         <select id="swQuickAgyEffort" aria-label="Effort Antigravity">
@@ -3050,6 +3116,22 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
         </select>
         <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(curAccount)}">
         <button type="button" data-act="swarm-cfg-set-agy-profile">Appliquer profil agy</button>
+      </div>`
+    : '';
+  const curOcVariant = (parsed && (parsed.variant || (parsed.env && parsed.env.OPENCODE_VARIANT))) || '';
+  const curOcAgent = (parsed && (parsed.opencodeAgent || (parsed.env && parsed.env.OPENCODE_AGENT))) || '';
+  const curOcFallback = Array.isArray(parsed && parsed.fallbackModels)
+    ? parsed.fallbackModels.join(', ')
+    : ((parsed && parsed.env && parsed.env.OPENCODE_FALLBACK_MODELS) || '');
+  const ocQuickRow = activeRunner === 'opencode'
+    ? `<div class="sw-quick-agy">
+        <select id="swQuickOcVariant" aria-label="Variante OpenCode">
+          <option value=""${!curOcVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
+          ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${curOcVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
+        </select>
+        <input id="swQuickOcAgent" placeholder="Agent OpenCode (build/plan)" value="${esc(curOcAgent)}">
+        <input id="swQuickOcFallback" placeholder="Fallback models (virgules)" value="${esc(curOcFallback)}">
+        <button type="button" data-act="swarm-cfg-set-opencode-profile">Appliquer profil OpenCode</button>
       </div>`
     : '';
   const acQuickRow = activeRunner === 'autoclaw'
@@ -3080,6 +3162,7 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
       <button type="button" data-act="swarm-cfg-set-model">Appliquer mod&egrave;le</button>
     </div>
     ${agyQuickRow}
+    ${ocQuickRow}
     ${acQuickRow}
     <div class="sw-quick-env">
       <input id="swQuickEnvK" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
@@ -3373,9 +3456,11 @@ function renderSwarmAgentWorkspace(opts) {
     ? swarmAntigravityModels().map(m => m.id)
     : (activeRunner === 'autoclaw'
         ? swarmAutoclawModels().map(m => m.id)
-        : (activeRunner === 'hermes'
-            ? swarmHermesModels()
-            : ['sonnet', 'opus', 'haiku']));
+        : (activeRunner === 'opencode'
+            ? swarmOpencodeModels().slice().sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free))).map(m => m.id)
+            : (activeRunner === 'hermes'
+                ? swarmHermesModels()
+                : ['sonnet', 'opus', 'haiku'])));
 
   const runnerDesc = activeRunner === 'hermes'
     ? 'Profil ~/.hermes (SOUL.md, config.yaml, .env)'
@@ -3383,10 +3468,12 @@ function renderSwarmAgentWorkspace(opts) {
         ? 'Harnais agy CLI (prompt.md, settings.json, skill.md)'
         : (activeRunner === 'autoclaw'
             ? 'Harnais AutoClaw Z.AI (prompt.md, settings.json, moteur headless zcode + fen\u00eatre profil)'
-            : 'Harnais Claude Code (prompt.md, settings.json, .mcp.json, skill.md)'));
+            : (activeRunner === 'opencode'
+                ? 'Harnais OpenCode CLI (prompt.md, settings.json, .mcp.json, skill.md, fallback anti-429)'
+                : 'Harnais Claude Code (prompt.md, settings.json, .mcp.json, skill.md)')));
 
   // --- Onglet Moteur & Budget (Harnais, Modèle, Tokens, Compression, ENV) ---
-  const modelPresetsHtml = quickModels.slice(0, activeRunner === 'antigravity' ? 8 : 6).map(m =>
+  const modelPresetsHtml = quickModels.slice(0, (activeRunner === 'antigravity' || activeRunner === 'opencode') ? 8 : 6).map(m =>
     `<button type="button" class="sw-preset-chip ${model.model === m ? 'is-sel' : ''}" data-act="swarm-preset-model" data-model="${esc(m)}">${esc(m)}</button>`
   ).join('');
 
@@ -3402,6 +3489,25 @@ function renderSwarmAgentWorkspace(opts) {
     </div>
     <div><button type="button" data-act="swarm-cfg-set-provider" ${isGlobalRo ? 'disabled' : ''}>Enregistrer fournisseur</button></div>` : '';
 
+  const ocDetailRow = activeRunner === 'opencode'
+    ? `<div class="sw-quick-agy-wrap">
+        <div class="sw-quick-agy">
+          <select id="swQuickOcVariant" aria-label="Variante OpenCode">
+            <option value=""${!model.ocVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
+            ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${model.ocVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
+          </select>
+          <input id="swQuickOcAgent" placeholder="Agent OpenCode (--agent, ex. build)" value="${esc(model.ocAgent)}">
+          <input id="swQuickOcAttach" placeholder="Serveur --attach (opt.)" value="${esc(model.ocAttach)}">
+          <button type="button" data-act="swarm-cfg-set-opencode-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil OpenCode</button>
+        </div>
+        <div class="sw-quick-agy-adv">
+          <input id="swQuickOcFallback" placeholder="Mod&egrave;les fallback anti-429 (ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free)" value="${esc(model.ocFallbackModels)}">
+        </div>
+        <div class="sw-agy-flags">
+          <label class="sw-check"><input type="checkbox" id="swQuickOcAutoApprove"${model.ocAutoApprove !== false ? ' checked' : ''}><span>Auto-approuver les outils en mode headless (<code>permission: allow</code>)</span></label>
+        </div>
+      </div>`
+    : '';
   const agyQuickRow = activeRunner === 'antigravity'
     ? `<div class="sw-quick-agy-wrap">
         <div class="sw-quick-agy">
@@ -3432,6 +3538,22 @@ function renderSwarmAgentWorkspace(opts) {
       </div>`
     : '';
   const acCurMode = model.acMode || 'yolo';
+  const curOcVariant = (parsed && (parsed.variant || (parsed.env && parsed.env.OPENCODE_VARIANT))) || '';
+  const curOcAgent = (parsed && (parsed.opencodeAgent || (parsed.env && parsed.env.OPENCODE_AGENT))) || '';
+  const curOcFallback = Array.isArray(parsed && parsed.fallbackModels)
+    ? parsed.fallbackModels.join(', ')
+    : ((parsed && parsed.env && parsed.env.OPENCODE_FALLBACK_MODELS) || '');
+  const ocQuickRow = activeRunner === 'opencode'
+    ? `<div class="sw-quick-agy">
+        <select id="swQuickOcVariant" aria-label="Variante OpenCode">
+          <option value=""${!curOcVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
+          ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${curOcVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
+        </select>
+        <input id="swQuickOcAgent" placeholder="Agent OpenCode (build/plan)" value="${esc(curOcAgent)}">
+        <input id="swQuickOcFallback" placeholder="Fallback models (virgules)" value="${esc(curOcFallback)}">
+        <button type="button" data-act="swarm-cfg-set-opencode-profile">Appliquer profil OpenCode</button>
+      </div>`
+    : '';
   const acQuickRow = activeRunner === 'autoclaw'
     ? `<div class="sw-quick-ac">
         <select id="swQuickAcMode" aria-label="Mode de permission AutoClaw">
@@ -3566,6 +3688,7 @@ function renderSwarmAgentWorkspace(opts) {
         <div class="sw-preset-row">${modelPresetsHtml}</div>
         ${hermesProviderHtml}
         ${agyQuickRow}
+        ${ocDetailRow}
         ${acQuickRow}
       </div>
     </div>
@@ -3775,7 +3898,7 @@ function renderSwarmAgentWorkspace(opts) {
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Mod&egrave;le IA</span>
           <span class="sw-akpi-val" title="${esc(model.model || 'd\u00e9faut')}">${esc(model.model || 'd\u00e9faut')}</span>
-          <span class="sw-akpi-sub">${activeRunner === 'antigravity' && model.agyEffort ? 'effort : ' + esc(model.agyEffort) : (activeRunner === 'autoclaw' ? 'mode : ' + esc(acCurMode) : (model.baseUrl ? esc(model.baseUrl) : 'mod\u00e8le actif'))}</span>
+          <span class="sw-akpi-sub">${activeRunner === 'antigravity' && model.agyEffort ? 'effort : ' + esc(model.agyEffort) : (activeRunner === 'opencode' && model.ocVariant ? 'variant : ' + esc(model.ocVariant) : (activeRunner === 'autoclaw' ? 'mode : ' + esc(acCurMode) : (model.baseUrl ? esc(model.baseUrl) : 'mod\u00e8le actif')))}</span>
         </div>
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Tokens</span>
@@ -4393,6 +4516,12 @@ async function swarmCreateSubmit() {
   const agyDisableSlash = !!document.getElementById('swNewAgyDisableSlash')?.checked;
   const agyRemoteAgent = !!document.getElementById('swNewAgyRemoteAgent')?.checked;
   const agyRemoteControl = !!document.getElementById('swNewAgyRemoteControl')?.checked;
+  const ocVariant = (document.getElementById('swNewOcVariant')?.value || '').trim();
+  const ocAgent = (document.getElementById('swNewOcAgent')?.value || '').trim();
+  const ocFallbackModels = (document.getElementById('swNewOcFallback')?.value || '').trim();
+  const ocAttach = (document.getElementById('swNewOcAttach')?.value || '').trim();
+  const ocAutoApproveEl = document.getElementById('swNewOcAutoApprove');
+  const ocAutoApprove = ocAutoApproveEl ? !!ocAutoApproveEl.checked : true;
   const acMode = (document.getElementById('swNewAcMode')?.value || '').trim();
   const isAutoclaw = runner === 'autoclaw';
   const resident = isAutoclaw ? false : !!document.getElementById('swNewResident')?.checked;
@@ -4433,6 +4562,13 @@ async function swarmCreateSubmit() {
     if (agyDisableSlash) payload.agyDisableSlash = true;
     if (agyRemoteAgent) payload.agyRemoteAgent = true;
     if (agyRemoteControl) payload.agyRemoteControl = true;
+  }
+  if (runner === 'opencode') {
+    if (ocVariant) payload.ocVariant = ocVariant;
+    if (ocAgent) payload.ocAgent = ocAgent;
+    if (ocFallbackModels) payload.ocFallbackModels = ocFallbackModels;
+    if (ocAttach) payload.ocAttach = ocAttach;
+    if (!ocAutoApprove) payload.ocAutoApprove = false;
   }
   if (isAutoclaw && acMode) {
     payload.autoclawMode = acMode;
@@ -4869,6 +5005,28 @@ async function swarmCfgSetAgyProfile() {
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, env});
   if (j && j.ok) {
     toast('Profil Antigravity mis \u00e0 jour', 'ok', 2400);
+    await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
+  }
+}
+
+async function swarmCfgSetOpencodeProfile() {
+  if (!swarmCfgAgent || !swarmSelectedInst) return;
+  const runner = swarmActiveCfgRunner();
+  const variant = (document.getElementById('swQuickOcVariant')?.value || '').trim();
+  const ocAgent = (document.getElementById('swQuickOcAgent')?.value || '').trim();
+  const fallback = (document.getElementById('swQuickOcFallback')?.value || '').trim();
+  const env = {
+    OPENCODE_VARIANT: variant,
+    OPENCODE_AGENT: ocAgent,
+    OPENCODE_FALLBACK_MODELS: fallback,
+  };
+  const attachEl = document.getElementById('swQuickOcAttach');
+  if (attachEl) env.OPENCODE_ATTACH = attachEl.value.trim();
+  const aaEl = document.getElementById('swQuickOcAutoApprove');
+  if (aaEl) env.OPENCODE_AUTO_APPROVE = aaEl.checked ? '1' : '0';
+  const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, env});
+  if (j && j.ok) {
+    toast('Profil OpenCode mis \u00e0 jour', 'ok', 2400);
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }

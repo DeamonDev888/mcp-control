@@ -7332,6 +7332,7 @@ const ACT = {
   'swarm-cfg-save': () => swarmCfgSave(),
   'swarm-cfg-set-model': () => swarmCfgSetModel(),
   'swarm-cfg-set-agy-profile': () => swarmCfgSetAgyProfile(),
+  'swarm-cfg-set-opencode-profile': () => swarmCfgSetOpencodeProfile(),
   'swarm-agy-refresh': () => swarmAgyRefresh(),
   'swarm-cfg-set-ac-mode': () => swarmCfgSetAcMode(),
   'swarm-ac-refresh': () => swarmAcRefresh(),
