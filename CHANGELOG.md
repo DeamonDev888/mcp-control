@@ -1,3 +1,9 @@
+## [0.8.46] — 2026-12-08
+
+### Essaim Swarm — Harnais natif Grokbot (xAI)
+- **Sonde & backend Grokbot (`src/swarm/harnesses.rs`, `src/swarm/actions.rs`)** : ajout de `grokbot` dans `NATIVE_RUNNERS`, sonde locale `probe_grokbot_meta()` (binaire `grokbot`/`grok`, version CLI, détection `XAI_API_KEY` sans exposer de secret, modèles xAI).
+- **Interface MCP Control (`src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui.rs`)** : promotion de Grokbot dans les 6 harnais natifs (`SWARM_NATIVE_RUNNERS`), icône SVG xAI/Grok, badge `.tag.sw-runner-grokbot`, carte **Grokbot** dans le studio de création et onglet **Grokbot** dans **Harnais & Comptes** (`X/6`).
+
 ## [0.8.45] — 2026-12-08
 
 ### Essaim Swarm — Logo officiel AutoClaw

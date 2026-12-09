@@ -92,6 +92,12 @@ fn opencode_cache() -> &'static Mutex<Option<(Instant, Value)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
+#[cfg(not(test))]
+fn grokbot_cache() -> &'static Mutex<Option<(Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 pub fn invalidate_cache(harness: &str) {
     #[cfg(not(test))]
     {
@@ -113,6 +119,11 @@ pub fn invalidate_cache(harness: &str) {
         }
         if harness == "all" || harness == "opencode" {
             if let Ok(mut c) = opencode_cache().lock() {
+                *c = None;
+            }
+        }
+        if harness == "all" || harness == "grokbot" {
+            if let Ok(mut c) = grokbot_cache().lock() {
                 *c = None;
             }
         }
@@ -239,6 +250,20 @@ pub fn probe_opencode_meta() -> Value {
 }
 
 #[cfg(test)]
+pub fn probe_grokbot_meta() -> Value {
+    attach_update_info(
+        "grokbot",
+        json!({
+            "installed": true,
+            "version": "1.0.0",
+            "binary": "C:\\Users\\u\\AppData\\Roaming\\npm\\grokbot.cmd",
+            "has_api_key": true,
+            "models": ["grok-4", "grok-4-fast", "grok-code-fast-1"],
+        }),
+    )
+}
+
+#[cfg(test)]
 pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Value {
     let latest = match harness {
         "claude" => Some("2.1.15".to_string()),
@@ -246,6 +271,7 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
         "antigravity" => Some("1.5.24".to_string()),
         "autoclaw" => current_version.map(String::from),
         "opencode" => Some("1.1.5".to_string()),
+        "grokbot" => current_version.map(String::from),
         _ => None,
     };
     let avail = match (latest.as_deref(), current_version) {
@@ -274,7 +300,7 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
 pub fn run_harness_update(harness: &str) -> Result<Value, String> {
     if !matches!(
         harness,
-        "claude" | "hermes" | "antigravity" | "autoclaw" | "opencode"
+        "claude" | "hermes" | "antigravity" | "autoclaw" | "opencode" | "grokbot"
     ) {
         return Err(format!("harnais inconnu : {harness}"));
     }
@@ -1394,6 +1420,90 @@ pub fn probe_opencode_meta() -> Value {
 }
 
 #[cfg(not(test))]
+fn find_grokbot_binary() -> Option<PathBuf> {
+    if let Some(env_bin) = std::env::var_os("GROKBOT_BIN").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(env_bin);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = PathBuf::from(home);
+        let candidates: Vec<PathBuf> = if cfg!(windows) {
+            let mut v = vec![h.join(".grokbot").join("bin").join("grokbot.exe")];
+            let roaming = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| h.join("AppData").join("Roaming"));
+            v.push(roaming.join("npm").join("grokbot.cmd"));
+            v.push(roaming.join("npm").join("grok.cmd"));
+            v
+        } else {
+            vec![
+                h.join(".grokbot").join("bin").join("grokbot"),
+                h.join(".local").join("bin").join("grokbot"),
+                h.join(".local").join("bin").join("grok"),
+            ]
+        };
+        for c in candidates {
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        let names: &[&str] = if cfg!(windows) {
+            &[
+                "grokbot.exe",
+                "grokbot.cmd",
+                "grokbot",
+                "grok.exe",
+                "grok.cmd",
+                "grok",
+            ]
+        } else {
+            &["grokbot", "grok"]
+        };
+        for dir in std::env::split_paths(&path) {
+            for name in names {
+                let cand = dir.join(name);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(test))]
+pub fn probe_grokbot_meta() -> Value {
+    if let Ok(cache) = grokbot_cache().lock() {
+        if let Some((ts, cached)) = cache.as_ref() {
+            if ts.elapsed() < HARNESS_CACHE_TTL {
+                return attach_update_info("grokbot", cached.clone());
+            }
+        }
+    }
+    let bin = find_grokbot_binary();
+    let installed = bin.is_some();
+    let version = bin
+        .as_deref()
+        .and_then(|b| run_version_cmd(b, &["--version"]));
+    let has_api_key = std::env::var_os("XAI_API_KEY").is_some_and(|v| !v.is_empty());
+    let meta = json!({
+        "installed": installed,
+        "version": version,
+        "binary": bin.as_deref().map(|b| b.display().to_string()),
+        "has_api_key": has_api_key,
+        "models": ["grok-4", "grok-4-fast", "grok-code-fast-1", "grok-3", "grok-3-mini"],
+    });
+    if let Ok(mut cache) = grokbot_cache().lock() {
+        *cache = Some((Instant::now(), meta.clone()));
+    }
+    attach_update_info("grokbot", meta)
+}
+
+#[cfg(not(test))]
 fn fetch_https_json(url: &str) -> Option<Value> {
     let mut c = crate::probe::system_command("curl");
     crate::probe::probe_hidden_cmd(&mut c);
@@ -1504,6 +1614,10 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
                 .and_then(|d| d.get("version").and_then(Value::as_str).map(String::from));
             (v, None)
         }
+        "grokbot" => (
+            current_version.map(String::from),
+            Some("Mise \u{00e0} jour g\u{00e9}r\u{00e9}e via le CLI grokbot / npm".to_string()),
+        ),
         _ => (None, None),
     };
     let avail = match (latest.as_deref(), current_version) {
@@ -1563,6 +1677,13 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
                 .ok_or_else(|| "CLI opencode introuvable sur cette machine".to_string())?,
             &["upgrade"],
         ),
+        "grokbot" => {
+            return Ok(json!({
+                "harness": "grokbot",
+                "updated": false,
+                "output": "Mettez \u{00e0} jour grokbot via votre gestionnaire de paquets (npm / cargo) puis actualisez la sonde.",
+            }));
+        }
         other => return Err(format!("harnais inconnu : {other}")),
     };
     let mut cmd = std::process::Command::new(&bin);

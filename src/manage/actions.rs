@@ -109,6 +109,7 @@ pub const ACTIONS: &[&str] = &[
     "swarm_resident_memory_store",
     "swarm_resident_memory_forget",
     "swarm_resident_reload",
+    "swarm_rebuild_agent",
 ];
 
 /// Port HTTP LOCAL d'un serveur (None : stdio, ou serveur distant). Un hôte
@@ -170,7 +171,7 @@ fn is_via_ssh_http(state: &Arc<AppState>, id: &str) -> bool {
         .is_some_and(|s| s.via_ssh && matches!(s.transport, Transport::Http { .. }))
 }
 
-fn ssh_server_context(
+pub(crate) fn ssh_server_context(
     state: &Arc<AppState>,
     id: &str,
 ) -> Option<(crate::types::SshHost, u16, Option<u32>, Option<String>)> {

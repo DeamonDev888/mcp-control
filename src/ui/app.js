@@ -7309,6 +7309,7 @@ const ACT = {
   'swarm-res-stop': el => swarmResStop(el.dataset.id, el.dataset.clear === '1'),
   'swarm-res-logs': el => swarmToggleResLogs(el.dataset.id),
   'swarm-res-reload': el => swarmResReload(el.dataset.id),
+  'swarm-rebuild': el => swarmRebuildAgent(el.dataset.inst, el.dataset.name),
   'swarm-res-mem-toggle': el => swarmToggleResMemory(el.dataset.id),
   'swarm-res-mem-search': el => swarmSearchResMemory(el.dataset.id),
   'swarm-res-mem-store': el => swarmStoreResMemory(el.dataset.id),

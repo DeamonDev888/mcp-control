@@ -727,8 +727,14 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] =
-    &["claude", "hermes", "antigravity", "autoclaw", "opencode"];
+pub(crate) const NATIVE_RUNNERS: &[&str] = &[
+    "claude",
+    "hermes",
+    "antigravity",
+    "autoclaw",
+    "opencode",
+    "grokbot",
+];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
@@ -850,6 +856,219 @@ fn merge_resident_list(agents: &mut [Value], list: &Value) {
             }
         }
     }
+}
+
+/// (date de compilation en secondes Unix, ligne `--version`) d'un binaire d'agent.
+type BinInfo = (Option<u64>, Option<String>);
+
+/// Durée de vie du cache des sondes de binaires (un exec SSH par instance au plus).
+const BINARY_INFO_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Cache par instance : instant de la sonde, chemins demandés, résultats.
+type BinCache = HashMap<String, (Instant, Vec<String>, HashMap<String, BinInfo>)>;
+
+fn binary_info_cache() -> &'static Mutex<BinCache> {
+    static C: OnceLock<Mutex<BinCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Oublie la sonde d'une instance (après un rebuild : la date doit suivre).
+fn invalidate_binary_info(inst_id: &str) {
+    if let Ok(mut c) = binary_info_cache().lock() {
+        c.remove(inst_id);
+    }
+}
+
+/// Date de compilation et version des binaires dédiés des agents d'une instance
+/// (`executable` de `list_agents`), sur la machine de l'instance : fichiers locaux,
+/// ou un seul exec SSH pour tous les chemins. Mis en cache [`BINARY_INFO_TTL`].
+fn agent_binaries_info(
+    state: &Arc<AppState>,
+    inst_id: &str,
+    via_ssh: bool,
+    mut paths: Vec<String>,
+) -> HashMap<String, BinInfo> {
+    paths.sort();
+    paths.dedup();
+    if let Ok(c) = binary_info_cache().lock() {
+        if let Some((at, p, map)) = c.get(inst_id) {
+            if at.elapsed() < BINARY_INFO_TTL && *p == paths {
+                return map.clone();
+            }
+        }
+    }
+    let map: HashMap<String, BinInfo> = if via_ssh {
+        match manage::ssh_server_context(state, inst_id) {
+            Some((sh, _, _, os)) => crate::probe::ssh_binaries_info(
+                &crate::probe::SshTarget::from_host(&sh),
+                os.as_deref(),
+                &paths,
+            )
+            .unwrap_or_default(),
+            None => HashMap::new(),
+        }
+    } else {
+        paths
+            .iter()
+            .filter_map(|p| crate::probe::local_binary_info(p).map(|i| (p.clone(), i)))
+            .collect()
+    };
+    if let Ok(mut c) = binary_info_cache().lock() {
+        c.insert(inst_id.to_string(), (Instant::now(), paths, map.clone()));
+    }
+    map
+}
+
+/// Ajoute `binary_built_at` / `binary_version` aux agents compilés d'une instance.
+fn enrich_agents_binaries(state: &Arc<AppState>, inst_id: &str, via_ssh: bool, agents: &mut Value) {
+    let Some(arr) = agents.as_array_mut() else {
+        return;
+    };
+    let paths: Vec<String> = arr
+        .iter()
+        .filter_map(|a| a.get("executable").and_then(Value::as_str))
+        .filter(|p| !p.trim().is_empty())
+        .map(String::from)
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let info = agent_binaries_info(state, inst_id, via_ssh, paths);
+    for a in arr {
+        let Some(p) = a.get("executable").and_then(Value::as_str).map(String::from) else {
+            continue;
+        };
+        if let (Some((mtime, ver)), Some(obj)) = (info.get(&p), a.as_object_mut()) {
+            obj.insert("binary_built_at".into(), json!(mtime));
+            obj.insert("binary_version".into(), json!(ver));
+        }
+    }
+}
+
+/// Nom d'agent sûr pour une ligne de commande (`[A-Za-z0-9_-]`, 1..=64).
+fn agent_name_safe(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Workspace passé à une commande swarm-control (`-w X`, `--workspace X`, `--workspace=X`).
+fn workspace_from_args(args: &[String]) -> Option<String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "-w" || a == "--workspace" {
+            return it.next().cloned();
+        }
+        if let Some(v) = a.strip_prefix("--workspace=") {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+/// Arguments de `swarm-control [-w WS] build AGENT`.
+fn build_args(workspace: Option<&str>, agent: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(ws) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        args.push("--workspace".to_string());
+        args.push(ws.to_string());
+    }
+    args.push("build".to_string());
+    args.push(agent.to_string());
+    args
+}
+
+/// Lance en arrière-plan `swarm-control build <agent>` sur la machine de l'instance
+/// (régénère le crate à la version de l'instance puis recompile le binaire dédié ;
+/// journal dans `<ws>/logs/build-<agent>.log`). Sous Linux, l'ancien binaire est
+/// d'abord renommé (`.old`) : un binaire en cours d'exécution ne peut pas être écrasé
+/// (ETXTBSY), et il est restauré si la compilation échoue.
+fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Value, String> {
+    if !agent_name_safe(agent) {
+        return Err(format!("nom d'agent invalide : {agent}"));
+    }
+    let (via_ssh, start_cmd, detected_ws) = {
+        let servers = lockv(&state.servers);
+        let s = servers
+            .iter()
+            .find(|s| s.id == inst_id)
+            .ok_or_else(|| "instance Swarm-control inconnue".to_string())?;
+        let ws = detect_server(s).and_then(|m| m.workspace);
+        (s.via_ssh, s.start_cmd.clone(), ws)
+    };
+    // Chemin du binaire de l'agent, connu par le dernier list_agents de l'instance.
+    let agent_exe: Option<String> = last_agents_cache().lock().ok().and_then(|c| {
+        c.get(inst_id).and_then(|arr| {
+            arr.iter()
+                .find(|a| a.get("name").and_then(Value::as_str) == Some(agent))
+                .and_then(|a| a.get("executable").and_then(Value::as_str))
+                .map(String::from)
+        })
+    });
+    if via_ssh {
+        let (sh, port, _, os) = manage::ssh_server_context(state, inst_id)
+            .ok_or("machine SSH non enregistrée — réenregistre-la dans Machines")?;
+        let target = crate::probe::SshTarget::from_host(&sh);
+        let proc_info = crate::probe::ssh_inspect_port_process(&target, os.as_deref(), port)?;
+        let workspace = workspace_from_args(&proc_info.args).or(detected_ws);
+        let args = build_args(workspace.as_deref(), agent);
+        let is_win = os
+            .as_deref()
+            .is_some_and(|o| o.to_ascii_lowercase().contains("win"));
+        let cmd = if is_win {
+            crate::types::StartCmd {
+                program: proc_info.exe.clone(),
+                args,
+                workdir: proc_info.cwd.clone(),
+                env: Vec::new(),
+            }
+        } else {
+            // sh -c 'exe "$@"' : chemins passés en arguments positionnels, jamais
+            // interpolés dans le script.
+            let script = "bin=\"$1\"; shift; exe=\"$1\"; shift; \
+                          [ -n \"$bin\" ] && [ -f \"$bin\" ] && mv -f \"$bin\" \"$bin.old\"; \
+                          if \"$exe\" \"$@\"; then [ -n \"$bin\" ] && rm -f \"$bin.old\"; \
+                          else [ -n \"$bin\" ] && [ ! -f \"$bin\" ] && [ -f \"$bin.old\" ] && mv -f \"$bin.old\" \"$bin\"; fi";
+            let mut sh_args = vec![
+                "-c".to_string(),
+                script.to_string(),
+                "mcc-rebuild".to_string(),
+                agent_exe.clone().unwrap_or_default(),
+                proc_info.exe.clone(),
+            ];
+            sh_args.extend(args);
+            crate::types::StartCmd {
+                program: "sh".to_string(),
+                args: sh_args,
+                workdir: proc_info.cwd.clone(),
+                env: Vec::new(),
+            }
+        };
+        let pid = crate::probe::ssh_spawn_remote(&target, os.as_deref(), &cmd)?;
+        invalidate_binary_info(inst_id);
+        manage::add_log(
+            state,
+            "info",
+            &format!("[swarm] rebuild '{agent}' lancé sur {} ({})", sh.ip, proc_info.exe),
+        );
+        return Ok(json!({"ok": true, "pid": pid, "host": sh.ip, "workspace": workspace}));
+    }
+    let sc = start_cmd.ok_or(
+        "instance locale non lancée par MCP Control : lancez `swarm-control build <agent>` à la main",
+    )?;
+    let workspace = workspace_from_args(&sc.args).or(detected_ws);
+    let args = build_args(workspace.as_deref(), agent);
+    crate::probe::spawn_process(&sc.program, &args, sc.workdir.as_deref(), &sc.env)?;
+    invalidate_binary_info(inst_id);
+    manage::add_log(
+        state,
+        "info",
+        &format!("[swarm] rebuild '{agent}' lancé en local ({})", sc.program),
+    );
+    Ok(json!({"ok": true, "workspace": workspace}))
 }
 
 fn build_overview(state: &Arc<AppState>) -> Value {
@@ -1111,6 +1330,8 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                         }
                         #[cfg(test)]
                         let _ = auto_followed_ref;
+                        // Date de compilation + version des binaires dédiés (agents compilés).
+                        enrich_agents_binaries(&st, &inst.id, inst.via_ssh, &mut agents);
                     }
                     json!({
                         "id": inst.id,
@@ -1268,6 +1489,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         "hermes": super::harnesses::probe_hermes_meta(),
         "claude": super::harnesses::probe_claude_meta(),
         "opencode": super::harnesses::probe_opencode_meta(),
+        "grokbot": super::harnesses::probe_grokbot_meta(),
     })
 }
 
@@ -1301,6 +1523,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
                         "opencode": super::harnesses::probe_opencode_meta(),
+                        "grokbot": super::harnesses::probe_grokbot_meta(),
                     }));
                 }
             }
@@ -1321,11 +1544,19 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
                         "opencode": super::harnesses::probe_opencode_meta(),
+                        "grokbot": super::harnesses::probe_grokbot_meta(),
                     })
                 }
                 "check_update" => {
                     let targets: Vec<&str> = if harness == "all" {
-                        vec!["autoclaw", "hermes", "antigravity", "claude", "opencode"]
+                        vec![
+                            "autoclaw",
+                            "hermes",
+                            "antigravity",
+                            "claude",
+                            "opencode",
+                            "grokbot",
+                        ]
                     } else {
                         vec![harness.as_str()]
                     };
@@ -1337,6 +1568,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             "antigravity" => probe_antigravity_meta(),
                             "claude" => super::harnesses::probe_claude_meta(),
                             "opencode" => super::harnesses::probe_opencode_meta(),
+                            "grokbot" => super::harnesses::probe_grokbot_meta(),
                             _ => continue,
                         };
                         let cur = meta.get("version").and_then(Value::as_str);
@@ -1350,6 +1582,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
                         "opencode": super::harnesses::probe_opencode_meta(),
+                        "grokbot": super::harnesses::probe_grokbot_meta(),
                     })
                 }
                 "update" => {
@@ -1371,6 +1604,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                                 "hermes": super::harnesses::probe_hermes_meta(),
                                 "claude": super::harnesses::probe_claude_meta(),
                                 "opencode": super::harnesses::probe_opencode_meta(),
+                                "grokbot": super::harnesses::probe_grokbot_meta(),
                             })
                         }
                         Err(e) => json!({"ok": false, "error": e}),
@@ -1902,6 +2136,19 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "followed_id": followed_id,
                     })
                 }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+
+        "swarm_rebuild_agent" => {
+            let Some(inst) = req_str(req, "instance_id") else {
+                return Some(json!({"ok": false, "error": "instance_id manquant"}));
+            };
+            let Some(name) = req_str(req, "name") else {
+                return Some(json!({"ok": false, "error": "nom d'agent manquant"}));
+            };
+            match rebuild_agent(state, inst, name) {
+                Ok(v) => v,
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
@@ -2798,6 +3045,42 @@ fn sanitize_parallel_tasks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_commande_et_garde_du_nom() {
+        assert!(agent_name_safe("sniperbot_analyst"));
+        assert!(agent_name_safe("trade-4"));
+        for bad in ["", "-x", "a b", "a;rm", "../x", "a/b", "$(id)"] {
+            assert!(!agent_name_safe(bad), "{bad:?} doit être refusé");
+        }
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(workspace_from_args(&s(&["serve", "-w", "/ws"])).as_deref(), Some("/ws"));
+        assert_eq!(
+            workspace_from_args(&s(&["--workspace=/a b", "serve"])).as_deref(),
+            Some("/a b")
+        );
+        assert_eq!(workspace_from_args(&s(&["serve", "-p", "23081"])), None);
+        assert_eq!(build_args(Some("/ws"), "bob"), s(&["--workspace", "/ws", "build", "bob"]));
+        assert_eq!(build_args(Some("  "), "bob"), s(&["build", "bob"]));
+        assert_eq!(build_args(None, "bob"), s(&["build", "bob"]));
+    }
+
+    #[test]
+    fn binaires_enrichis_seulement_pour_les_agents_compiles() {
+        let st = test_state();
+        let mut agents = json!([
+            {"name": "a", "executable": "/chemin/inexistant/a"},
+            {"name": "b"}
+        ]);
+        enrich_agents_binaries(&st, "inst-x", false, &mut agents);
+        // Binaire absent : aucune donnée inventée.
+        assert!(agents[0].get("binary_built_at").is_none());
+        assert!(agents[1].get("binary_built_at").is_none());
+        let exe = std::env::current_exe().unwrap();
+        let mut agents = json!([{"name": "c", "executable": exe.display().to_string()}]);
+        enrich_agents_binaries(&st, "inst-y", false, &mut agents);
+        assert!(agents[0]["binary_built_at"].as_u64().unwrap_or(0) > 0);
+    }
     use crate::types::{Origin, Settings, ToolInfo};
     use std::collections::VecDeque;
 

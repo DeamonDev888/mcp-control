@@ -4864,6 +4864,108 @@ pub fn ssh_spawn_remote(
     Ok(parse_remote_pid(&out))
 }
 
+/// Date de modification (secondes Unix) et ligne `--version` de binaires
+/// d'agents compilés sur une machine distante, en un seul exec SSH.
+/// Chemin → (mtime, version). Un chemin absent ou illisible est omis.
+/// Windows : date seule (pas de `--version`, qui pourrait bloquer sans timeout).
+pub fn ssh_binaries_info(
+    target: &SshTarget<'_>,
+    os_hint: Option<&str>,
+    paths: &[String],
+) -> Result<std::collections::HashMap<String, (Option<u64>, Option<String>)>, String> {
+    let mut out_map = std::collections::HashMap::new();
+    if paths.is_empty() {
+        return Ok(out_map);
+    }
+    let is_win = os_hint.is_some_and(|o| normalize_remote_os(o) == "windows");
+    let remote = if is_win {
+        let mut items = Vec::with_capacity(paths.len());
+        for p in paths {
+            items.push(ps_quote(p)?);
+        }
+        let ps = format!(
+            "foreach ($p in @({})) {{ $i = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; \
+             if ($i) {{ $m = [DateTimeOffset]::new($i.LastWriteTimeUtc).ToUnixTimeSeconds(); \
+             Write-Output ('__BIN__' + $m + '||' + $p) }} }}",
+            items.join(", ")
+        );
+        format!(
+            "powershell -NoProfile -NonInteractive -Command {}",
+            ps_quote(&ps)?
+        )
+    } else {
+        let mut items = Vec::with_capacity(paths.len());
+        for p in paths {
+            items.push(posix_shell_quote(p)?);
+        }
+        format!(
+            "for p in {}; do [ -f \"$p\" ] || continue; m=$(stat -c %Y -- \"$p\" 2>/dev/null); \
+             v=$(timeout 3 \"$p\" --version </dev/null 2>/dev/null | head -n1 | tr -d '|\\r'); \
+             printf '__BIN__%s|%s|%s\\n' \"$m\" \"$v\" \"$p\"; done",
+            items.join(" ")
+        )
+    };
+    let out = ssh_exec_target(target, &remote, 15)?;
+    for line in out.lines() {
+        let Some(rest) = line.trim().strip_prefix("__BIN__") else {
+            continue;
+        };
+        let mut it = rest.splitn(3, '|');
+        let (Some(m), Some(v), Some(p)) = (it.next(), it.next(), it.next()) else {
+            continue;
+        };
+        let mtime = m.trim().parse::<u64>().ok();
+        let ver = Some(v.trim()).filter(|s| !s.is_empty()).map(String::from);
+        out_map.insert(p.trim().to_string(), (mtime, ver));
+    }
+    Ok(out_map)
+}
+
+/// Équivalent local de [`ssh_binaries_info`] pour un binaire : mtime et ligne
+/// `--version` (attente bornée à 3 s, process tué au-delà).
+pub fn local_binary_info(path: &str) -> Option<(Option<u64>, Option<String>)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let mut cmd = Command::new(path);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hidden(&mut cmd);
+    let version = cmd.spawn().ok().and_then(|mut child| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(30))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        let mut buf = String::new();
+        use std::io::Read as _;
+        child.stdout.take()?.read_to_string(&mut buf).ok()?;
+        buf.lines()
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    });
+    Some((mtime, version))
+}
+
 fn parse_remote_pid(out: &str) -> Option<u32> {
     let (_, rest) = out.split_once("__MCC_PID_")?;
     let (digits, _) = rest.split_once("__")?;

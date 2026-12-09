@@ -15,6 +15,7 @@
 .tag.sw-runner-antigravity{background:rgba(66,133,244,.12);border-color:rgba(66,133,244,.35);color:var(--t1)}
 .tag.sw-runner-autoclaw{background:rgba(45,212,191,.13);border-color:rgba(45,212,191,.38);color:var(--t1)}
 .tag.sw-runner-opencode{background:rgba(16,185,129,.13);border-color:rgba(16,185,129,.38);color:var(--t1)}
+.tag.sw-runner-grokbot{background:rgba(244,244,245,.12);border-color:rgba(244,244,245,.34);color:var(--t1)}
 .sw-runner-ico{width:0.875rem;height:0.875rem;flex-shrink:0;display:block;border-radius:2px}
 .sw-runner-ico.is-hermes{background:#fff;border-radius:3px;object-fit:contain;padding:1px;box-sizing:border-box}
 .sw-runner-ico.lg{width:1.125rem;height:1.125rem;border-radius:3px}
@@ -480,3 +481,9 @@
   .sw-kpis,.sw-agent-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .sw-grid{grid-template-columns:1fr}
 }
+/* Binaire compilé d'un agent : version, date de compilation, bouton Rebuild */
+.sw-build-pill{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sw-build-pill.is-stale{color:var(--warn,#d97706);border-color:currentColor}
+.sw-rebuild-btn{padding:2px 8px;font-size:11px;line-height:1.4;display:inline-flex;align-items:center;gap:4px}
+.sw-rebuild-btn svg{width:12px;height:12px}
+.sw-rebuild-btn[disabled]{opacity:.65;cursor:progress}

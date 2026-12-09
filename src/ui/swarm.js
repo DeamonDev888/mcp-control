@@ -67,8 +67,8 @@ let swarmParallelDraft = [
 // les 7 génériques intégrés et tout `<workspace>/runners/<nom>.json` n'en ont pas.
 // Ces listes ne sont que des suggestions : swarm-control ne publie pas encore les
 // runners qu'il connaît, c'est l'instance qui accepte ou refuse le nom saisi.
-const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'autoclaw', 'opencode'];
-const SWARM_GENERIC_RUNNERS = ['kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot'];
+const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'autoclaw', 'opencode', 'grokbot'];
+const SWARM_GENERIC_RUNNERS = ['kilo', 'gemini', 'qwen', 'cline', 'openclaw'];
 const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 function swarmRunnerDatalist() {
@@ -127,6 +127,7 @@ const SWARM_RUNNER_META = {
   antigravity: 'Google Antigravity',
   autoclaw: 'AutoClaw (Z.AI · zcode)',
   opencode: 'OpenCode CLI',
+  grokbot: 'Grokbot (xAI)',
   gemini: 'Gemini CLI',
   codex: 'OpenAI Codex',
 };
@@ -147,6 +148,10 @@ const SWARM_RUNNER_ICONS = {
   opencode: {
     vb: '0 0 512 512',
     body: `<rect width="512" height="512" rx="96" fill="#131010"/><path d="M320 224V352H192V224H320Z" fill="#5A5858"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="#FFFFFF"/>`,
+  },
+  grokbot: {
+    vb: '0 0 24 24',
+    body: `<rect width="24" height="24" rx="5" fill="#111113"/><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" d="M16.5 7.5A6.5 6.5 0 1 0 18.5 12"/><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" d="M9.5 14.5 18 6"/>`,
   },
   gemini: {
     vb: '0 0 24 24',
@@ -1014,7 +1019,7 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     acDoc: Boolean(swarmAutoclawDoctor),
     acInsp: swarmAutoclawInspect ? swarmAutoclawInspect.name : '',
     acLive: swarmAutoclawLive ? (swarmAutoclawLive.profiles || []).length : 0,
-    harnesses: ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode'].map(k => {
+    harnesses: ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode', 'grokbot'].map(k => {
       const m = swarmHarnessMetaFor(k);
       return [
         k,
@@ -1120,7 +1125,7 @@ function renderSwarmView(skipIfSame) {
   agents.forEach(a => { const r = a.runner || 'claude'; runnerCounts[r] = (runnerCounts[r] || 0) + 1; });
   const runnerSub = Object.keys(runnerCounts).length
     ? Object.entries(runnerCounts).map(([k, n]) => `${n} ${k}`).join(' \u00b7 ')
-    : 'claude \u00b7 hermes \u00b7 antigravity \u00b7 autoclaw \u00b7 opencode';
+    : 'claude \u00b7 hermes \u00b7 antigravity \u00b7 autoclaw \u00b7 opencode \u00b7 grokbot';
 
   const instKpiCls = upInsts.length > 0 ? 'accent-ok' : (insts.length > 0 ? 'accent-warn' : '');
   const instKpiVal = insts.length > 0 ? `${upInsts.length}/${insts.length} UP` : 'Absent';
@@ -1453,7 +1458,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
       <div class="sw-node-meta">
         ${agCls ? `<span class="tag swarm-res">${esc(agCls)}</span>` : '<span class="tag swarm-res">r&eacute;sident</span>'}
         ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-        ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
+        ${swarmBuildBadges(agName, '', st, r.version)}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
         ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">sess ${esc(String(st.session).slice(0, 8))}</span>` : ''}
@@ -1769,7 +1774,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
   ).join('');
 
-  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0, opencode: 0};
+  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0, opencode: 0, grokbot: 0};
   agents.forEach(a => {
     const r = a.runner || 'claude';
     runnerCounts[r] = (runnerCounts[r] || 0) + 1;
@@ -1781,6 +1786,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
   const agyMeta = (swarmData && swarmData.antigravity) || {};
   const acMeta = swarmAutoclawMeta();
   const ocMeta = swarmHarnessMetaFor('opencode');
+  const gbMeta = swarmHarnessMetaFor('grokbot');
   const acProfiles = isRemoteSsh ? [] : swarmAutoclawProfiles();
 
   const hermesAgentNames = agents.filter(a => a.runner === 'hermes').map(a => a.name);
@@ -1896,6 +1902,12 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
       title: 'OpenCode',
       badge: `${runnerVerBadge(ocMeta, 'CLI absent')}${runnerCounts.opencode ? `<span class="tag sw-idle">${esc(String(runnerCounts.opencode))} configur&eacute;${runnerCounts.opencode > 1 ? 's' : ''}</span>` : (ocMeta.free_count ? `<span class="tag swarm-res">${esc(String(ocMeta.free_count))} gratuits</span>` : '')}`,
       sub: 'OpenCode CLI (.opencode/, MCP via OPENCODE_CONFIG_CONTENT, mod\u00e8les gratuits & fallback)',
+    },
+    {
+      id: 'grokbot',
+      title: 'Grokbot',
+      badge: `${runnerVerBadge(gbMeta, 'CLI absent')}${runnerCounts.grokbot ? `<span class="tag sw-idle">${esc(String(runnerCounts.grokbot))} configur&eacute;${runnerCounts.grokbot > 1 ? 's' : ''}</span>` : (gbMeta.has_api_key ? '<span class="tag swarm-res">XAI_API_KEY</span>' : '')}`,
+      sub: 'Grokbot CLI xAI (.grokbot/, --output-format json, --resume, MCP & fallback)',
     },
   ];
   const runnerCards = runnerDefs.map(r => {
@@ -2259,6 +2271,7 @@ function renderSwarmAgentsTab(insts, agents) {
           ${mcpCount ? `<span class="d-meta-pill" title="${esc(a.mcpServers.join(', '))}">${esc(String(mcpCount))} MCP</span>` : ''}
           ${a.hasSession ? `<span class="tag sw-idle" title="${esc(a.sessionId || 'session active')}">session</span>` : ''}
           ${a.running && isRes ? '<span class="tag sw-busy">running</span>' : ''}
+          ${swarmBuildBadges(a.name, a._instanceId, matchedRes ? (swarmResidentLive[matchedRes.id] || matchedRes.status || {}) : {}, matchedRes && matchedRes.version)}
           ${resUrl ? `<span class="srow-pill">${esc(resUrl.replace(/^https?:\/\//, ''))}</span>` : ''}
         </div>
         ${a.warning ? `<div class="sw-card-err">${esc(a.warning)}</div>` : ''}
@@ -3008,7 +3021,7 @@ function swarmHermesYamlModel(yaml) {
 function swarmIsCfgFileWritable(file, runner, isGlobalRo) {
   if (isGlobalRo || !file || file === '.env') return false;
   if (runner === 'antigravity') return ['prompt.md', 'settings.json', 'skill.md'].includes(file);
-  if (runner === 'opencode') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'].includes(file);
+  if (runner === 'opencode' || runner === 'grokbot') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'].includes(file);
   return ['prompt.md', 'settings.json', '.mcp.json', 'skill.md'].includes(file);
 }
 
@@ -3432,6 +3445,7 @@ function renderSwarmAgentWorkspace(opts) {
         : '<span class="sw-status-pill is-idle"><span class="sw-status-dot" aria-hidden="true"></span>INACTIF</span>');
 
   const resServerId = (resServer && resServer.id) || '';
+  const resEntryVersion = (resEntry && resEntry.version) || (resServer && resServer.version) || '';
   const consoleTgt = resServerId ? ('res:' + resServerId) : (instId ? ('inst:' + instId + ':' + agName) : '');
   const offlineInst = insts.find(i => i.state !== 'UP');
 
@@ -3675,7 +3689,7 @@ function renderSwarmAgentWorkspace(opts) {
         ${sameNameRunners.length > 1 ? `<div class="sw-preset-row"><span>Profils disponibles :</span>${sameNameRunners.map(a => `<button type="button" class="sw-preset-chip ${a.runner === activeRunner ? 'is-sel' : ''}" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${esc(a.runner || '?')}</button>`).join('')}</div>` : ''}
         <div class="sw-toolbar">
           <button type="button" data-act="swarm-clone-harness" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}" ${(!instId || isGlobalRo) ? 'disabled' : ''}>Dupliquer vers un autre harnais&hellip;</button>
-          ${['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
+          ${['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode', 'grokbot'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
         </div>
       </div>
     </div>
@@ -3866,7 +3880,7 @@ function renderSwarmAgentWorkspace(opts) {
               <h2 class="sw-studio-title">${esc(agName || 'Agent')}</h2>
               ${statusPill}
               ${swarmRunnerBadge(activeRunner)}
-              ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Binaire compil&eacute; non align&eacute; avec Swarm-control">REBUILD REQUIS</span>' : ''}
+              ${swarmBuildBadges(agName, instId, st, resEntryVersion)}
             </div>
             <div class="sw-toolbar">
               ${renderClassSelect(agName, resServerId, agCls, instId, activeRunner)}
@@ -3945,7 +3959,7 @@ function swarmAvailableCfgFiles(filesMap, runner) {
   const keys = Object.keys(filesMap || {});
   if (!keys.length) {
     if (runner === 'antigravity') return ['prompt.md', 'settings.json', 'skill.md'];
-    if (runner === 'opencode') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'];
+    if (runner === 'opencode' || runner === 'grokbot') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'];
     if (runner === 'autoclaw') return ['prompt.md', 'settings.json'];
     if (runner === 'hermes') return ['prompt.md', 'settings.json', '.mcp.json', '.env'];
     return ['prompt.md', 'settings.json', '.mcp.json', 'skill.md'];
@@ -3996,7 +4010,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       <div class="sw-status-meta">
         <span class="tag ${stName === 'busy' ? 'sw-busy' : (selectedRes.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
         ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-        ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
+        ${swarmBuildBadges(selectedRes.agent || selectedRes.label, '', st, selectedRes.version)}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
         ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
@@ -4227,6 +4241,91 @@ function renderSwarmRunsTab(insts, agents, jobs) {
 
 /* ===== Vues intégrées dans la fiche Détail d'un agent résident Swarm ===== */
 
+/* ===== Binaire compilé d'un agent : version, date de compilation, rebuild ===== */
+const swarmRebuilding = {};
+
+/* Entrée list_agents (et son instance) d'un agent, l'instance donnée en priorité. */
+function swarmAgentEntry(agentName, instId) {
+  const insts = (swarmData && swarmData.instances) || [];
+  const low = String(agentName || '').toLowerCase();
+  if (!low) return {inst: null, agent: null};
+  const ordered = instId ? [...insts.filter(i => i.id === instId), ...insts.filter(i => i.id !== instId)] : insts;
+  for (const inst of ordered) {
+    const agent = (inst.agents || []).find(a => String(a.name || '').toLowerCase() === low);
+    if (agent) return {inst, agent};
+  }
+  return {inst: insts.find(i => i.id === instId) || null, agent: null};
+}
+
+/* « swarm-agent-x 0.6.3 » -> « 0.6.3 » (sinon la ligne telle quelle). */
+function swarmVersionOf(line) {
+  const s = String(line || '').trim();
+  const m = s.match(/\d+\.\d+\.\d+[0-9A-Za-z.+-]*/);
+  return m ? m[0] : s;
+}
+
+function swarmFmtBuildDate(secs) {
+  const d = new Date(Number(secs) * 1000);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+
+/* Pastilles version + date de compilation, tag REBUILD REQUIS et bouton Rebuild.
+   `st` : document status du résident (rebuildNeeded : null = jamais compilé). */
+function swarmBuildBadges(agentName, instId, st, fallbackVersion) {
+  st = st || {};
+  const {inst, agent} = swarmAgentEntry(agentName, instId);
+  const compiled = Boolean(agent && agent.executable) || typeof st.rebuildNeeded === 'boolean';
+  if (!compiled) return '';
+  const rawVer = (agent && agent.binary_version) || fallbackVersion || '';
+  const ver = rawVer ? swarmVersionOf(rawVer) : '';
+  const instVer = inst && inst.version ? swarmVersionOf(inst.version) : '';
+  const builtAt = agent && agent.binary_built_at;
+  const when = builtAt ? swarmFmtBuildDate(builtAt) : '';
+  let html = '';
+  if (ver) {
+    const tip = `Version du binaire compilé : ${rawVer}${instVer ? ` — instance Swarm-control v${instVer}` : ''}`;
+    html += `<span class="d-meta-pill sw-build-pill${instVer && ver !== instVer ? ' is-stale' : ''}" title="${esc(tip)}">v${esc(ver)}</span>`;
+  }
+  if (when) {
+    const tip = `Binaire compilé le ${when}${agent && agent.executable ? ` — ${agent.executable}` : ''}`;
+    html += `<span class="d-meta-pill sw-build-pill" title="${esc(tip)}">compilé le ${esc(when)}</span>`;
+  }
+  if (st.rebuildNeeded === true) {
+    const why = `Le binaire compilé de cet agent n'est pas à la version de l'instance Swarm-control${instVer ? ` (v${instVer})` : ''}`;
+    html += `<span class="tag sw-busy" title="${esc(why)}">REBUILD REQUIS</span>`;
+    const key = (inst ? inst.id : '') + ':' + String(agentName || '').toLowerCase();
+    const pending = swarmRebuilding[key] && (Date.now() - swarmRebuilding[key]) < 10 * 60 * 1000;
+    if (inst && inst.state === 'UP') {
+      html += pending
+        ? `<button type="button" class="sw-rebuild-btn" disabled title="Compilation en cours sur la machine de l'instance (journal : logs/build-${esc(agentName)}.log)">${ic('refresh')} Rebuild en cours&hellip;</button>`
+        : `<button type="button" class="sw-rebuild-btn primary" data-act="swarm-rebuild" data-inst="${esc(inst.id)}" data-name="${esc(agentName)}" title="Recompiler le binaire de l'agent à la version de ${esc(inst.label || 'swarm-control')} (swarm-control build ${esc(agentName)})">${ic('refresh')} Rebuild</button>`;
+    }
+  }
+  return html;
+}
+
+async function swarmRebuildAgent(instId, name) {
+  if (!instId || !name) return;
+  const ok = await askConfirm({
+    title: 'Rebuild de ' + name,
+    msg: 'Recompiler le binaire de l’agent « ' + name + ' » à la version de l’instance Swarm-control ?',
+    detail: 'La compilation (swarm-control build ' + name + ' → cargo build --release) tourne en arrière-plan sur la machine de l’instance et peut prendre plusieurs minutes. Redémarrez ensuite le résident pour charger le nouveau binaire.',
+    okLabel: 'Rebuild',
+  });
+  if (!ok) return;
+  const key = instId + ':' + String(name).toLowerCase();
+  swarmRebuilding[key] = Date.now();
+  swarmRerenderActive();
+  const j = await postAction({action: 'swarm_rebuild_agent', instance_id: instId, name});
+  if (j && j.ok) {
+    toast(`Rebuild de ${name} lancé${j.host ? ' sur ' + j.host : ''} — journal : logs/build-${name}.log`, 'ok', 5000);
+  } else {
+    delete swarmRebuilding[key];
+    swarmRerenderActive();
+  }
+}
+
 function swarmFindInstanceForAgent(agentName) {
   const insts = (swarmData && swarmData.instances) || [];
   if (agentName) {
@@ -4318,7 +4417,7 @@ function renderSwarmDetailChat(s) {
     <div class="sw-status-meta">
       <span class="tag ${stName === 'busy' ? 'sw-busy' : (s.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
       ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-      ${st.rebuildNeeded === true ? '<span class="tag sw-busy" title="Le binaire compil&eacute; de cet agent n\'est pas &agrave; la version de l\'instance Swarm-control">REBUILD REQUIS</span>' : ''}
+      ${swarmBuildBadges(s.swarm_agent || (resEntry && resEntry.agent) || s.label, '', st, resEntry && resEntry.version)}
       <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
       <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
       ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
@@ -6203,7 +6302,7 @@ function swarmHarnessMetaFor(id, host) {
 }
 
 function swarmHarnessBadgeHtml() {
-  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode'];
+  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode', 'grokbot'];
   const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id, 'local').update_available)).length;
   if (updates > 0) {
     return `<span class="tag sw-busy" title="${esc(String(updates))} mise(s) \u00e0 jour disponible(s)">${esc(String(updates))} MAJ</span>`;
@@ -6231,6 +6330,7 @@ function renderSwarmHarnessesTab(insts, agents) {
   const claudeMeta = swarmHarnessMetaFor('claude', scopeId);
   const acMeta = swarmHarnessMetaFor('autoclaw', scopeId);
   const ocMeta = swarmHarnessMetaFor('opencode', scopeId);
+  const gbMeta = swarmHarnessMetaFor('grokbot', scopeId);
   const acProfiles = isRemoteScope
     ? (Array.isArray(acMeta.profiles) ? acMeta.profiles : [])
     : swarmAutoclawProfiles();
@@ -6316,6 +6416,12 @@ function renderSwarmHarnessesTab(insts, agents) {
       title: 'OpenCode',
       meta: ocMeta,
       sub: `${ocFreeModels.length} gratuit(s) / ${ocModels.length} mod\u00e8le(s) \u00b7 ${allAgents.filter(a => a.runner === 'opencode').length} agent(s)`,
+    },
+    {
+      id: 'grokbot',
+      title: 'Grokbot',
+      meta: gbMeta,
+      sub: `${gbMeta.has_api_key ? 'XAI_API_KEY OK' : 'XAI_API_KEY absent'} \u00b7 ${allAgents.filter(a => a.runner === 'grokbot').length} agent(s)`,
     },
   ];
 
@@ -6523,6 +6629,40 @@ function renderSwarmHarnessesTab(insts, agents) {
       ${ocFreeModels.length ? `<div class="sw-preset-row"><span>Mod&egrave;les gratuits (${esc(String(ocFreeModels.length))}) :</span>${ocFreeModels.slice(0, 24).map(mod => `<span class="d-meta-pill" title="${esc(mod.id)}${mod.context ? ' · ctx ' + mod.context : ''}">${esc(mod.id)}</span>`).join('')}${ocFreeModels.length > 24 ? `<span class="d-meta-pill">+${esc(String(ocFreeModels.length - 24))} autres</span>` : ''}</div>` : ''}
       ${ocCards}
     </div>`;
+  } else if (activeId === 'grokbot') {
+    const gbAgents = allAgents.filter(a => a.runner === 'grokbot');
+    const gbModels = Array.isArray(gbMeta.models) ? gbMeta.models : ['grok-4', 'grok-4-fast', 'grok-code-fast-1'];
+    const gbCards = gbAgents.length
+      ? `<div class="sw-ac-grid">${gbAgents.map(a => `<div class="sw-ac-card">
+          <div class="sw-ac-card-head">
+            <div class="sw-ac-card-id">
+              ${swarmRunnerIcon('grokbot', 'lg')}
+              <span class="nm">${esc(a.name)}</span>
+            </div>
+            <span class="tag ${a.resident ? 'sw-idle' : 'swarm-res'}">${a.resident ? 'R\u00e9sident' : 'Agent'}</span>
+          </div>
+          <div class="sw-card-meta">
+            ${a.model ? `<span class="sw-model-pill">${esc(a.model)}</span>` : '<span class="d-meta-pill">mod\u00e8le d\u00e9faut</span>'}
+          </div>
+          <div class="sw-card-acts">
+            <button type="button" class="primary" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="grokbot">${ic('gear')} G&eacute;rer</button>
+          </div>
+        </div>`).join('')}</div>`
+      : '<div class="sw-empty">Aucun agent Grokbot configur&eacute; pour le moment.</div>';
+    detailHtml = `<div class="sw-ac-wrap">
+      <div class="sw-agy-banner">
+        <div class="sw-agy-banner-l">
+          <span class="tag ${gbMeta.installed === false ? 'sw-off' : 'sw-idle'}">${gbMeta.installed === false ? 'CLI absent' : 'Grokbot CLI pr\u00eat'}</span>
+          <span class="tag ${gbMeta.has_api_key ? 'sw-idle' : 'sw-off'}">${gbMeta.has_api_key ? 'XAI_API_KEY d\u00e9tect\u00e9e' : 'XAI_API_KEY absente'}</span>
+        </div>
+        <div class="sw-toolbar">
+          <button type="button" data-act="swarm-harness-refresh" data-harness="grokbot">${ic('refresh')} Actualiser</button>
+          <button type="button" class="primary" data-act="swarm-harness-create" data-runner="grokbot">+ Nouvel agent Grokbot</button>
+        </div>
+      </div>
+      <div class="sw-preset-row"><span>Mod&egrave;les xAI :</span>${gbModels.map(mod => `<span class="d-meta-pill">${esc(mod)}</span>`).join('')}</div>
+      ${gbCards}
+    </div>`;
   } else if (activeId === 'claude') {
     const claudeAgents = allAgents.filter(a => a.runner === 'claude');
     const envKeys = Array.isArray(claudeMeta.env_keys) ? claudeMeta.env_keys : [];
@@ -6603,7 +6743,7 @@ function swarmSetHarnessHost(host) {
   swarmHarnessUpdateOut = null;
   if (next !== 'local') {
     const cur = swarmRemoteHarnesses[next];
-    if (!cur || (!cur.loading && !cur.hermes && !cur.claude && !cur.antigravity && !cur.autoclaw && !cur.opencode)) {
+    if (!cur || (!cur.loading && !cur.hermes && !cur.claude && !cur.antigravity && !cur.autoclaw && !cur.opencode && !cur.grokbot)) {
       swarmFetchRemoteHarnesses(next, false);
       return;
     }
@@ -6646,14 +6786,14 @@ function swarmApplyHarnessPayload(j, host) {
   const scope = host || (j.host && !isLoopbackHost(j.host) ? String(j.host) : 'local');
   if (scope !== 'local') {
     const cur = Object.assign({}, swarmRemoteHarnesses[scope] || {}, {loading: false, error: ''});
-    for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode']) {
+    for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode', 'grokbot']) {
       if (j[k]) cur[k] = j[k];
     }
     swarmRemoteHarnesses[scope] = cur;
     return;
   }
   if (!swarmData) return;
-  for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode']) {
+  for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode', 'grokbot']) {
     if (j[k]) swarmData[k] = j[k];
   }
 }
@@ -6744,7 +6884,7 @@ function swarmHarnessCreateFrom(runner, cloneName) {
 }
 
 function renderSwarmQuickGuide(insts, ress, agents) {
-  const harnessOk = ['hermes', 'claude', 'antigravity', 'autoclaw', 'opencode'].some(k => swarmHarnessMetaFor(k).installed !== false);
+  const harnessOk = ['hermes', 'claude', 'antigravity', 'autoclaw', 'opencode', 'grokbot'].some(k => swarmHarnessMetaFor(k).installed !== false);
   const step1Done = harnessOk;
   const step2Done = agents.length > 0;
   const step3Done = ress.some(r => r.state === 'UP');
