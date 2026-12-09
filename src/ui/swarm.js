@@ -145,8 +145,8 @@ const SWARM_RUNNER_ICONS = {
     body: `<rect x="2" y="2" width="20" height="20" rx="5" fill="#0D2626"/><path fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 7h10l-10 10h10"/><circle cx="17" cy="7" r="1.5" fill="#5EEAD4"/>`,
   },
   opencode: {
-    vb: '0 0 24 24',
-    body: `<rect x="2" y="2" width="20" height="20" rx="5" fill="#0B1F1A"/><path fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 9.5 11.5 12 8 14.5M13 14.5h3.5"/>`,
+    vb: '0 0 512 512',
+    body: `<rect width="512" height="512" rx="96" fill="#131010"/><path d="M320 224V352H192V224H320Z" fill="#5A5858"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="#FFFFFF"/>`,
   },
   gemini: {
     vb: '0 0 24 24',

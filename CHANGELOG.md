@@ -1,3 +1,8 @@
+## [0.8.44] — 2026-12-08
+
+### Essaim Swarm — Logo officiel OpenCode
+- **Icône officielle OpenCode (`src/ui/swarm.js`)** : remplacement de l'icône générique par le SVG officiel OpenCode (`opencode.ai/favicon.svg`, sans `style=` inline, CSP stricte).
+
 ## [0.8.43] — 2026-12-08
 
 ### Essaim Swarm — Configuration graphique complète OpenCode (`variant`, `fallbackModels`, `agent`, `autoApprove`)
