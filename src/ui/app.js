@@ -711,6 +711,7 @@ function render() {
   accessBadge();
   if (typeof updateSwarmBadge === 'function') updateSwarmBadge();
   if (typeof updateSwarmTopbarActive === 'function') updateSwarmTopbarActive();
+  if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
   if (!selectedId && activeView !== 'swarm') renderOverview();
 }
 
@@ -955,7 +956,10 @@ function loadStoreLogos() {
 function swarmHiveRow() {
   const st = (state && state.swarm_stats) || {instances: 0, residents: 0, up: 0};
   const nCtrl = st.instances || 0;
-  const nRes = st.residents || 0;
+  const extraCompiled = (typeof swarmCompiledSidebarMap === 'function')
+    ? Object.values(swarmCompiledSidebarMap()).reduce((n, arr) => n + arr.length, 0)
+    : 0;
+  const nRes = (st.residents || 0) + extraCompiled;
   const up = st.up || 0;
   const hasCtrl = nCtrl > 0 || Boolean(state && (state.servers || []).some(s => s.id === 'store-swarm-control' || s.swarm_kind === 'instance'));
   const stCls = up > 0 ? 'UP' : ((nCtrl > 0 || nRes > 0) ? 'DOWN' : 'PORT-ONLY');
@@ -1575,7 +1579,8 @@ function swarmCompiledSidebarMap() {
   for (const s of (state && state.servers) || []) {
     if (s.swarm_kind !== 'resident') continue;
     const h = hostOf(s);
-    const ag = String(s.swarm_agent || (s.label || '').replace(/^swarm-/i, '')).trim().toLowerCase();
+    const rawAg = s.swarm_agent || s.label || '';
+    const ag = String(rawAg).replace(/^swarm-/i, '').trim().toLowerCase();
     if (ag) tracked.add(h + '::' + ag);
   }
   const seen = new Set();
@@ -1617,22 +1622,41 @@ function swarmCompiledVisible(a, q) {
   }
   return true;
 }
+function swarmCompiledEndpoint(a) {
+  const raw = a && a.resident && a.resident.url ? String(a.resident.url).trim() : '';
+  if (!raw) return { label: '', title: '' };
+  try {
+    const u = new URL(raw);
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+    const hostKey = a._hostKey && a._hostKey !== 'local' ? a._hostKey : '';
+    const uHost = (u.hostname || '').toLowerCase();
+    const isLocalBind = isLoopbackHost(uHost) || uHost === '0.0.0.0' || uHost === '::' || uHost === '[::]';
+    if (hostKey && isLocalBind) {
+      return { label: `${hostKey}:${port}`, title: `${hostKey}:${port}${u.pathname || ''}` };
+    }
+    if (!hostKey && isLocalBind) {
+      return { label: `:${port}`, title: raw };
+    }
+    return { label: `${u.hostname}:${port}`, title: raw };
+  } catch (_) {
+    const stripped = raw.replace(/^https?:\/\//i, '');
+    return { label: stripped, title: raw };
+  }
+}
 function swarmCompiledRow(a) {
   const isSel = activeView === 'swarm' && typeof swarmInspectedAgent !== 'undefined' && swarmInspectedAgent
     && (swarmInspectedAgent.name || '').toLowerCase() === (a.name || '').toLowerCase()
     && (!swarmInspectedAgent.instId || swarmInspectedAgent.instId === a._instanceId);
-  const logoHtml = (typeof swarmIconSvg === 'function')
-    ? swarmIconSvg('ic-hornet', a.name, 'resident', a.class || '')
-    : '';
-  const hasPort = Boolean(a.resident && a.resident.url);
-  const portLabel = hasPort ? String(a.resident.url).replace(/^https?:\/\//i, '') : '';
+  const logoSrc = swarmLogoUrl(a.name, 'resident', a.class || '');
+  const logoHtml = `<span class="srv-logo swarm-logo swarm-res" title="Agent Swarm-control (${esc(a.name)})"><img class="swarm-img" src="${esc(logoSrc)}" alt="" aria-hidden="true"></span>`;
+  const ep = swarmCompiledEndpoint(a);
   const runnerLogo = (a.runner && typeof swarmRunnerLogoOnly === 'function')
     ? swarmRunnerLogoOnly(a.runner)
     : '';
   const kindTag = (a.compiled === true || Boolean(a.executable))
     ? '<span class="tag swarm" title="Agent Swarm compil\u00e9 (ex\u00e9cutable autonome)">COMPIL\u00c9</span>'
     : '<span class="tag swarm" title="Agent Swarm avec port r\u00e9sident">R\u00c9SIDENT</span>';
-  const portPill = portLabel ? `<span class="srow-pill" title="${esc(portLabel)}">${esc(portLabel)}</span>` : '';
+  const portPill = ep.label ? `<span class="srow-pill" title="${esc(ep.title)}">${esc(ep.label)}</span>` : '';
   return `<div class="srow ${isSel ? 'sel' : ''} off"
     role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''} aria-label="Agent Swarm ${esc(a.name)} (OFF)"
     title="Agent Swarm hors-ligne \u2014 cliquer pour ouvrir sa fiche"
@@ -1641,12 +1665,12 @@ function swarmCompiledRow(a) {
       <span class="dot DISABLED"></span>${logoHtml}
       <span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>
       <div class="l1-right">
-        ${runnerLogo}<span class="st DISABLED">OFF</span>
+        ${runnerLogo}
       </div>
     </div>
     <div class="l2">
       <div class="srow-meta">
-        ${portPill}${kindTag}
+        <span class="st DISABLED">OFF</span>${portPill}${kindTag}
       </div>
     </div>
   </div>`;
@@ -7335,6 +7359,12 @@ const ACT = {
   'swarm-cfg-set-agy-profile': () => swarmCfgSetAgyProfile(),
   'swarm-cfg-set-opencode-profile': () => swarmCfgSetOpencodeProfile(),
   'swarm-agy-refresh': () => swarmAgyRefresh(),
+  'swarm-agy-login': () => swarmAgyLogin(),
+  'swarm-agy-logout': () => swarmAgyLogout(),
+  'swarm-agy-save-creds': () => swarmAgySaveCreds(),
+  'swarm-agy-clear-key': () => swarmAgyClearKey(),
+  'swarm-agy-hint-close': () => swarmAgyLoginHintClose(),
+  'swarm-agy-copy-cmd': el => copyText(el.dataset.cmd || ''),
   'swarm-cfg-set-ac-mode': () => swarmCfgSetAcMode(),
   'swarm-ac-refresh': () => swarmAcRefresh(),
   'swarm-ac-doctor': () => swarmAcDoctor(),

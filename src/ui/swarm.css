@@ -6,6 +6,7 @@
 .srv-logo.swarm-logo{width:1.7rem;height:1.7rem;padding:0;border-radius:6px;background:transparent;border-color:rgba(249,115,22,.42);overflow:hidden}
 .srv-logo.swarm-logo.lg{width:2.85rem;height:2.85rem;padding:0;border-radius:10px;overflow:hidden}
 .srv-logo.swarm-logo.swarm-res{border-color:rgba(56,189,248,.48)}
+.srow .l1 .ic-hornet{width:1.7rem;height:1.7rem;border-radius:6px;flex-shrink:0}
 
 .tag.swarm{background:var(--orange-soft);color:var(--orange-ink);border:1px solid var(--orange-line);font-weight:600}
 .tag.swarm-res{background:rgba(110,192,206,.13);color:var(--tag-py-fg);border:1px solid var(--tag-fastmcp-line);font-weight:600}
@@ -23,6 +24,7 @@
 .tag.sw-busy{background:var(--warn-soft);color:var(--warn-ink);border:1px solid var(--warn-line);font-weight:600}
 .tag.sw-idle{background:var(--ok-soft);color:var(--ok-ink);border:1px solid var(--ok-line);font-weight:600}
 .tag.sw-off{background:var(--bad-soft);color:var(--bad-ink);border:1px solid var(--bad-line);font-weight:600}
+.tag.sw-disabled{background:var(--wash);color:var(--t3);border:1px solid var(--border-soft);font-weight:600}
 .tag.sw-a2a{background:var(--tag-npm-bg);color:var(--tag-npm-fg);border:1px solid var(--tag-npm-line);font-weight:600}
 .tag.sw-live{background:var(--ok-soft);color:var(--ok-ink);border:1px solid var(--ok-line);font-weight:700}
 
@@ -75,6 +77,7 @@
 /* Bandeaux d'alerte, appairage, découverte & onboarding */
 .sw-banner{display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding:0.6875rem 0.9375rem;border-radius:var(--r3);background:var(--card);border:1px solid var(--border-soft);box-shadow:var(--sh-sm);font:0.78125rem/1.45 var(--sans);color:var(--t2)}
 .sw-banner-l{display:flex;align-items:center;gap:0.625rem;min-width:0;flex:1 1 260px}
+.sw-banner-l .ic-hornet{width:1.75rem;height:1.75rem;border-radius:6px;flex-shrink:0}
 .sw-banner-l b{color:var(--t1)}
 .sw-banner.is-warn{background:var(--acc-warn-bg);border-color:var(--warn-line)}
 .sw-banner.is-err{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad-ink)}
@@ -159,6 +162,7 @@
 .sw-topo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:0.75rem;align-items:start}
 .sw-topo-col{background:var(--card);border:1px solid var(--border-soft);border-radius:var(--r4);padding:0.875rem 0.9375rem;display:flex;flex-direction:column;gap:0.625rem;box-shadow:var(--sh-card);min-width:0}
 .sw-topo-head{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;font:700 0.6875rem/1.2 var(--sans);text-transform:uppercase;letter-spacing:.06em;color:var(--t3);padding-bottom:0.5rem;border-bottom:1px solid var(--border-hair)}
+.sw-tab-help{margin:0.5rem 0 0.75rem;padding:0.5rem 0.75rem;border-left:3px solid var(--orange-line);background:var(--wash);border-radius:var(--r2,6px);font:500 0.78125rem/1.4 var(--sans);color:var(--t2)}
 .sw-topo-sub{font:700 0.65625rem/1.2 var(--sans);text-transform:uppercase;letter-spacing:.05em;color:var(--t3);margin-top:0.25rem}
 .sw-node{padding:0.6875rem 0.8125rem;border-radius:var(--r3);background:var(--elevated);border:1px solid var(--border-soft);display:flex;flex-direction:column;gap:0.5rem;transition:border-color .14s var(--ease),box-shadow .14s var(--ease)}
 .sw-node-acts{padding-top:0.375rem;border-top:1px solid var(--border-hair)}
