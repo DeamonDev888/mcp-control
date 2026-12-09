@@ -329,7 +329,9 @@ pub fn load_config(path: &str) -> (Vec<Server>, crate::types::Settings) {
         Ok(f) => f,
         Err(_) => return (defaults, settings),
     };
-    let v: Value = match serde_json::from_str(&file) {
+    // BOM UTF-8 (PowerShell `Out-File`/`Set-Content`) toléré : sinon une config
+    // valide était renommée en `.corrompu` à tort.
+    let v: Value = match serde_json::from_str(file.strip_prefix('\u{feff}').unwrap_or(&file)) {
         Ok(v) => v,
         Err(_) => {
             // (lot 3, audit 03 constat 8) config.json ILLISIBLE (JSON invalide,

@@ -742,7 +742,9 @@ fn agy_perform_logout() -> Value {
     if let Some(home) = user_home_dir() {
         let candidates = [
             home.join(".gemini").join("oauth_creds.json"),
-            home.join(".config").join("antigravity").join("plugin-secrets.json"),
+            home.join(".config")
+                .join("antigravity")
+                .join("plugin-secrets.json"),
         ];
         for path in candidates {
             if path.is_file() {
@@ -773,7 +775,9 @@ fn agy_perform_logout() -> Value {
 #[cfg(test)]
 fn agy_save_credentials(_state: &Arc<AppState>, req: &Value) -> Value {
     let mut updated = Vec::new();
-    if req.get("api_key").is_some() || req.get("clear_api_key").and_then(Value::as_bool) == Some(true) {
+    if req.get("api_key").is_some()
+        || req.get("clear_api_key").and_then(Value::as_bool) == Some(true)
+    {
         updated.push("GEMINI_API_KEY");
     }
     if req.get("account").is_some() {
@@ -794,7 +798,10 @@ fn agy_save_credentials(state: &Arc<AppState>, req: &Value) -> Value {
     let mut updates: Vec<(&str, Option<String>)> = Vec::new();
     if req.get("clear_api_key").and_then(Value::as_bool) == Some(true) {
         updates.push(("GEMINI_API_KEY", None));
-    } else if let Some(k) = req_str(req, "api_key").map(str::trim).filter(|s| !s.is_empty()) {
+    } else if let Some(k) = req_str(req, "api_key")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         updates.push(("GEMINI_API_KEY", Some(k.to_string())));
     }
     if let Some(raw_acc) = req.get("account").and_then(Value::as_str) {
@@ -2050,7 +2057,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                 }
                 "agy_login" => {
                     let account = req_str(req, "account");
-                    manage::add_log(state, "info", "[swarm] lancement connexion Antigravity (agy)");
+                    manage::add_log(
+                        state,
+                        "info",
+                        "[swarm] lancement connexion Antigravity (agy)",
+                    );
                     agy_launch_login(account)
                 }
                 "agy_logout" => {
@@ -4450,11 +4461,11 @@ mod tests {
             assert_eq!(args["action"], *op);
             assert_eq!(args["profile"], "compte1");
             assert_eq!(args["config"], "/srv/swarm-ws");
-        assert_eq!(
-            args.get("force").and_then(Value::as_bool),
-            Some(false),
-            "force=false doit être préservé sur op={op}: {args}"
-        );
+            assert_eq!(
+                args.get("force").and_then(Value::as_bool),
+                Some(false),
+                "force=false doit être préservé sur op={op}: {args}"
+            );
         }
     }
 

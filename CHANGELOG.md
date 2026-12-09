@@ -1,3 +1,13 @@
+## [0.8.48] — 2026-12-09
+
+### Essaim Swarm — Interface plus claire pour les débutants
+- **Vue d'ensemble (`src/ui/swarm.js`)** : le bloc « Connexions & Outils MCP » est retiré (la configuration MCP reste dans l'onglet Discuter & Configurer) ; remplacé par « Échanges en direct entre agents » (appels A2A et chaînes `via`) avec un message explicatif au repos.
+- **Onglets renommés** : Vue d'ensemble, Mes agents, Moteurs IA & Comptes, Discuter & Configurer, Tâches & Parallèle ; une ligne d'aide décrit l'onglet actif et indique quoi faire d'abord quand aucun orchestrateur n'est actif.
+- **Installation** : un seul bouton « Installer Swarm Control » quand l'orchestrateur est absent ; les KPI à zéro sont masqués.
+- **Chargement** : plus de faux « Absent / 0 agent / non installé » ni de guide de démarrage affichés avant la première réponse de l'essaim.
+- **Config (`src/manage/config.rs`)** : un `config.json` avec BOM UTF-8 (PowerShell) n'est plus renommé en `.corrompu` à tort.
+- **CI** : styles en ligne retirés de la fiche Antigravity (CSP stricte, classes `.sw-mt8`/`.sw-mt10`) et rustfmt appliqué.
+
 ## [0.8.47] — 2026-12-08
 
 ### Essaim Swarm — Version, date de compilation et bouton Rebuild des agents compilés

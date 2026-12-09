@@ -1197,7 +1197,8 @@ function renderSwarmView(skipIfSame) {
     bodyHtml = renderSwarmRunsTab(insts, agents, jobs);
   }
 
-  const showGuide = swarmGuideOpen === null
+  const swarmBooting = !swarmData && swarmLoading; // 1re interrogation en cours : ne rien affirmer
+  const showGuide = swarmBooting ? false : swarmGuideOpen === null
     ? (storeInstalled && agents.length === 0)
     : Boolean(swarmGuideOpen);
 
@@ -1221,11 +1222,11 @@ function renderSwarmView(skipIfSame) {
       </div>
     </div>
 
-    ${!storeInstalled ? renderSwarmInstallPrompt() : ''}
+    ${(!storeInstalled && !swarmBooting) ? renderSwarmInstallPrompt() : ''}
     ${showGuide ? renderSwarmQuickGuide(insts, ress, agents) : ''}
     ${renderSwarmBanners(insts, agents, anns)}
 
-    ${!storeInstalled ? '' : `<div class="sw-kpis">
+    ${(!storeInstalled || swarmBooting) ? '' : `<div class="sw-kpis">
       <button type="button" class="sw-kpi is-link ${instKpiCls}" data-act="swarm-kpi-jump" data-target="hive" title="Voir les orchestrateurs Swarm-control (clic droit sur une carte pour configurer)">
         <div class="k-head"><span class="k-lbl">Orchestrateur</span><span class="dot ${upInsts.length > 0 ? 'UP' : 'DOWN'}"></span></div>
         <span class="k-val">${esc(instKpiVal)}</span>
@@ -6709,7 +6710,7 @@ function renderSwarmHarnessesTab(insts, agents) {
             <span class="d-meta-pill">${esc(String(skills.length))} skill(s) globaux</span>
           </div>
           ${agyUsage.length ? `<div class="sw-preset-row"><span>Quotas (<code>agy usage</code>) :</span>${agyUsage.map(u => `<span class="d-meta-pill" title="${esc((u.group || '') + ' · ' + (u.metric || '') + (u.reset_at ? ' · reset ' + u.reset_at : ''))}">${esc(u.group || '')} &middot; ${esc(u.metric || '')} : <b>${esc(u.remaining || '')}</b></span>`).join('')}</div>` : ''}
-          <div class="sw-studio-grid" style="margin-top:10px">
+          <div class="sw-studio-grid sw-mt10">
             <div class="sw-field">
               <label for="swAgyApiKey"><span>Cl&eacute; API Gemini (<code>GEMINI_API_KEY</code>)</span><span class="sw-lbl-hint">${agyMeta.has_api_key ? 'configur\u00e9e (***)' : 'optionnelle'}</span></label>
               <input id="swAgyApiKey" type="password" autocomplete="off" placeholder="${agyMeta.has_api_key ? 'Laisser vide pour conserver (***)' : 'AIza...'}" />
@@ -6723,7 +6724,7 @@ function renderSwarmHarnessesTab(insts, agents) {
               <input id="swAgyAdcPath" type="text" autocomplete="off" placeholder="/chemin/vers/service-account.json" />
             </div>
           </div>
-          <div class="sw-toolbar" style="margin-top:8px">
+          <div class="sw-toolbar sw-mt8">
             <button type="button" class="primary" data-act="swarm-agy-save-creds" ${agyBusy ? 'disabled' : ''}>Enregistrer credentials</button>
             ${agyMeta.has_api_key ? `<button type="button" data-act="swarm-agy-clear-key" ${agyBusy ? 'disabled' : ''}>Effacer GEMINI_API_KEY</button>` : ''}
           </div>
