@@ -935,7 +935,11 @@ fn enrich_agents_binaries(state: &Arc<AppState>, inst_id: &str, via_ssh: bool, a
     }
     let info = agent_binaries_info(state, inst_id, via_ssh, paths);
     for a in arr {
-        let Some(p) = a.get("executable").and_then(Value::as_str).map(String::from) else {
+        let Some(p) = a
+            .get("executable")
+            .and_then(Value::as_str)
+            .map(String::from)
+        else {
             continue;
         };
         if let (Some((mtime, ver)), Some(obj)) = (info.get(&p), a.as_object_mut()) {
@@ -1052,7 +1056,10 @@ fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Va
         manage::add_log(
             state,
             "info",
-            &format!("[swarm] rebuild '{agent}' lancé sur {} ({})", sh.ip, proc_info.exe),
+            &format!(
+                "[swarm] rebuild '{agent}' lancé sur {} ({})",
+                sh.ip, proc_info.exe
+            ),
         );
         return Ok(json!({"ok": true, "pid": pid, "host": sh.ip, "workspace": workspace}));
     }
@@ -3054,13 +3061,19 @@ mod tests {
             assert!(!agent_name_safe(bad), "{bad:?} doit être refusé");
         }
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(workspace_from_args(&s(&["serve", "-w", "/ws"])).as_deref(), Some("/ws"));
+        assert_eq!(
+            workspace_from_args(&s(&["serve", "-w", "/ws"])).as_deref(),
+            Some("/ws")
+        );
         assert_eq!(
             workspace_from_args(&s(&["--workspace=/a b", "serve"])).as_deref(),
             Some("/a b")
         );
         assert_eq!(workspace_from_args(&s(&["serve", "-p", "23081"])), None);
-        assert_eq!(build_args(Some("/ws"), "bob"), s(&["--workspace", "/ws", "build", "bob"]));
+        assert_eq!(
+            build_args(Some("/ws"), "bob"),
+            s(&["--workspace", "/ws", "build", "bob"])
+        );
         assert_eq!(build_args(Some("  "), "bob"), s(&["build", "bob"]));
         assert_eq!(build_args(None, "bob"), s(&["build", "bob"]));
     }
