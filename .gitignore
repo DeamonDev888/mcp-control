@@ -44,3 +44,8 @@ cache/
 patch_*.py
 store_patch.py
 scripts/patch_*.py
+
+# verrou d'instance unique et sauvegardes de config
+mcp-control.lock
+config.json.corrompu-*
+update-restart.pid

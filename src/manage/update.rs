@@ -423,11 +423,61 @@ const UPDATE_MAX_BYTES: u64 = 150 * 1024 * 1024;
 /// le `TcpListener::bind` de la nouvelle instance.
 pub const UPDATE_WAIT_ENV: &str = "MCC_UPDATE_WAIT_PID";
 
+/// Fichier posé à côté de l'exécutable juste avant le relancement : contient le
+/// PID de l'ancienne instance. Péremption 2 min (un marqueur oublié ne doit
+/// jamais bloquer un démarrage normal).
+const UPDATE_MARKER: &str = "update-restart.pid";
+const UPDATE_MARKER_MAX_AGE_SECS: u64 = 120;
+
+fn update_marker_path() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join(UPDATE_MARKER)))
+}
+
+fn write_update_marker(pid: u32) {
+    if let Some(p) = update_marker_path() {
+        let _ = std::fs::write(p, pid.to_string());
+    }
+}
+
+/// Lit puis supprime le marqueur ; `None` s'il est absent, périmé ou illisible.
+fn take_update_marker() -> Option<u32> {
+    let p = update_marker_path()?;
+    let fresh = std::fs::metadata(&p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() <= UPDATE_MARKER_MAX_AGE_SECS);
+    let pid = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|r| r.trim().parse::<u32>().ok());
+    let _ = std::fs::remove_file(&p);
+    pid.filter(|&x| fresh && x != 0 && x != std::process::id())
+}
+
+/// Attend (≤ 15 s) la sortie réelle du processus `pid`.
+fn wait_pid_exit(pid: u32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline && probe::process_alive(pid) {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+}
+
 /// Attend au démarrage la sortie réelle de l'ancienne instance (jusqu'à 10 s)
 /// si le processus vient d'être relancé par une auto-mise à jour, afin que le
 /// port UI et les fichiers soient totalement libérés.
 pub fn wait_if_restarting_from_update() {
-    if let Ok(raw) = std::env::var(UPDATE_WAIT_ENV) {
+    // Le marqueur fichier couvre le cas où l'installateur NSIS relance l'app
+    // sans propager la variable d'environnement (double instance observée).
+    let marker_pid = take_update_marker();
+    let env_raw = std::env::var(UPDATE_WAIT_ENV).ok();
+    if env_raw.is_none() {
+        if let Some(pid) = marker_pid {
+            wait_pid_exit(pid);
+        }
+    }
+    if let Some(raw) = env_raw {
         std::env::remove_var(UPDATE_WAIT_ENV);
         if let Ok(pid) = raw.trim().parse::<u32>() {
             if pid != 0 && pid != std::process::id() {
@@ -721,6 +771,7 @@ fn launch_verified_update(downloaded: &std::path::Path, asset: &str) -> Result<(
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1500));
         crate::shutdown_engine();
+        write_update_marker(std::process::id());
         let mut cmd = std::process::Command::new(&spawn_target);
         cmd.args(&forward_args)
             .env(UPDATE_WAIT_ENV, &pid)

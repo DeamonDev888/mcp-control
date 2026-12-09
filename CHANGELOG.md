@@ -1,3 +1,9 @@
+## [0.8.49] — 2026-12-09
+
+### Mise à jour — plus de double instance au redémarrage
+- **Marqueur de redémarrage (`src/manage/update.rs`)** : avant de lancer l'installateur, l'ancienne instance écrit `update-restart.pid` à côté de l'exécutable ; la nouvelle attend la sortie réelle de l'ancienne (15 s max) même quand l'installateur NSIS ne propage pas `MCC_UPDATE_WAIT_PID`. Évite que la nouvelle version se rattache à l'ancien moteur en cours d'arrêt (« moteur déjà en cours — réutilisé ») puis qu'une seconde instance démarre. Marqueur périmé après 2 min.
+- **`.gitignore`** : `mcp-control.lock`, `config.json.corrompu-*`, `update-restart.pid`.
+
 ## [0.8.48] — 2026-12-09
 
 ### Essaim Swarm — Interface plus claire pour les débutants
