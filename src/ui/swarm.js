@@ -164,6 +164,9 @@ function swarmRunnerIcon(runner, extraCls) {
   if (slug === 'hermes') {
     return `<img class="${esc(cls)} is-hermes" src="/runner-logo/hermes.png" alt="" aria-hidden="true">`;
   }
+  if (slug === 'autoclaw') {
+    return `<img class="${esc(cls)} is-autoclaw" src="/runner-logo/autoclaw.png" alt="" aria-hidden="true">`;
+  }
   const spec = SWARM_RUNNER_ICONS[slug] || SWARM_RUNNER_ICONS.default;
   return `<svg class="${esc(cls)}" viewBox="${esc(spec.vb)}" aria-hidden="true">${spec.body}</svg>`;
 }

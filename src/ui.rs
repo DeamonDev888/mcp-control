@@ -709,6 +709,7 @@ pub fn store_logo_png(id: &str) -> Option<&'static [u8]> {
 pub fn runner_logo_png(slug: &str) -> Option<&'static [u8]> {
     match slug {
         "hermes" => Some(include_bytes!("ui/swarm-logos/hermes.png")),
+        "autoclaw" => Some(include_bytes!("ui/swarm-logos/autoclaw.png")),
         _ => None,
     }
 }
@@ -2471,8 +2472,9 @@ mod tests {
             "SWARM_RUNNER_ICONS ne doit contenir aucun attribut style= (CSP stricte)"
         );
         assert!(
-            SWARM_JS.contains("/runner-logo/hermes.png"),
-            "swarmRunnerIcon doit servir le logo officiel du harnais `hermes`"
+            SWARM_JS.contains("/runner-logo/hermes.png")
+                && SWARM_JS.contains("/runner-logo/autoclaw.png"),
+            "swarmRunnerIcon doit servir les logos officiels PNG des harnais `hermes` et `autoclaw`"
         );
         for slug in ["claude", "antigravity", "autoclaw", "opencode"] {
             assert!(

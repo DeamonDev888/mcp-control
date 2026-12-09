@@ -1,3 +1,8 @@
+## [0.8.45] — 2026-12-08
+
+### Essaim Swarm — Logo officiel AutoClaw
+- **Icône officielle AutoClaw (`src/ui/swarm-logos/autoclaw.png`, `src/ui.rs`, `src/ui/swarm.js`)** : embarquement du logo officiel AutoClaw servi via `/runner-logo/autoclaw.png` (même mécanisme que `hermes.png`).
+
 ## [0.8.44] — 2026-12-08
 
 ### Essaim Swarm — Logo officiel OpenCode
