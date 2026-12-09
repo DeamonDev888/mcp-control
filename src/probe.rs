@@ -4864,6 +4864,9 @@ pub fn ssh_spawn_remote(
     Ok(parse_remote_pid(&out))
 }
 
+/// (date de modification en secondes Unix, ligne `--version`) d'un binaire.
+pub type BinaryInfo = (Option<u64>, Option<String>);
+
 /// Date de modification (secondes Unix) et ligne `--version` de binaires
 /// d'agents compilés sur une machine distante, en un seul exec SSH.
 /// Chemin → (mtime, version). Un chemin absent ou illisible est omis.
@@ -4872,7 +4875,7 @@ pub fn ssh_binaries_info(
     target: &SshTarget<'_>,
     os_hint: Option<&str>,
     paths: &[String],
-) -> Result<std::collections::HashMap<String, (Option<u64>, Option<String>)>, String> {
+) -> Result<std::collections::HashMap<String, BinaryInfo>, String> {
     let mut out_map = std::collections::HashMap::new();
     if paths.is_empty() {
         return Ok(out_map);
@@ -4923,7 +4926,7 @@ pub fn ssh_binaries_info(
 
 /// Équivalent local de [`ssh_binaries_info`] pour un binaire : mtime et ligne
 /// `--version` (attente bornée à 3 s, process tué au-delà).
-pub fn local_binary_info(path: &str) -> Option<(Option<u64>, Option<String>)> {
+pub fn local_binary_info(path: &str) -> Option<BinaryInfo> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;

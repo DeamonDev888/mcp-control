@@ -859,7 +859,7 @@ fn merge_resident_list(agents: &mut [Value], list: &Value) {
 }
 
 /// (date de compilation en secondes Unix, ligne `--version`) d'un binaire d'agent.
-type BinInfo = (Option<u64>, Option<String>);
+type BinInfo = crate::probe::BinaryInfo;
 
 /// Durée de vie du cache des sondes de binaires (un exec SSH par instance au plus).
 const BINARY_INFO_TTL: std::time::Duration = std::time::Duration::from_secs(120);

@@ -1,3 +1,11 @@
+## [0.8.47] — 2026-12-08
+
+### Essaim Swarm — Version, date de compilation et bouton Rebuild des agents compilés
+- **Sonde des binaires dédiés (`src/probe.rs`, `src/swarm/actions.rs`)** : `swarm_overview` ajoute `binary_built_at` (date de modification du binaire, secondes Unix) et `binary_version` (ligne `--version`) à chaque agent compilé (`executable` de `list_agents`) : fichiers locaux, ou **un seul exec SSH** par instance distante (`ssh_binaries_info`, `timeout 3` sur `--version`), mis en cache 120 s.
+- **Action `swarm_rebuild_agent` (admin locale uniquement)** : lance en arrière-plan `swarm-control [--workspace WS] build <agent>` sur la machine de l'instance (exécutable et workspace lus sur le process en écoute du port via SSH, ou sur la commande de lancement en local). Sous Linux, l'ancien binaire est renommé `.old` avant la compilation (pas d'ETXTBSY sur un binaire en cours d'exécution) et restauré en cas d'échec. Nom d'agent strictement validé (`[A-Za-z0-9_-]`).
+- **Interface (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui/swarm.css`)** : pastilles **`vX.Y.Z`** (orange si différente de la version de l'instance) et **« compilé le JJ/MM/AAAA HH:MM »** sur la fiche agent, la carte de l'onglet Agents, le nœud résident, la console et la conversation ; bouton **Rebuild** à côté de **REBUILD REQUIS** (confirmation, état « Rebuild en cours… »).
+- **CI / Release** : la release `v0.8.46` échouait sur Clippy strict (`type_complexity` dans `ssh_binaries_info`) ; alias `probe::BinaryInfo` partagé avec `swarm::actions`.
+
 ## [0.8.46] — 2026-12-08
 
 ### Essaim Swarm — Harnais natif Grokbot (xAI)
