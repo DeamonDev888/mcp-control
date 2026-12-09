@@ -1,3 +1,9 @@
+## [0.8.42] — 2026-12-08
+
+### Essaim Swarm — Harnais natif OpenCode & catalogue des modèles gratuits
+- **Sonde & cycle de vie OpenCode (`src/swarm/harnesses.rs`, `src/swarm/actions.rs`)** : ajout d'`opencode` dans `NATIVE_RUNNERS`, sonde locale `probe_opencode_meta()` (détection du binaire, version CLI, catalogue `opencode models --verbose` avec compteur de modèles gratuits, cache 60 s), vérification des mises à jour npm (`opencode-ai`) et mise à jour via `opencode upgrade`.
+- **Interface MCP Control (`src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui.rs`)** : promotion d'OpenCode dans les 5 harnais natifs (`SWARM_NATIVE_RUNNERS`), icône SVG dédiée et badge `.tag.sw-runner-opencode`, carte OpenCode dans le studio de création (autocomplétion des modèles avec repère `GRATUIT`, support `skill.md` et `.mcp.json`) et onglet dédié **OpenCode** dans **Harnais & Comptes** (version, modèles gratuits, agents OpenCode et bouton `+ Nouvel agent OpenCode`).
+
 ## [0.8.41] — 2026-12-06
 
 ### Essaim Swarm — Seuil de compression unifié (défaut `0.50`) & boutons Reset

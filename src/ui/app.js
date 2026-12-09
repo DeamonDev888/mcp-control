@@ -988,6 +988,23 @@ function swarmHiveRow() {
     </div>
   </div>`;
 }
+function swarmResidentRunner(s) {
+  if (!s || s.swarm_kind !== 'resident') return '';
+  if (s.swarm_runner) return String(s.swarm_runner);
+  if (typeof swarmResidentLive !== 'undefined' && swarmResidentLive && swarmResidentLive[s.id] && swarmResidentLive[s.id].runner) {
+    return String(swarmResidentLive[s.id].runner);
+  }
+  if (typeof swarmData !== 'undefined' && swarmData) {
+    const res = (swarmData.residents || []).find(r => r.id === s.id);
+    if (res && res.status && res.status.runner) return String(res.status.runner);
+    const agName = String(s.swarm_agent || (s.label || '').replace(/^swarm-/i, '')).trim().toLowerCase();
+    if (agName && typeof swarmAllAgents === 'function') {
+      const ag = swarmAllAgents().find(a => (a.name || '').toLowerCase() === agName);
+      if (ag && ag.runner) return String(ag.runner);
+    }
+  }
+  return '';
+}
 function srvRow(s) {
   const endpoint = s.transport === 'http'
     ? (s.transport_info.host && !isLoopbackHost(s.transport_info.host)
@@ -1022,6 +1039,9 @@ function srvRow(s) {
   const isSel = selectedId === s.id;
   const isMulti = selectedServers.has(s.id);
   const chkBadge = isMulti ? `<span class="srow-chk" aria-hidden="true">${ic('check')}</span>` : '';
+  const runnerLogo = (s.swarm_kind === 'resident' && typeof swarmRunnerLogoOnly === 'function')
+    ? swarmRunnerLogoOnly(swarmResidentRunner(s))
+    : '';
   /* Ligne 1 : état + logo boutique éventuel + nom + compteur d'outils + switch ON/OFF.
      Ligne 2 : métadonnées (état si hors-ligne, port/programme, latence, badges)
      à gauche, actions rapides (favori, autoboot, play/stop) séparées à droite. */
@@ -1033,7 +1053,7 @@ function srvRow(s) {
       ${chkBadge}<span class="dot ${esc(s.state)}"></span>${srvStoreLogo(s, false)}
       <span class="nm" title="${esc(s.label)}">${esc(s.label)}</span>
       <div class="l1-right">
-        <span class="cnt" title="${esc(toolsTip)}">${esc(s.tools_count)}</span>${offPill}${rowToggle(s)}
+        ${runnerLogo}<span class="cnt" title="${esc(toolsTip)}">${esc(s.tools_count)}</span>${offPill}${rowToggle(s)}
       </div>
     </div>
     <div class="l2">
@@ -1606,7 +1626,9 @@ function swarmCompiledRow(a) {
     : '';
   const hasPort = Boolean(a.resident && a.resident.url);
   const portLabel = hasPort ? String(a.resident.url).replace(/^https?:\/\//i, '') : '';
-  const runnerTag = a.runner ? `<span class="srow-pill" title="Harnais">${esc(a.runner)}</span>` : '';
+  const runnerLogo = (a.runner && typeof swarmRunnerLogoOnly === 'function')
+    ? swarmRunnerLogoOnly(a.runner)
+    : '';
   const kindTag = (a.compiled === true || Boolean(a.executable))
     ? '<span class="tag swarm" title="Agent Swarm compil\u00e9 (ex\u00e9cutable autonome)">COMPIL\u00c9</span>'
     : '<span class="tag swarm" title="Agent Swarm avec port r\u00e9sident">R\u00c9SIDENT</span>';
@@ -1619,12 +1641,12 @@ function swarmCompiledRow(a) {
       <span class="dot DISABLED"></span>${logoHtml}
       <span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>
       <div class="l1-right">
-        <span class="st DISABLED">OFF</span>
+        ${runnerLogo}<span class="st DISABLED">OFF</span>
       </div>
     </div>
     <div class="l2">
       <div class="srow-meta">
-        ${portPill}${runnerTag}${kindTag}
+        ${portPill}${kindTag}
       </div>
     </div>
   </div>`;
@@ -1661,7 +1683,7 @@ function renderServers() {
     keys.map(k => [k, groupClosed(k)]),
     groupClosed('local'),
     Object.keys(FRAMEWORKS).length,
-    Object.keys(compiledByHost).sort().map(k => [k, compiledByHost[k].map(a => [a.name, Boolean(a.compiled || a.executable), (a.resident && a.resident.url) || ''])]),
+    Object.keys(compiledByHost).sort().map(k => [k, compiledByHost[k].map(a => [a.name, a.runner || '', Boolean(a.compiled || a.executable), (a.resident && a.resident.url) || ''])]),
     (activeView === 'swarm' && typeof swarmInspectedAgent !== 'undefined' && swarmInspectedAgent)
       ? (swarmInspectedAgent.instId + ':' + swarmInspectedAgent.name) : ''
   ]);

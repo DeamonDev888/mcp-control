@@ -706,6 +706,13 @@ pub fn store_logo_png(id: &str) -> Option<&'static [u8]> {
     }
 }
 
+pub fn runner_logo_png(slug: &str) -> Option<&'static [u8]> {
+    match slug {
+        "hermes" => Some(include_bytes!("ui/swarm-logos/hermes.png")),
+        _ => None,
+    }
+}
+
 pub const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
 
 pub const FAVICON_ICO: &[u8] = include_bytes!("../desktop/icons/icon.ico");
@@ -2463,7 +2470,11 @@ mod tests {
                     .contains("style="),
             "SWARM_RUNNER_ICONS ne doit contenir aucun attribut style= (CSP stricte)"
         );
-        for slug in ["hermes", "claude", "antigravity"] {
+        assert!(
+            SWARM_JS.contains("/runner-logo/hermes.png"),
+            "swarmRunnerIcon doit servir le logo officiel du harnais `hermes`"
+        );
+        for slug in ["claude", "antigravity", "autoclaw", "opencode"] {
             assert!(
                 SWARM_JS.contains(&format!("{slug}: {{")),
                 "SWARM_RUNNER_ICONS doit définir l'icône officielle du harnais `{slug}`"
@@ -2533,9 +2544,9 @@ mod tests {
     /// pour run_agent et les tâches du lot ; création d'agent limitée aux natifs.
     #[test]
     fn swarm_ui_runner_generique_champ_libre_et_creation_native() {
-        // Suggestions : 5 natifs + 7 intégrés, rien d'autre (aucune requête inventée).
-        let natifs = "['claude', 'hermes', 'antigravity', 'autoclaw']";
-        let generiques = "['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot']";
+        // Suggestions : 5 natifs + 6 intégrés, rien d'autre (aucune requête inventée).
+        let natifs = "['claude', 'hermes', 'antigravity', 'autoclaw', 'opencode']";
+        let generiques = "['kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot']";
         assert!(SWARM_JS.contains(natifs) && SWARM_JS.contains(generiques));
         assert!(SWARM_JS.contains("const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;"));
         let dl = fn_body(SWARM_JS, "swarmRunnerDatalist");

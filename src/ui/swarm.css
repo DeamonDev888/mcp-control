@@ -14,8 +14,11 @@
 .tag.sw-runner-claude{background:rgba(217,119,87,.12);border-color:rgba(217,119,87,.35);color:var(--t1)}
 .tag.sw-runner-antigravity{background:rgba(66,133,244,.12);border-color:rgba(66,133,244,.35);color:var(--t1)}
 .tag.sw-runner-autoclaw{background:rgba(45,212,191,.13);border-color:rgba(45,212,191,.38);color:var(--t1)}
+.tag.sw-runner-opencode{background:rgba(16,185,129,.13);border-color:rgba(16,185,129,.38);color:var(--t1)}
 .sw-runner-ico{width:0.875rem;height:0.875rem;flex-shrink:0;display:block;border-radius:2px}
+.sw-runner-ico.is-hermes{background:#fff;border-radius:3px;object-fit:contain;padding:1px;box-sizing:border-box}
 .sw-runner-ico.lg{width:1.125rem;height:1.125rem;border-radius:3px}
+.srow-runner-ico{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .tag.sw-busy{background:var(--warn-soft);color:var(--warn-ink);border:1px solid var(--warn-line);font-weight:600}
 .tag.sw-idle{background:var(--ok-soft);color:var(--ok-ink);border:1px solid var(--ok-line);font-weight:600}
 .tag.sw-off{background:var(--bad-soft);color:var(--bad-ink);border:1px solid var(--bad-line);font-weight:600}

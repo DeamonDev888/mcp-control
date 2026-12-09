@@ -50,7 +50,7 @@ let swarmAutoclawInspect = null;
 let swarmAutoclawSearch = '';
 let swarmAutoclawFilter = 'all'; // 'all' | 'running' | 'connected' | 'unlinked'
 let swarmAutoclawBusy = {};
-let swarmHarnessTab = 'hermes'; // 'hermes' | 'antigravity' | 'claude' | 'autoclaw'
+let swarmHarnessTab = 'hermes'; // 'hermes' | 'antigravity' | 'claude' | 'autoclaw' | 'opencode'
 let swarmHarnessHost = 'local'; // 'local' | '<ip SSH>'
 let swarmRemoteHarnesses = {}; // { [host]: { loading, error, hermes, claude, antigravity, autoclaw } }
 let swarmHarnessBusy = {};
@@ -67,8 +67,8 @@ let swarmParallelDraft = [
 // les 7 génériques intégrés et tout `<workspace>/runners/<nom>.json` n'en ont pas.
 // Ces listes ne sont que des suggestions : swarm-control ne publie pas encore les
 // runners qu'il connaît, c'est l'instance qui accepte ou refuse le nom saisi.
-const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'autoclaw'];
-const SWARM_GENERIC_RUNNERS = ['opencode', 'kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot'];
+const SWARM_NATIVE_RUNNERS = ['claude', 'hermes', 'antigravity', 'autoclaw', 'opencode'];
+const SWARM_GENERIC_RUNNERS = ['kilo', 'gemini', 'qwen', 'cline', 'openclaw', 'grokbot'];
 const SWARM_RUNNER_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 function swarmRunnerDatalist() {
@@ -84,7 +84,7 @@ function swarmRunnerError(runner, where) {
 }
 
 function swarmRunnerInput(attrs, value) {
-  return `<input ${attrs} list="swRunnerList" value="${esc(value || '')}" placeholder="runner" autocomplete="off" spellcheck="false" title="Natif (claude, hermes, antigravity, autoclaw), g&eacute;n&eacute;rique int&eacute;gr&eacute; ou runners/&lt;nom&gt;.json du workspace">`;
+  return `<input ${attrs} list="swRunnerList" value="${esc(value || '')}" placeholder="runner" autocomplete="off" spellcheck="false" title="Natif (claude, hermes, antigravity, autoclaw, opencode), g&eacute;n&eacute;rique int&eacute;gr&eacute; ou runners/&lt;nom&gt;.json du workspace">`;
 }
 
 const SWARM_CLASSES = [
@@ -126,15 +126,12 @@ const SWARM_RUNNER_META = {
   claude: 'Claude Code (Anthropic)',
   antigravity: 'Google Antigravity',
   autoclaw: 'AutoClaw (Z.AI · zcode)',
+  opencode: 'OpenCode CLI',
   gemini: 'Gemini CLI',
   codex: 'OpenAI Codex',
 };
 
 const SWARM_RUNNER_ICONS = {
-  hermes: {
-    vb: '0 0 200 200',
-    body: `<rect width="200" height="200" rx="36" fill="#1a1a1a"/><path d="M100 18 L55 52 L68 30 L38 52 L50 34 L20 56 L100 22 L180 56 L150 34 L162 52 L132 30 L145 52 L100 18Z" fill="#F5C542"/><path d="M100 26 L70 45 L78 34 L52 48 L100 28 L148 48 L122 34 L130 45 L100 26Z" fill="#FFF8E1" opacity="0.38"/><path d="M50 60 L50 120 Q50 152 78 152 L122 152 Q150 152 150 120 L150 60" fill="none" stroke="#E5A928" stroke-width="10" stroke-linecap="round"/><line x1="100" y1="52" x2="100" y2="154" stroke="#F5C542" stroke-width="8" stroke-linecap="round"/><circle cx="100" cy="44" r="9" fill="#F5C542"/><circle cx="100" cy="44" r="4" fill="#FFF8E1" opacity="0.65"/>`,
-  },
   claude: {
     vb: '0 0 24 24',
     body: `<path fill="#D97757" d="m4.714 15.956l4.718-2.648l.079-.23l-.08-.128h-.23l-.79-.048l-2.695-.073l-2.337-.097l-2.265-.122l-.57-.121l-.535-.704l.055-.353l.48-.321l.685.06l1.518.104l2.277.157l1.651.098l2.447.255h.389l.054-.158l-.133-.097l-.103-.098l-2.356-1.596l-2.55-1.688l-1.336-.972l-.722-.491L2 6.223l-.158-1.008l.656-.722l.88.06l.224.061l.893.686l1.906 1.476l2.49 1.833l.364.304l.146-.104l.018-.072l-.164-.274l-1.354-2.446l-1.445-2.49l-.644-1.032l-.17-.619a3 3 0 0 1-.103-.729L6.287.133L6.7 0l.995.134l.42.364l.619 1.415L9.735 4.14l1.555 3.03l.455.898l.243.832l.09.255h.159V9.01l.127-1.706l.237-2.095l.23-2.695l.08-.76l.376-.91l.747-.492l.583.28l.48.685l-.067.444l-.286 1.851l-.558 2.903l-.365 1.942h.213l.243-.242l.983-1.306l1.652-2.064l.728-.82l.85-.904l.547-.431h1.032l.759 1.129l-.34 1.166l-1.063 1.347l-.88 1.142l-1.263 1.7l-.79 1.36l.074.11l.188-.02l2.853-.606l1.542-.28l1.84-.315l.832.388l.09.395l-.327.807l-1.967.486l-2.307.462l-3.436.813l-.043.03l.049.061l1.548.146l.662.036h1.62l3.018.225l.79.522l.473.638l-.08.485l-1.213.62l-1.64-.389l-3.825-.91l-1.31-.329h-.183v.11l1.093 1.068l2.003 1.81l2.508 2.33l.127.578l-.321.455l-.34-.049l-2.204-1.657l-.85-.747l-1.925-1.62h-.127v.17l.443.649l2.343 3.521l.122 1.08l-.17.353l-.607.213l-.668-.122l-1.372-1.924l-1.415-2.168l-1.141-1.943l-.14.08l-.674 7.254l-.316.37l-.728.28l-.607-.461l-.322-.747l.322-1.476l.388-1.924l.316-1.53l.285-1.9l.17-.632l-.012-.042l-.14.018l-1.432 1.967l-2.18 2.945l-1.724 1.845l-.413.164l-.716-.37l.066-.662l.401-.589l2.386-3.036l1.439-1.882l.929-1.086l-.006-.158h-.055L4.138 18.56l-1.13.146l-.485-.456l.06-.746l.231-.243l1.907-1.312Z"/>`,
@@ -146,6 +143,10 @@ const SWARM_RUNNER_ICONS = {
   autoclaw: {
     vb: '0 0 24 24',
     body: `<rect x="2" y="2" width="20" height="20" rx="5" fill="#0D2626"/><path fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 7h10l-10 10h10"/><circle cx="17" cy="7" r="1.5" fill="#5EEAD4"/>`,
+  },
+  opencode: {
+    vb: '0 0 24 24',
+    body: `<rect x="2" y="2" width="20" height="20" rx="5" fill="#0B1F1A"/><path fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 9.5 11.5 12 8 14.5M13 14.5h3.5"/>`,
   },
   gemini: {
     vb: '0 0 24 24',
@@ -159,9 +160,20 @@ const SWARM_RUNNER_ICONS = {
 
 function swarmRunnerIcon(runner, extraCls) {
   const slug = String(runner || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-  const spec = SWARM_RUNNER_ICONS[slug] || SWARM_RUNNER_ICONS.default;
   const cls = 'sw-runner-ico' + (extraCls ? ' ' + extraCls : '');
+  if (slug === 'hermes') {
+    return `<img class="${esc(cls)} is-hermes" src="/runner-logo/hermes.png" alt="" aria-hidden="true">`;
+  }
+  const spec = SWARM_RUNNER_ICONS[slug] || SWARM_RUNNER_ICONS.default;
   return `<svg class="${esc(cls)}" viewBox="${esc(spec.vb)}" aria-hidden="true">${spec.body}</svg>`;
+}
+
+function swarmRunnerLogoOnly(runner) {
+  const raw = String(runner || '').trim();
+  if (!raw) return '';
+  const slug = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const tip = SWARM_RUNNER_META[slug] || ('Harnais : ' + raw);
+  return `<span class="srow-runner-ico" title="${esc(tip)}">${swarmRunnerIcon(slug)}</span>`;
 }
 
 function swarmRunnerBadge(runner) {
@@ -285,11 +297,19 @@ async function swarmRefresh(showToast) {
       }
       if (state && Array.isArray(state.servers) && Array.isArray(j.residents)) {
         let clsChanged = false;
+        const allAgs = swarmAllAgents();
         for (const r of j.residents) {
           const srv = state.servers.find(s => s.id === r.id);
           const nextCls = r.swarm_class || (r.status && r.status.class) || null;
           if (srv && (srv.swarm_class || null) !== nextCls) {
             srv.swarm_class = nextCls;
+            clsChanged = true;
+          }
+          const agLow = String(r.agent || (srv && srv.swarm_agent) || (r.label || '').replace(/^swarm-/i, '')).trim().toLowerCase();
+          const matchedAg = agLow ? allAgs.find(a => (a.name || '').toLowerCase() === agLow) : null;
+          const nextRunner = (r.status && r.status.runner) || (matchedAg && matchedAg.runner) || null;
+          if (srv && nextRunner && (srv.swarm_runner || null) !== nextRunner) {
+            srv.swarm_runner = nextRunner;
             clsChanged = true;
           }
         }
@@ -991,7 +1011,7 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     acDoc: Boolean(swarmAutoclawDoctor),
     acInsp: swarmAutoclawInspect ? swarmAutoclawInspect.name : '',
     acLive: swarmAutoclawLive ? (swarmAutoclawLive.profiles || []).length : 0,
-    harnesses: ['antigravity', 'autoclaw', 'hermes', 'claude'].map(k => {
+    harnesses: ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode'].map(k => {
       const m = swarmHarnessMetaFor(k);
       return [
         k,
@@ -1097,7 +1117,7 @@ function renderSwarmView(skipIfSame) {
   agents.forEach(a => { const r = a.runner || 'claude'; runnerCounts[r] = (runnerCounts[r] || 0) + 1; });
   const runnerSub = Object.keys(runnerCounts).length
     ? Object.entries(runnerCounts).map(([k, n]) => `${n} ${k}`).join(' \u00b7 ')
-    : 'claude \u00b7 hermes \u00b7 antigravity \u00b7 autoclaw';
+    : 'claude \u00b7 hermes \u00b7 antigravity \u00b7 autoclaw \u00b7 opencode';
 
   const instKpiCls = upInsts.length > 0 ? 'accent-ok' : (insts.length > 0 ? 'accent-warn' : '');
   const instKpiVal = insts.length > 0 ? `${upInsts.length}/${insts.length} UP` : 'Absent';
@@ -1592,6 +1612,12 @@ function swarmAntigravityModels() {
   return SWARM_AGY_FALLBACK_MODELS;
 }
 
+function swarmOpencodeModels() {
+  const oc = swarmData && swarmData.opencode;
+  if (oc && Array.isArray(oc.models) && oc.models.length) return oc.models;
+  return [];
+}
+
 function swarmAgyTierLabel(tier) {
   if (tier === 'eco') return '\u00e9co cr\u00e9dits';
   if (tier === 'high') return 'raisonnement \u00e9lev\u00e9';
@@ -1740,7 +1766,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     `<option value="${esc(id)}"${swarmNewClass === id ? ' selected' : ''}>${esc(lbl)}</option>`
   ).join('');
 
-  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0};
+  const runnerCounts = {hermes: 0, antigravity: 0, autoclaw: 0, claude: 0, opencode: 0};
   agents.forEach(a => {
     const r = a.runner || 'claude';
     runnerCounts[r] = (runnerCounts[r] || 0) + 1;
@@ -1751,6 +1777,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
   const claudeMeta = swarmHarnessMetaFor('claude');
   const agyMeta = (swarmData && swarmData.antigravity) || {};
   const acMeta = swarmAutoclawMeta();
+  const ocMeta = swarmHarnessMetaFor('opencode');
   const acProfiles = isRemoteSsh ? [] : swarmAutoclawProfiles();
 
   const hermesAgentNames = agents.filter(a => a.runner === 'hermes').map(a => a.name);
@@ -1768,6 +1795,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
 
   const agyModels = swarmAntigravityModels();
   const acModels = swarmAutoclawModels();
+  const ocModels = swarmOpencodeModels();
   const modelPresets = defNewRunner === 'hermes'
     ? swarmHermesModels().map(id => ({id, label: ''}))
     : (defNewRunner === 'antigravity'
@@ -1780,7 +1808,12 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
                 id: m.id,
                 label: `${m.label || m.name || m.id}${m.credit ? ' \u00b7 ' + m.credit : ''}`,
               }))
-            : ['sonnet', 'opus', 'haiku'].map(id => ({id, label: ''}))));
+            : (defNewRunner === 'opencode'
+                ? ocModels.map(m => ({
+                    id: m.id,
+                    label: `${m.name || m.id}${m.free ? ' \u00b7 GRATUIT' : ''}`,
+                  }))
+                : ['sonnet', 'opus', 'haiku'].map(id => ({id, label: ''})))));
   const modelDatalist = `<datalist id="swModelPresets">${modelPresets.map(m => `<option value="${esc(m.id)}">${m.label ? esc(m.label) : ''}</option>`).join('')}</datalist>`;
   const cloneDatalist = `<datalist id="swClonePresets">${cloneCandidates.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>`;
   const hermesProviderDatalist = defNewRunner === 'hermes'
@@ -1808,11 +1841,17 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
       </button>`;
     })).join('');
 
+  const tplDialect = selTpl ? (selTpl.class === 'whatsapp' ? 'whatsapp' : selTpl.class === 'custom' ? 'raw' : 'discord') : 'discord';
+  const tplSched = selTpl && selTpl.defaults && selTpl.defaults.schedule
+    ? `${selTpl.defaults.schedule.every || ''}${selTpl.defaults.schedule.window ? ' (' + selTpl.defaults.schedule.window + ')' : ''}`
+    : '';
   const tplHintHtml = selTpl ? `<div class="sw-tpl-hint">
     <span><b>${esc(selTpl.name)}</b> &mdash; ${esc(selTpl.description || '')}</span>
+    ${(selTpl.defaults && selTpl.defaults.executable) ? `<span class="d-meta-pill">Binaire compil&eacute;</span>` : ''}
     ${(selTpl.requiredVars && selTpl.requiredVars.length) ? `<span class="d-meta-pill">Variables requises : ${esc(selTpl.requiredVars.join(', '))}</span>` : ''}
     ${(selTpl.expectedMcpServers && selTpl.expectedMcpServers.length) ? `<span class="d-meta-pill">MCP attendus : ${esc(selTpl.expectedMcpServers.join(', '))}</span>` : ''}
-    ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))}</span>` : ''}
+    ${(selTpl.defaults && selTpl.defaults.bridgePort) ? `<span class="d-meta-pill">Bridge :${esc(String(selTpl.defaults.bridgePort))} (${esc(tplDialect)})</span>` : ''}
+    ${tplSched ? `<span class="d-meta-pill">Planifi&eacute; : ${esc(tplSched)}</span>` : ''}
   </div>` : '';
 
   const runnerVerBadge = (meta, absentLabel) => {
@@ -1848,6 +1887,12 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
       title: 'Claude Code',
       badge: `${runnerVerBadge(claudeMeta, 'CLI absent')}${runnerCounts.claude ? `<span class="tag sw-idle">${esc(String(runnerCounts.claude))} configur&eacute;${runnerCounts.claude > 1 ? 's' : ''}</span>` : (!claudeMeta.version && claudeMeta.installed !== false ? '<span class="d-meta-pill">cl&eacute; API</span>' : '')}`,
       sub: 'Claude CLI avec settings.json, .mcp.json et ANTHROPIC_AUTH_TOKEN',
+    },
+    {
+      id: 'opencode',
+      title: 'OpenCode',
+      badge: `${runnerVerBadge(ocMeta, 'CLI absent')}${runnerCounts.opencode ? `<span class="tag sw-idle">${esc(String(runnerCounts.opencode))} configur&eacute;${runnerCounts.opencode > 1 ? 's' : ''}</span>` : (ocMeta.free_count ? `<span class="tag swarm-res">${esc(String(ocMeta.free_count))} gratuits</span>` : '')}`,
+      sub: 'OpenCode CLI (.opencode/, MCP via OPENCODE_CONFIG_CONTENT, mod\u00e8les gratuits & fallback)',
     },
   ];
   const runnerCards = runnerDefs.map(r => {
@@ -1956,7 +2001,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
             <input id="swNewProvider" list="swHermesProviders" placeholder="auto (ex. openrouter, zai)" autocomplete="off">
           </div>` : '';
 
-  const skillFieldHtml = (defNewRunner === 'antigravity' || defNewRunner === 'claude') ? `<div class="sw-field">
+  const skillFieldHtml = (defNewRunner === 'antigravity' || defNewRunner === 'claude' || defNewRunner === 'opencode') ? `<div class="sw-field">
           <label for="swNewSkill"><span>Skill d&eacute;di&eacute; (<code>skill.md</code>${defNewRunner === 'antigravity' ? ' &rarr; SKILL.md natif' : ''})</span><span class="sw-lbl-hint">optionnel &middot; Markdown + frontmatter YAML</span></label>
           <textarea id="swNewSkill" placeholder="Consignes r\u00e9utilisables ou frontmatter YAML + proc\u00e9dures (ex. ---&#10;name: mon-skill&#10;description: ...&#10;---)&#10;Laissez vide si aucun skill d\u00e9di\u00e9 n'est requis\u2026"></textarea>
         </div>` : '';
@@ -2915,6 +2960,7 @@ function swarmHermesYamlModel(yaml) {
 function swarmIsCfgFileWritable(file, runner, isGlobalRo) {
   if (isGlobalRo || !file || file === '.env') return false;
   if (runner === 'antigravity') return ['prompt.md', 'settings.json', 'skill.md'].includes(file);
+  if (runner === 'opencode') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'].includes(file);
   return ['prompt.md', 'settings.json', '.mcp.json', 'skill.md'].includes(file);
 }
 
@@ -3504,7 +3550,7 @@ function renderSwarmAgentWorkspace(opts) {
         ${sameNameRunners.length > 1 ? `<div class="sw-preset-row"><span>Profils disponibles :</span>${sameNameRunners.map(a => `<button type="button" class="sw-preset-chip ${a.runner === activeRunner ? 'is-sel' : ''}" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${esc(a.runner || '?')}</button>`).join('')}</div>` : ''}
         <div class="sw-toolbar">
           <button type="button" data-act="swarm-clone-harness" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}" ${(!instId || isGlobalRo) ? 'disabled' : ''}>Dupliquer vers un autre harnais&hellip;</button>
-          ${['hermes', 'antigravity', 'claude', 'autoclaw'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
+          ${['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
         </div>
       </div>
     </div>
@@ -3773,6 +3819,7 @@ function swarmAvailableCfgFiles(filesMap, runner) {
   const keys = Object.keys(filesMap || {});
   if (!keys.length) {
     if (runner === 'antigravity') return ['prompt.md', 'settings.json', 'skill.md'];
+    if (runner === 'opencode') return ['prompt.md', 'settings.json', 'skill.md', '.mcp.json'];
     if (runner === 'autoclaw') return ['prompt.md', 'settings.json'];
     if (runner === 'hermes') return ['prompt.md', 'settings.json', '.mcp.json', '.env'];
     return ['prompt.md', 'settings.json', '.mcp.json', 'skill.md'];
@@ -3780,7 +3827,7 @@ function swarmAvailableCfgFiles(filesMap, runner) {
   const order = ['prompt.md', 'settings.json', '.mcp.json', 'skill.md', '.env'];
   const sorted = order.filter(k => keys.includes(k));
   keys.forEach(k => { if (!sorted.includes(k)) sorted.push(k); });
-  if ((runner === 'claude' || runner === 'antigravity') && !sorted.includes('skill.md')) sorted.push('skill.md');
+  if ((runner === 'claude' || runner === 'antigravity' || runner === 'opencode') && !sorted.includes('skill.md')) sorted.push('skill.md');
   return sorted;
 }
 
@@ -4369,7 +4416,7 @@ async function swarmCreateSubmit() {
   if (unit) payload.unit = true;
   if (template) payload.template = template;
   if (prompt) payload.prompt = prompt;
-  if (skill && (runner === 'antigravity' || runner === 'claude')) payload.skill = skill;
+  if (skill && (runner === 'antigravity' || runner === 'claude' || runner === 'opencode')) payload.skill = skill;
   if (model) payload.model = model;
   if (runner === 'hermes' && providerVal) payload.provider = providerVal;
   if (runner === 'claude' && claudeAuthMode) payload.authMode = claudeAuthMode;
@@ -5995,13 +6042,13 @@ function swarmHarnessMetaFor(id, host) {
 }
 
 function swarmHarnessBadgeHtml() {
-  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw'];
+  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode'];
   const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id, 'local').update_available)).length;
   if (updates > 0) {
     return `<span class="tag sw-busy" title="${esc(String(updates))} mise(s) \u00e0 jour disponible(s)">${esc(String(updates))} MAJ</span>`;
   }
   const installed = ids.filter(id => swarmHarnessMetaFor(id, 'local').installed !== false).length;
-  return `<span class="sw-tab-badge">${esc(String(installed))}/4</span>`;
+  return `<span class="sw-tab-badge">${esc(String(installed))}/${ids.length}</span>`;
 }
 
 function renderSwarmHarnessesTab(insts, agents) {
@@ -6022,6 +6069,7 @@ function renderSwarmHarnessesTab(insts, agents) {
   const agyMeta = swarmHarnessMetaFor('antigravity', scopeId);
   const claudeMeta = swarmHarnessMetaFor('claude', scopeId);
   const acMeta = swarmHarnessMetaFor('autoclaw', scopeId);
+  const ocMeta = swarmHarnessMetaFor('opencode', scopeId);
   const acProfiles = isRemoteScope
     ? (Array.isArray(acMeta.profiles) ? acMeta.profiles : [])
     : swarmAutoclawProfiles();
@@ -6029,6 +6077,8 @@ function renderSwarmHarnessesTab(insts, agents) {
   const agyModels = isRemoteScope
     ? (Array.isArray(agyMeta.models) ? agyMeta.models : [])
     : swarmAntigravityModels();
+  const ocModels = Array.isArray(ocMeta.models) ? ocMeta.models : [];
+  const ocFreeModels = ocModels.filter(m => m && m.free);
 
   const scopeBarHtml = `<div class="sw-scope-bar" role="tablist" aria-label="Choisir la machine (Local ou SSH)">
     <span class="sw-scope-lbl">Machine &amp; identifiants :</span>
@@ -6099,6 +6149,12 @@ function renderSwarmHarnessesTab(insts, agents) {
       title: 'AutoClaw',
       meta: acMeta,
       sub: `${acProfiles.length} profil(s) \u00b7 ${acMeta.connected || 0} connect\u00e9(s) \u00b7 ${acMeta.running || 0} fen\u00eatre(s)`,
+    },
+    {
+      id: 'opencode',
+      title: 'OpenCode',
+      meta: ocMeta,
+      sub: `${ocFreeModels.length} gratuit(s) / ${ocModels.length} mod\u00e8le(s) \u00b7 ${allAgents.filter(a => a.runner === 'opencode').length} agent(s)`,
     },
   ];
 
@@ -6272,6 +6328,40 @@ function renderSwarmHarnessesTab(insts, agents) {
       ${skills.length ? `<div class="sw-preset-row"><span>Skills globaux :</span>${skills.slice(0, 12).map(sk => `<span class="d-meta-pill">${esc(sk)}</span>`).join('')}</div>` : ''}
       ${agyCards}
     </div>`;
+  } else if (activeId === 'opencode') {
+    const ocAgents = allAgents.filter(a => a.runner === 'opencode');
+    const ocCards = ocAgents.length
+      ? `<div class="sw-ac-grid">${ocAgents.map(a => `<div class="sw-ac-card">
+          <div class="sw-ac-card-head">
+            <div class="sw-ac-card-id">
+              ${swarmRunnerIcon('opencode', 'lg')}
+              <span class="nm">${esc(a.name)}</span>
+            </div>
+            <span class="tag ${a.resident ? 'sw-idle' : 'swarm-res'}">${a.resident ? 'R\u00e9sident' : 'Agent'}</span>
+          </div>
+          <div class="sw-card-meta">
+            ${a.model ? `<span class="sw-model-pill">${esc(a.model)}</span>` : '<span class="d-meta-pill">mod\u00e8le d\u00e9faut</span>'}
+          </div>
+          <div class="sw-card-acts">
+            <button type="button" class="primary" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="opencode">${ic('gear')} G&eacute;rer</button>
+          </div>
+        </div>`).join('')}</div>`
+      : '<div class="sw-empty">Aucun agent OpenCode configur&eacute; pour le moment.</div>';
+    detailHtml = `<div class="sw-ac-wrap">
+      <div class="sw-agy-banner">
+        <div class="sw-agy-banner-l">
+          <span class="tag ${ocMeta.installed === false ? 'sw-off' : 'sw-idle'}">${ocMeta.installed === false ? 'CLI absent' : 'OpenCode CLI pr\u00eat'}</span>
+          <span class="d-meta-pill">${esc(String(ocFreeModels.length))} mod\u00e8le(s) gratuit(s)</span>
+          <span class="d-meta-pill">${esc(String(ocModels.length))} mod\u00e8le(s) total</span>
+        </div>
+        <div class="sw-toolbar">
+          <button type="button" data-act="swarm-harness-refresh" data-harness="opencode">${ic('refresh')} Actualiser mod&egrave;les</button>
+          <button type="button" class="primary" data-act="swarm-harness-create" data-runner="opencode">+ Nouvel agent OpenCode</button>
+        </div>
+      </div>
+      ${ocFreeModels.length ? `<div class="sw-preset-row"><span>Mod&egrave;les gratuits (${esc(String(ocFreeModels.length))}) :</span>${ocFreeModels.slice(0, 24).map(mod => `<span class="d-meta-pill" title="${esc(mod.id)}${mod.context ? ' · ctx ' + mod.context : ''}">${esc(mod.id)}</span>`).join('')}${ocFreeModels.length > 24 ? `<span class="d-meta-pill">+${esc(String(ocFreeModels.length - 24))} autres</span>` : ''}</div>` : ''}
+      ${ocCards}
+    </div>`;
   } else if (activeId === 'claude') {
     const claudeAgents = allAgents.filter(a => a.runner === 'claude');
     const envKeys = Array.isArray(claudeMeta.env_keys) ? claudeMeta.env_keys : [];
@@ -6352,7 +6442,7 @@ function swarmSetHarnessHost(host) {
   swarmHarnessUpdateOut = null;
   if (next !== 'local') {
     const cur = swarmRemoteHarnesses[next];
-    if (!cur || (!cur.loading && !cur.hermes && !cur.claude && !cur.antigravity && !cur.autoclaw)) {
+    if (!cur || (!cur.loading && !cur.hermes && !cur.claude && !cur.antigravity && !cur.autoclaw && !cur.opencode)) {
       swarmFetchRemoteHarnesses(next, false);
       return;
     }
@@ -6395,14 +6485,14 @@ function swarmApplyHarnessPayload(j, host) {
   const scope = host || (j.host && !isLoopbackHost(j.host) ? String(j.host) : 'local');
   if (scope !== 'local') {
     const cur = Object.assign({}, swarmRemoteHarnesses[scope] || {}, {loading: false, error: ''});
-    for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude']) {
+    for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode']) {
       if (j[k]) cur[k] = j[k];
     }
     swarmRemoteHarnesses[scope] = cur;
     return;
   }
   if (!swarmData) return;
-  for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude']) {
+  for (const k of ['antigravity', 'autoclaw', 'hermes', 'claude', 'opencode']) {
     if (j[k]) swarmData[k] = j[k];
   }
 }
@@ -6493,7 +6583,7 @@ function swarmHarnessCreateFrom(runner, cloneName) {
 }
 
 function renderSwarmQuickGuide(insts, ress, agents) {
-  const harnessOk = ['hermes', 'claude', 'antigravity', 'autoclaw'].some(k => swarmHarnessMetaFor(k).installed !== false);
+  const harnessOk = ['hermes', 'claude', 'antigravity', 'autoclaw', 'opencode'].some(k => swarmHarnessMetaFor(k).installed !== false);
   const step1Done = harnessOk;
   const step2Done = agents.length > 0;
   const step3Done = ress.some(r => r.state === 'UP');

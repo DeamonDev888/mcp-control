@@ -1,5 +1,5 @@
 //! Sondes locales, versions et mises à jour des harnais natifs (**Hermes**,
-//! **Claude Code**, **Antigravity**, **AutoClaw**).
+//! **Claude Code**, **Antigravity**, **AutoClaw**, **OpenCode**).
 //!
 //! Lecture seule sur les fichiers locaux : **aucun secret** (clé API, jeton OAuth,
 //! cookie) n'est jamais lu ni renvoyé ; seuls les noms de clés d'environnement et
@@ -86,6 +86,12 @@ fn claude_cache() -> &'static Mutex<Option<(Instant, Value)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
+#[cfg(not(test))]
+fn opencode_cache() -> &'static Mutex<Option<(Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 pub fn invalidate_cache(harness: &str) {
     #[cfg(not(test))]
     {
@@ -104,6 +110,11 @@ pub fn invalidate_cache(harness: &str) {
         }
         if harness == "all" || harness == "autoclaw" {
             super::autoclaw::invalidate_cache();
+        }
+        if harness == "all" || harness == "opencode" {
+            if let Ok(mut c) = opencode_cache().lock() {
+                *c = None;
+            }
         }
     }
     #[cfg(test)]
@@ -193,12 +204,48 @@ pub fn probe_claude_meta() -> Value {
 }
 
 #[cfg(test)]
+pub fn probe_opencode_meta() -> Value {
+    attach_update_info(
+        "opencode",
+        json!({
+            "installed": true,
+            "version": "1.1.4",
+            "binary": "C:\\Users\\u\\AppData\\Roaming\\npm\\opencode.cmd",
+            "models": [
+                {
+                    "id": "opencode/big-pickle",
+                    "name": "Big Pickle",
+                    "provider": "opencode",
+                    "free": true,
+                    "context": 200000,
+                    "output": 32000,
+                    "variants": ["high", "low", "medium"]
+                },
+                {
+                    "id": "anthropic/claude-sonnet-4-5",
+                    "name": "Claude Sonnet 4.5",
+                    "provider": "anthropic",
+                    "free": false,
+                    "context": 200000,
+                    "output": 64000,
+                    "variants": []
+                }
+            ],
+            "free_count": 1,
+            "total_count": 2,
+            "update_cmd": "opencode upgrade",
+        }),
+    )
+}
+
+#[cfg(test)]
 pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Value {
     let latest = match harness {
         "claude" => Some("2.1.15".to_string()),
         "hermes" => Some("0.9.2".to_string()),
         "antigravity" => Some("1.5.24".to_string()),
         "autoclaw" => current_version.map(String::from),
+        "opencode" => Some("1.1.5".to_string()),
         _ => None,
     };
     let avail = match (latest.as_deref(), current_version) {
@@ -225,7 +272,10 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
 
 #[cfg(test)]
 pub fn run_harness_update(harness: &str) -> Result<Value, String> {
-    if !matches!(harness, "claude" | "hermes" | "antigravity" | "autoclaw") {
+    if !matches!(
+        harness,
+        "claude" | "hermes" | "antigravity" | "autoclaw" | "opencode"
+    ) {
         return Err(format!("harnais inconnu : {harness}"));
     }
     Ok(json!({
@@ -1131,6 +1181,219 @@ pub fn probe_claude_meta() -> Value {
 }
 
 #[cfg(not(test))]
+fn find_opencode_binary() -> Option<PathBuf> {
+    if let Some(env_bin) = std::env::var_os("OPENCODE_BIN").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(env_bin);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = PathBuf::from(home);
+        let candidates: Vec<PathBuf> = if cfg!(windows) {
+            let mut v = vec![h.join(".opencode").join("bin").join("opencode.exe")];
+            let roaming = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| h.join("AppData").join("Roaming"));
+            v.push(roaming.join("npm").join("opencode.cmd"));
+            v
+        } else {
+            vec![
+                h.join(".opencode").join("bin").join("opencode"),
+                h.join(".local").join("bin").join("opencode"),
+            ]
+        };
+        for c in candidates {
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        let names: &[&str] = if cfg!(windows) {
+            &["opencode.exe", "opencode.cmd", "opencode"]
+        } else {
+            &["opencode"]
+        };
+        for dir in std::env::split_paths(&path) {
+            for name in names {
+                let cand = dir.join(name);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(test))]
+fn parse_opencode_models_verbose(raw: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut header: Option<String> = None;
+    let mut buf = String::new();
+    let mut depth: i32 = 0;
+    let mut in_json = false;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !in_json {
+            if trimmed == "{" || trimmed.starts_with('{') {
+                buf.clear();
+                buf.push_str(line);
+                buf.push('\n');
+                depth = opencode_brace_delta(line);
+                if depth <= 0 {
+                    if let Ok(v) = serde_json::from_str::<Value>(&buf) {
+                        if let Some(m) = opencode_model_entry(header.as_deref(), &v) {
+                            out.push(m);
+                        }
+                    }
+                    header = None;
+                    buf.clear();
+                } else {
+                    in_json = true;
+                }
+            } else if !trimmed.is_empty() && trimmed.contains('/') && !trimmed.contains(' ') {
+                header = Some(trimmed.to_string());
+            }
+        } else {
+            buf.push_str(line);
+            buf.push('\n');
+            depth += opencode_brace_delta(line);
+            if depth <= 0 {
+                in_json = false;
+                if let Ok(v) = serde_json::from_str::<Value>(&buf) {
+                    if let Some(m) = opencode_model_entry(header.as_deref(), &v) {
+                        out.push(m);
+                    }
+                }
+                header = None;
+                buf.clear();
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(test))]
+fn opencode_brace_delta(line: &str) -> i32 {
+    let mut delta = 0i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+#[cfg(not(test))]
+fn opencode_model_entry(header: Option<&str>, v: &Value) -> Option<Value> {
+    let raw_id = v.get("id").and_then(Value::as_str).unwrap_or("");
+    let provider = v
+        .get("providerID")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .or_else(|| header.and_then(|h| h.split('/').next()).map(String::from))
+        .unwrap_or_default();
+    let full_id = match header {
+        Some(h) if h.contains('/') => h.to_string(),
+        _ if !provider.is_empty() && !raw_id.is_empty() => format!("{provider}/{raw_id}"),
+        _ if !raw_id.is_empty() => raw_id.to_string(),
+        _ => return None,
+    };
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_id)
+        .to_string();
+    let ci = v.pointer("/cost/input").and_then(Value::as_f64);
+    let co = v.pointer("/cost/output").and_then(Value::as_f64);
+    let free = match (ci, co) {
+        (Some(i), Some(o)) => i == 0.0 && o == 0.0,
+        _ => full_id.ends_with("-free") || full_id.ends_with(":free"),
+    };
+    let context = v.pointer("/limit/context").and_then(Value::as_u64);
+    let output = v.pointer("/limit/output").and_then(Value::as_u64);
+    let mut variants: Vec<String> = v
+        .get("variants")
+        .and_then(Value::as_object)
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    variants.sort();
+    Some(json!({
+        "id": full_id,
+        "name": name,
+        "provider": provider,
+        "free": free,
+        "context": context,
+        "output": output,
+        "variants": variants,
+    }))
+}
+
+#[cfg(not(test))]
+pub fn probe_opencode_meta() -> Value {
+    if let Ok(cache) = opencode_cache().lock() {
+        if let Some((ts, cached)) = cache.as_ref() {
+            if ts.elapsed() < HARNESS_CACHE_TTL {
+                return attach_update_info("opencode", cached.clone());
+            }
+        }
+    }
+    let bin = find_opencode_binary();
+    let installed = bin.is_some();
+    let version = bin
+        .as_deref()
+        .and_then(|b| run_version_cmd(b, &["--version"]));
+    let models = bin
+        .as_deref()
+        .and_then(|b| {
+            let mut cmd = std::process::Command::new(b);
+            crate::probe::probe_hidden_cmd(&mut cmd);
+            cmd.stdin(std::process::Stdio::null());
+            cmd.args(["models", "--verbose"]).output().ok()
+        })
+        .filter(|o| o.status.success())
+        .map(|o| parse_opencode_models_verbose(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let free_count = models
+        .iter()
+        .filter(|m| m.get("free").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let total_count = models.len();
+    let meta = json!({
+        "installed": installed,
+        "version": version,
+        "binary": bin.as_deref().map(|b| b.display().to_string()),
+        "models": models,
+        "free_count": free_count,
+        "total_count": total_count,
+        "update_cmd": "opencode upgrade",
+    });
+    if let Ok(mut cache) = opencode_cache().lock() {
+        *cache = Some((Instant::now(), meta.clone()));
+    }
+    attach_update_info("opencode", meta)
+}
+
+#[cfg(not(test))]
 fn fetch_https_json(url: &str) -> Option<Value> {
     let mut c = crate::probe::system_command("curl");
     crate::probe::probe_hidden_cmd(&mut c);
@@ -1236,6 +1499,11 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
                 .to_string(),
             ),
         ),
+        "opencode" => {
+            let v = fetch_https_json("https://registry.npmjs.org/opencode-ai/latest")
+                .and_then(|d| d.get("version").and_then(Value::as_str).map(String::from));
+            (v, None)
+        }
         _ => (None, None),
     };
     let avail = match (latest.as_deref(), current_version) {
@@ -1290,6 +1558,11 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
                 },
             }));
         }
+        "opencode" => (
+            find_opencode_binary()
+                .ok_or_else(|| "CLI opencode introuvable sur cette machine".to_string())?,
+            &["upgrade"],
+        ),
         other => return Err(format!("harnais inconnu : {other}")),
     };
     let mut cmd = std::process::Command::new(&bin);

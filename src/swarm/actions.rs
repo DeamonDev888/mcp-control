@@ -727,7 +727,8 @@ fn req_str<'a>(req: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Runners natifs de swarm-control : les seuls qui ont un profil d'agent
 /// (`create_agent`, résidence, pairs injectés).
-pub(crate) const NATIVE_RUNNERS: &[&str] = &["claude", "hermes", "antigravity", "autoclaw"];
+pub(crate) const NATIVE_RUNNERS: &[&str] =
+    &["claude", "hermes", "antigravity", "autoclaw", "opencode"];
 
 /// Règle de nom d'un runner de `run_agent` (swarm-control 0.4.0, docs/RUNNERS.md) :
 /// `[a-z0-9][a-z0-9_-]*`. Refuse donc la chaîne vide, les majuscules, `/`, `\` et `..`
@@ -1266,6 +1267,7 @@ fn build_overview(state: &Arc<AppState>) -> Value {
         "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
         "hermes": super::harnesses::probe_hermes_meta(),
         "claude": super::harnesses::probe_claude_meta(),
+        "opencode": super::harnesses::probe_opencode_meta(),
     })
 }
 
@@ -1298,6 +1300,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
+                        "opencode": super::harnesses::probe_opencode_meta(),
                     }));
                 }
             }
@@ -1317,11 +1320,12 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
+                        "opencode": super::harnesses::probe_opencode_meta(),
                     })
                 }
                 "check_update" => {
                     let targets: Vec<&str> = if harness == "all" {
-                        vec!["autoclaw", "hermes", "antigravity", "claude"]
+                        vec!["autoclaw", "hermes", "antigravity", "claude", "opencode"]
                     } else {
                         vec![harness.as_str()]
                     };
@@ -1332,6 +1336,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                             "hermes" => super::harnesses::probe_hermes_meta(),
                             "antigravity" => probe_antigravity_meta(),
                             "claude" => super::harnesses::probe_claude_meta(),
+                            "opencode" => super::harnesses::probe_opencode_meta(),
                             _ => continue,
                         };
                         let cur = meta.get("version").and_then(Value::as_str);
@@ -1344,6 +1349,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
                         "hermes": super::harnesses::probe_hermes_meta(),
                         "claude": super::harnesses::probe_claude_meta(),
+                        "opencode": super::harnesses::probe_opencode_meta(),
                     })
                 }
                 "update" => {
@@ -1364,6 +1370,7 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                                 "autoclaw": super::harnesses::attach_update_info("autoclaw", super::autoclaw::probe_meta()),
                                 "hermes": super::harnesses::probe_hermes_meta(),
                                 "claude": super::harnesses::probe_claude_meta(),
+                                "opencode": super::harnesses::probe_opencode_meta(),
                             })
                         }
                         Err(e) => json!({"ok": false, "error": e}),

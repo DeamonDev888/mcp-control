@@ -2487,6 +2487,15 @@ pub fn route_peer_session_cond(
                 return serve_static_asset(&asset, "image/png", if_none_match);
             }
         }
+        if let Some(slug) = bare_path
+            .strip_prefix("/runner-logo/")
+            .and_then(|s| s.strip_suffix(".png"))
+        {
+            if let Some(bytes) = ui::runner_logo_png(slug) {
+                let asset = build_static_bytes(bytes);
+                return serve_static_asset(&asset, "image/png", if_none_match);
+            }
+        }
     }
     if method == "GET" && bare_path == "/favicon.svg" {
         return serve_static_asset(
