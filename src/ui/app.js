@@ -7363,7 +7363,6 @@ const ACT = {
   'swarm-cfg-set-opencode-profile': () => swarmCfgSetOpencodeProfile(),
   'swarm-agy-refresh': () => swarmAgyRefresh(),
   'swarm-agy-login': () => swarmAgyLogin(),
-  'swarm-agy-logout': () => swarmAgyLogout(),
   'swarm-agy-save-creds': () => swarmAgySaveCreds(),
   'swarm-agy-clear-key': () => swarmAgyClearKey(),
   'swarm-agy-hint-close': () => swarmAgyLoginHintClose(),

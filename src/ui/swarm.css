@@ -493,3 +493,11 @@
 .sw-rebuild-btn[disabled]{opacity:.65;cursor:progress}
 .sw-mt10{margin-top:10px}
 .sw-mt8{margin-top:8px}
+.sw-mt6{margin-top:6px}
+.sw-mb10{margin-bottom:10px}
+.sw-mb6{margin-bottom:6px}
+.sw-login-panel{margin-bottom:10px;border-color:var(--accent)}
+.sw-login-url{word-break:break-all}
+.sw-login-bar{margin-top:8px;flex-wrap:wrap}
+.sw-login-code{flex:1;min-width:220px}
+.sw-login-out{max-height:140px;margin-top:8px}

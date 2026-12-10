@@ -6593,7 +6593,7 @@ function renderSwarmHarnessesTab(insts, agents) {
   let detailHtml = '';
   if (activeId === 'autoclaw') {
     const acLoginBusy = Boolean(swarmHarnessBusy.autoclaw || busyAll);
-    const acAuthPanel = `<div class="sw-panel" style="margin-bottom:10px">
+    const acAuthPanel = `<div class="sw-panel sw-mb10">
       <div class="sw-panel-head">
         <span>Connexion compte AutoClaw / zcode (OAuth)</span>
         <div class="sw-toolbar">
@@ -7176,36 +7176,36 @@ function renderSwarmHarnessLoginBox(harness) {
   const badgeCls = isDone ? 'sw-idle' : (isErr ? 'sw-off' : 'sw-busy');
   const badgeTxt = isDone ? 'Connect\u00e9' : (isErr ? '\u00c9chec' : 'En attente OAuth\u2026');
   const urlRow = st.login_url
-    ? `<div class="sw-preset-row" style="margin-top:6px">
+    ? `<div class="sw-preset-row sw-mt6">
         <span>URL de connexion :</span>
-        <a href="${esc(st.login_url)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(st.login_url)}</a>
+        <a href="${esc(st.login_url)}" target="_blank" rel="noopener noreferrer" class="sw-login-url">${esc(st.login_url)}</a>
         <button type="button" data-act="swarm-harness-copy-url" data-url="${esc(st.login_url)}">Copier URL</button>
       </div>`
-    : `<div class="sw-preset-row" style="margin-top:6px">
+    : `<div class="sw-preset-row sw-mt6">
         <span>Commande interactive (si aucune URL n'appara\u00eet) :</span>
         <code>${esc(st.command || harness)}</code>
         <button type="button" data-act="swarm-harness-copy-url" data-url="${esc(st.command || harness)}">Copier commande</button>
       </div>`;
   const codeRow = (!isDone && st.session_id)
-    ? `<div class="sw-toolbar" style="margin-top:8px;flex-wrap:wrap">
-        <input id="swLoginCode_${esc(harness)}" type="text" autocomplete="off" placeholder="Coller le code / URL de retour OAuth (si demand\u00e9)" style="flex:1;min-width:220px" />
+    ? `<div class="sw-toolbar sw-login-bar">
+        <input id="swLoginCode_${esc(harness)}" type="text" autocomplete="off" placeholder="Coller le code / URL de retour OAuth (si demand\u00e9)" class="sw-login-code" />
         <button type="button" class="primary" data-act="swarm-harness-login-code" data-harness="${esc(harness)}">Valider code</button>
         <button type="button" data-act="swarm-harness-login-poll" data-harness="${esc(harness)}">${ic('refresh')} V&eacute;rifier statut</button>
         <button type="button" data-act="swarm-harness-login-cancel" data-harness="${esc(harness)}">Annuler</button>
       </div>`
-    : `<div class="sw-toolbar" style="margin-top:8px">
+    : `<div class="sw-toolbar sw-mt8">
         <button type="button" data-act="swarm-harness-login-cancel" data-harness="${esc(harness)}">Fermer</button>
       </div>`;
   const outBlock = st.output
-    ? `<pre class="sw-stream-pre" style="max-height:140px;margin-top:8px">${escPre(st.output.slice(0, 2000))}</pre>`
+    ? `<pre class="sw-stream-pre sw-login-out">${escPre(st.output.slice(0, 2000))}</pre>`
     : '';
-  return `<div class="sw-panel" style="margin-bottom:10px;border-color:var(--accent)">
+  return `<div class="sw-panel sw-login-panel">
     <div class="sw-panel-head">
       <span>Session OAuth &mdash; ${esc(harness)}</span>
       <span class="tag ${badgeCls}">${esc(badgeTxt)}</span>
     </div>
     <div class="sw-panel-body">
-      ${st.error ? `<div class="sw-banner is-err" style="margin-bottom:6px"><span>${esc(st.error)}</span></div>` : ''}
+      ${st.error ? `<div class="sw-banner is-err sw-mb6"><span>${esc(st.error)}</span></div>` : ''}
       ${urlRow}
       ${codeRow}
       ${outBlock}
