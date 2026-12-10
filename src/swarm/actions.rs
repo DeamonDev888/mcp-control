@@ -1140,7 +1140,7 @@ fn auto_follow_resident_url(
                 }
             };
             if let Some(prev) = renamed {
-                let _ = manage::save_config(state);
+                manage::save_config(state);
                 manage::add_log(
                     state,
                     "info",
