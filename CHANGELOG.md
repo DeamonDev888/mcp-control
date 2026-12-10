@@ -1,3 +1,10 @@
+## [0.8.50] — 2026-12-09
+
+### Essaim Swarm — Rebuild SSH fiable, labels résidents synchronisés et login harnais
+- **Rebuild d'agents compilés (`src/swarm/actions.rs`, `src/ui/swarm.js`)** : le script POSIX distant exporte `$HOME/.cargo/bin` / `$HOME/.cargo/env` (absent du `PATH` SSH non-interactif), déduit le workspace depuis `<ws>/bin/<agent>` si besoin, et journalise stdout/stderr dans `<ws>/logs/build-<agent>.log` (ou `/tmp/mcc-build-<agent>.log`). Le bouton « Rebuild en cours… » se libère automatiquement dès que `binary_built_at` avance.
+- **Labels résidents sur ports réattribués (`src/swarm/actions.rs`, `src/ui/app.js`)** : `auto_follow_resident_url` resynchronise le label auto-généré `swarm-*` quand un autre agent résident reprend un port déjà suivi, et la barre latérale affiche directement `swarm-${s.swarm_agent}` pour éviter les doublons / faux noms.
+- **Authentification interactive des harnais (`src/swarm/login.rs`, `src/swarm/actions.rs`, `src/ui/swarm.js`)** : gestion des sessions de connexion/déconnexion des harnais IA natifs (Antigravity, Claude, AutoClaw, etc.).
+
 ## [0.8.49] — 2026-12-09
 
 ### Mise à jour — plus de double instance au redémarrage

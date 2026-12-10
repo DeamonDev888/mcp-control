@@ -1114,17 +1114,43 @@ fn auto_follow_resident_url(
             _ => None,
         })
     };
-    if let Some(id) = existing_id {
-        if cls.is_some() {
-            set_swarm_class(state, &id, cls);
-        }
-        return Some(id);
-    }
-    let label = explicit_label
+    let expected_label = explicit_label
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| format!("swarm-{fallback_agent}"));
+    if let Some(id) = existing_id {
+        if cls.is_some() {
+            set_swarm_class(state, &id, cls);
+        }
+        // Si un autre agent résident a repris ce port, resynchronise le label auto-généré
+        // `swarm-<ancien>` vers `swarm-<nouveau>` pour éviter les doublons / faux noms.
+        if !fallback_agent.trim().is_empty() {
+            let renamed = {
+                let mut servers = lockv(&state.servers);
+                if let Some(srv) = servers.iter_mut().find(|s| s.id == id) {
+                    if srv.label.starts_with("swarm-") && srv.label != expected_label {
+                        let prev = std::mem::replace(&mut srv.label, expected_label.clone());
+                        Some(prev)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(prev) = renamed {
+                let _ = manage::save_config(state);
+                manage::add_log(
+                    state,
+                    "info",
+                    &format!("[swarm] port {port} réattribué : '{prev}' → '{expected_label}'"),
+                );
+            }
+        }
+        return Some(id);
+    }
+    let label = expected_label;
     let mut add_req = json!({
         "action": "add",
         "label": label,
@@ -1423,6 +1449,65 @@ fn build_args(workspace: Option<&str>, agent: &str) -> Vec<String> {
     args
 }
 
+/// Déduit le workspace depuis le chemin d'un binaire compilé (`<ws>/bin/<agent>`).
+fn workspace_from_executable(exe: Option<&str>) -> Option<String> {
+    let raw = exe?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let sep = if raw.contains('\\') && !raw.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let trimmed = raw.trim_end_matches(['/', '\\']);
+    let (dir, _) = trimmed.rsplit_once(sep)?;
+    let (ws, bin_dir) = dir.rsplit_once(sep)?;
+    if bin_dir.eq_ignore_ascii_case("bin") && !ws.is_empty() {
+        Some(ws.to_string())
+    } else {
+        None
+    }
+}
+
+/// Chemin du journal de compilation `logs/build-<agent>.log`.
+fn build_log_path(workspace: Option<&str>, agent: &str, is_win: bool) -> String {
+    if let Some(ws) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        let sep = if is_win || (ws.contains('\\') && !ws.contains('/')) {
+            '\\'
+        } else {
+            '/'
+        };
+        let base = ws.trim_end_matches(['/', '\\']);
+        format!("{base}{sep}logs{sep}build-{agent}.log")
+    } else if is_win {
+        format!("logs\\build-{agent}.log")
+    } else {
+        format!("/tmp/mcc-build-{agent}.log")
+    }
+}
+
+/// Script POSIX de rebuild distant : expose `~/.cargo/bin` (absent du PATH SSH
+/// non-interactif), capture stdout/stderr dans le journal, renomme l'ancien
+/// binaire (`.old`) pour éviter ETXTBSY et le restaure en cas d'échec.
+const UNIX_REBUILD_SCRIPT: &str = "\
+bin=\"$1\"; shift; log=\"$1\"; shift; exe=\"$1\"; shift; \
+export PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/cargo/bin:/usr/local/bin:$PATH\"; \
+[ -f \"$HOME/.cargo/env\" ] && . \"$HOME/.cargo/env\"; \
+mkdir -p \"$(dirname \"$log\")\" 2>/dev/null || true; \
+{ echo \"=== [$(date -Iseconds 2>/dev/null || date)] rebuild: $exe $* ===\"; \
+  [ -n \"$bin\" ] && [ -f \"$bin\" ] && mv -f \"$bin\" \"$bin.old\"; \
+  if \"$exe\" \"$@\"; then \
+    [ -n \"$bin\" ] && rm -f \"$bin.old\"; \
+    echo \"=== BUILD OK ===\"; \
+  else \
+    rc=$?; \
+    [ -n \"$bin\" ] && [ ! -f \"$bin\" ] && [ -f \"$bin.old\" ] && mv -f \"$bin.old\" \"$bin\"; \
+    echo \"=== BUILD FAILED (exit $rc) ===\"; \
+    exit $rc; \
+  fi; \
+} >>\"$log\" 2>&1";
+
 /// Lance en arrière-plan `swarm-control build <agent>` sur la machine de l'instance
 /// (régénère le crate à la version de l'instance puis recompile le binaire dédié ;
 /// journal dans `<ws>/logs/build-<agent>.log`). Sous Linux, l'ancien binaire est
@@ -1450,16 +1535,20 @@ fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Va
                 .map(String::from)
         })
     });
+    let inferred_ws = workspace_from_executable(agent_exe.as_deref());
     if via_ssh {
         let (sh, port, _, os) = manage::ssh_server_context(state, inst_id)
             .ok_or("machine SSH non enregistrée — réenregistre-la dans Machines")?;
         let target = crate::probe::SshTarget::from_host(&sh);
         let proc_info = crate::probe::ssh_inspect_port_process(&target, os.as_deref(), port)?;
-        let workspace = workspace_from_args(&proc_info.args).or(detected_ws);
+        let workspace = workspace_from_args(&proc_info.args)
+            .or(detected_ws)
+            .or(inferred_ws);
         let args = build_args(workspace.as_deref(), agent);
         let is_win = os
             .as_deref()
             .is_some_and(|o| o.to_ascii_lowercase().contains("win"));
+        let log_path = build_log_path(workspace.as_deref(), agent, is_win);
         let cmd = if is_win {
             crate::types::StartCmd {
                 program: proc_info.exe.clone(),
@@ -1468,17 +1557,14 @@ fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Va
                 env: Vec::new(),
             }
         } else {
-            // sh -c 'exe "$@"' : chemins passés en arguments positionnels, jamais
+            // sh -c '...' : chemins passés en arguments positionnels, jamais
             // interpolés dans le script.
-            let script = "bin=\"$1\"; shift; exe=\"$1\"; shift; \
-                          [ -n \"$bin\" ] && [ -f \"$bin\" ] && mv -f \"$bin\" \"$bin.old\"; \
-                          if \"$exe\" \"$@\"; then [ -n \"$bin\" ] && rm -f \"$bin.old\"; \
-                          else [ -n \"$bin\" ] && [ ! -f \"$bin\" ] && [ -f \"$bin.old\" ] && mv -f \"$bin.old\" \"$bin\"; fi";
             let mut sh_args = vec![
                 "-c".to_string(),
-                script.to_string(),
+                UNIX_REBUILD_SCRIPT.to_string(),
                 "mcc-rebuild".to_string(),
                 agent_exe.clone().unwrap_or_default(),
+                log_path.clone(),
                 proc_info.exe.clone(),
             ];
             sh_args.extend(args);
@@ -1495,17 +1581,26 @@ fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Va
             state,
             "info",
             &format!(
-                "[swarm] rebuild '{agent}' lancé sur {} ({})",
+                "[swarm] rebuild '{agent}' lancé sur {} ({}, log: {log_path})",
                 sh.ip, proc_info.exe
             ),
         );
-        return Ok(json!({"ok": true, "pid": pid, "host": sh.ip, "workspace": workspace}));
+        return Ok(json!({
+            "ok": true,
+            "pid": pid,
+            "host": sh.ip,
+            "workspace": workspace,
+            "log_path": log_path
+        }));
     }
     let sc = start_cmd.ok_or(
         "instance locale non lancée par MCP Control : lancez `swarm-control build <agent>` à la main",
     )?;
-    let workspace = workspace_from_args(&sc.args).or(detected_ws);
+    let workspace = workspace_from_args(&sc.args)
+        .or(detected_ws)
+        .or(inferred_ws);
     let args = build_args(workspace.as_deref(), agent);
+    let log_path = build_log_path(workspace.as_deref(), agent, cfg!(windows));
     crate::probe::spawn_process(&sc.program, &args, sc.workdir.as_deref(), &sc.env)?;
     invalidate_binary_info(inst_id);
     manage::add_log(
@@ -1513,7 +1608,7 @@ fn rebuild_agent(state: &Arc<AppState>, inst_id: &str, agent: &str) -> Result<Va
         "info",
         &format!("[swarm] rebuild '{agent}' lancé en local ({})", sc.program),
     );
-    Ok(json!({"ok": true, "workspace": workspace}))
+    Ok(json!({"ok": true, "workspace": workspace, "log_path": log_path}))
 }
 
 fn build_overview(state: &Arc<AppState>) -> Value {
@@ -2069,8 +2164,125 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     agy_perform_logout()
                 }
                 "agy_set_credentials" => agy_save_credentials(state, req),
+                "harness_login_start" => {
+                    manage::add_log(
+                        state,
+                        "info",
+                        &format!("[swarm] démarrage connexion OAuth ({harness})"),
+                    );
+                    super::login::start_harness_login(state, &harness, req)
+                }
+                "harness_login_poll" => {
+                    let Some(sid) = req_str(req, "session_id") else {
+                        return Some(json!({"ok": false, "error": "session_id manquant"}));
+                    };
+                    let mut res = super::login::poll_harness_login(sid);
+                    if res.get("status").and_then(Value::as_str) == Some("completed") {
+                        let h = res
+                            .get("harness")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&harness)
+                            .to_string();
+                        if h == "antigravity" {
+                            let _ = refresh_antigravity_meta();
+                        }
+                        super::harnesses::invalidate_cache(&h);
+                        if let Some(obj) = res.as_object_mut() {
+                            obj.insert(
+                                "antigravity".into(),
+                                super::harnesses::attach_update_info(
+                                    "antigravity",
+                                    probe_antigravity_meta(),
+                                ),
+                            );
+                            obj.insert("claude".into(), super::harnesses::probe_claude_meta());
+                            obj.insert(
+                                "autoclaw".into(),
+                                super::harnesses::attach_update_info(
+                                    "autoclaw",
+                                    super::autoclaw::probe_meta(),
+                                ),
+                            );
+                        }
+                    }
+                    res
+                }
+                "harness_login_code" => {
+                    let Some(sid) = req_str(req, "session_id") else {
+                        return Some(json!({"ok": false, "error": "session_id manquant"}));
+                    };
+                    let Some(code) = req_str(req, "code") else {
+                        return Some(json!({"ok": false, "error": "code OAuth manquant"}));
+                    };
+                    let mut res = super::login::submit_harness_login_code(sid, code);
+                    if res.get("status").and_then(Value::as_str) == Some("completed") {
+                        let h = res
+                            .get("harness")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&harness)
+                            .to_string();
+                        if h == "antigravity" {
+                            let _ = refresh_antigravity_meta();
+                        }
+                        super::harnesses::invalidate_cache(&h);
+                        if let Some(obj) = res.as_object_mut() {
+                            obj.insert(
+                                "antigravity".into(),
+                                super::harnesses::attach_update_info(
+                                    "antigravity",
+                                    probe_antigravity_meta(),
+                                ),
+                            );
+                            obj.insert("claude".into(), super::harnesses::probe_claude_meta());
+                            obj.insert(
+                                "autoclaw".into(),
+                                super::harnesses::attach_update_info(
+                                    "autoclaw",
+                                    super::autoclaw::probe_meta(),
+                                ),
+                            );
+                        }
+                    }
+                    res
+                }
+                "harness_login_cancel" => {
+                    let Some(sid) = req_str(req, "session_id") else {
+                        return Some(json!({"ok": false, "error": "session_id manquant"}));
+                    };
+                    super::login::cancel_harness_login(sid)
+                }
+                "harness_logout" => {
+                    manage::add_log(
+                        state,
+                        "info",
+                        &format!("[swarm] déconnexion compte ({harness})"),
+                    );
+                    let mut res = super::login::logout_harness(state, &harness, req);
+                    if harness == "antigravity" {
+                        let _ = refresh_antigravity_meta();
+                    }
+                    super::harnesses::invalidate_cache(&harness);
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert(
+                            "antigravity".into(),
+                            super::harnesses::attach_update_info(
+                                "antigravity",
+                                probe_antigravity_meta(),
+                            ),
+                        );
+                        obj.insert("claude".into(), super::harnesses::probe_claude_meta());
+                        obj.insert(
+                            "autoclaw".into(),
+                            super::harnesses::attach_update_info(
+                                "autoclaw",
+                                super::autoclaw::probe_meta(),
+                            ),
+                        );
+                    }
+                    res
+                }
                 other => {
-                    json!({"ok": false, "error": format!("op inconnue '{other}' (refresh | check_update | update | agy_login | agy_logout | agy_set_credentials)")})
+                    json!({"ok": false, "error": format!("op inconnue '{other}' (refresh | check_update | update | agy_login | agy_logout | agy_set_credentials | harness_login_start | harness_login_poll | harness_login_code | harness_login_cancel | harness_logout)")})
                 }
             }
         }
@@ -3528,6 +3740,21 @@ mod tests {
         );
         assert_eq!(build_args(Some("  "), "bob"), s(&["build", "bob"]));
         assert_eq!(build_args(None, "bob"), s(&["build", "bob"]));
+        assert_eq!(
+            workspace_from_executable(Some("/home/u/.swarm/bin/sniperbot_analyst")).as_deref(),
+            Some("/home/u/.swarm")
+        );
+        assert_eq!(
+            workspace_from_executable(Some("C:\\Users\\u\\ws\\bin\\bob.exe")).as_deref(),
+            Some("C:\\Users\\u\\ws")
+        );
+        assert_eq!(workspace_from_executable(Some("/usr/local/bob")), None);
+        assert_eq!(
+            build_log_path(Some("/home/u/.swarm"), "bob", false),
+            "/home/u/.swarm/logs/build-bob.log"
+        );
+        assert_eq!(build_log_path(None, "bob", false), "/tmp/mcc-build-bob.log");
+        assert!(UNIX_REBUILD_SCRIPT.contains("$HOME/.cargo/bin"));
     }
 
     #[test]

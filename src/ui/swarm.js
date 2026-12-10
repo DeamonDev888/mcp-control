@@ -56,6 +56,7 @@ let swarmRemoteHarnesses = {}; // { [host]: { loading, error, hermes, claude, an
 let swarmHarnessBusy = {};
 let swarmHarnessUpdateOut = null; // {harness, text, ok}
 let swarmAgyLoginHint = null; // {host, command, message}
+let swarmHarnessLogin = {}; // { "<host>:<harness>": { session_id, harness, status, login_url, output, command, error } }
 let swarmGuideOpen = null; // null = auto (ouvert si 0 agent), true/false = choix utilisateur
 let swarmStreamOut = null; // {instId, runId, agentName, text, timestamp, isComplete, status}
 let swarmPollTimer = null;
@@ -4389,12 +4390,19 @@ function swarmBuildBadges(agentName, instId, st, fallbackVersion) {
     const why = `Le binaire compilé de cet agent n'est pas à la version de l'instance Swarm-control${instVer ? ` (v${instVer})` : ''}`;
     html += `<span class="tag sw-busy" title="${esc(why)}">REBUILD REQUIS</span>`;
     const key = (inst ? inst.id : '') + ':' + String(agentName || '').toLowerCase();
-    const pending = swarmRebuilding[key] && (Date.now() - swarmRebuilding[key]) < 10 * 60 * 1000;
+    const rec = swarmRebuilding[key];
+    if (rec && builtAt && rec.prevBuiltAt && Number(builtAt) > Number(rec.prevBuiltAt)) {
+      delete swarmRebuilding[key];
+    }
+    const pending = swarmRebuilding[key] && (Date.now() - swarmRebuilding[key].startedAt) < 10 * 60 * 1000;
     if (inst && inst.state === 'UP') {
       html += pending
-        ? `<button type="button" class="sw-rebuild-btn" disabled title="Compilation en cours sur la machine de l'instance (journal : logs/build-${esc(agentName)}.log)">${ic('refresh')} Rebuild en cours&hellip;</button>`
+        ? `<button type="button" class="sw-rebuild-btn" disabled title="Compilation en cours sur la machine de l'instance (journal : ${esc(swarmRebuilding[key].logPath || ('logs/build-' + agentName + '.log'))})">${ic('refresh')} Rebuild en cours&hellip;</button>`
         : `<button type="button" class="sw-rebuild-btn primary" data-act="swarm-rebuild" data-inst="${esc(inst.id)}" data-name="${esc(agentName)}" title="Recompiler le binaire de l'agent à la version de ${esc(inst.label || 'swarm-control')} (swarm-control build ${esc(agentName)})">${ic('refresh')} Rebuild</button>`;
     }
+  } else if (inst) {
+    const key = inst.id + ':' + String(agentName || '').toLowerCase();
+    if (swarmRebuilding[key]) delete swarmRebuilding[key];
   }
   return html;
 }
@@ -4408,12 +4416,19 @@ async function swarmRebuildAgent(instId, name) {
     okLabel: 'Rebuild',
   });
   if (!ok) return;
+  const {agent} = swarmAgentEntry(name, instId);
   const key = instId + ':' + String(name).toLowerCase();
-  swarmRebuilding[key] = Date.now();
+  swarmRebuilding[key] = {
+    startedAt: Date.now(),
+    prevBuiltAt: (agent && agent.binary_built_at) || 0,
+    logPath: 'logs/build-' + name + '.log',
+  };
   swarmRerenderActive();
   const j = await postAction({action: 'swarm_rebuild_agent', instance_id: instId, name});
   if (j && j.ok) {
-    toast(`Rebuild de ${name} lancé${j.host ? ' sur ' + j.host : ''} — journal : logs/build-${name}.log`, 'ok', 5000);
+    const logPath = j.log_path || ('logs/build-' + name + '.log');
+    if (swarmRebuilding[key]) swarmRebuilding[key].logPath = logPath;
+    toast(`Rebuild de ${name} lancé${j.host ? ' sur ' + j.host : ''} — journal : ${logPath}`, 'ok', 6000);
   } else {
     delete swarmRebuilding[key];
     swarmRerenderActive();
@@ -6577,7 +6592,33 @@ function renderSwarmHarnessesTab(insts, agents) {
 
   let detailHtml = '';
   if (activeId === 'autoclaw') {
-    detailHtml = renderSwarmAutoclawTab(insts, allAgents);
+    const acLoginBusy = Boolean(swarmHarnessBusy.autoclaw || busyAll);
+    const acAuthPanel = `<div class="sw-panel" style="margin-bottom:10px">
+      <div class="sw-panel-head">
+        <span>Connexion compte AutoClaw / zcode (OAuth)</span>
+        <div class="sw-toolbar">
+          <button type="button" class="primary" data-act="swarm-harness-login" data-harness="autoclaw" ${acLoginBusy ? 'disabled' : ''}>${ic('lock')} Connexion zcode (URL)</button>
+          <button type="button" data-act="swarm-harness-logout" data-harness="autoclaw" ${acLoginBusy ? 'disabled' : ''}>D&eacute;connecter</button>
+        </div>
+      </div>
+      <div class="sw-panel-body">
+        <div class="sw-studio-grid">
+          <div class="sw-field">
+            <label for="swAcLoginAgent"><span>Agent cible (<code>--agent</code>)</span><span class="sw-lbl-hint">magasin isol&eacute;</span></label>
+            <input id="swAcLoginAgent" type="text" autocomplete="off" value="autoclaw" placeholder="ex. trade10, autoclaw" />
+          </div>
+          <div class="sw-field">
+            <label for="swAcLoginProvider"><span>Fournisseur (<code>--provider</code>)</span><span class="sw-lbl-hint">zcode login</span></label>
+            <select id="swAcLoginProvider">
+              <option value="zai">zai (Z.AI International)</option>
+              <option value="bigmodel">bigmodel (Zhipu CN)</option>
+            </select>
+          </div>
+        </div>
+        ${renderSwarmHarnessLoginBox('autoclaw')}
+      </div>
+    </div>`;
+    detailHtml = acAuthPanel + renderSwarmAutoclawTab(insts, allAgents);
   } else if (activeId === 'hermes') {
     const linkedHermes = new Map();
     allAgents.filter(a => a.runner === 'hermes').forEach(a => linkedHermes.set((a.name || '').toLowerCase(), a));
@@ -6691,13 +6732,15 @@ function renderSwarmHarnessesTab(insts, agents) {
           <span>Authentification, Compte &amp; Credentials Antigravity</span>
           <div class="sw-toolbar">
             <span class="tag ${agyMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(swarmAgyAuthLabel(agyMeta.auth_mode))}</span>
-            <button type="button" class="primary" data-act="swarm-agy-login" ${(agyBusy || agyMeta.installed === false) ? 'disabled' : ''}>${ic('lock')} ${agyLoggedIn ? 'Reconnecter Google' : 'Connexion Google (agy)'}</button>
-            <button type="button" data-act="swarm-agy-logout" ${(agyBusy || !agyLoggedIn) ? 'disabled' : ''}>D&eacute;connecter</button>
+            <button type="button" class="primary" data-act="swarm-harness-login" data-harness="antigravity" ${(agyBusy || agyMeta.installed === false) ? 'disabled' : ''}>${ic('lock')} ${agyLoggedIn ? 'Reconnecter (URL)' : 'Connexion Google (URL)'}</button>
+            <button type="button" data-act="swarm-agy-login" ${(agyBusy || agyMeta.installed === false) ? 'disabled' : ''} title="Ouvrir un terminal interactif local">Terminal local</button>
+            <button type="button" data-act="swarm-harness-logout" data-harness="antigravity" ${(agyBusy || !agyLoggedIn) ? 'disabled' : ''}>D&eacute;connecter</button>
             <button type="button" data-act="swarm-harness-refresh" data-harness="antigravity" ${agyBusy ? 'disabled' : ''}>${ic('refresh')} Actualiser</button>
             <button type="button" data-act="swarm-harness-create" data-runner="antigravity">+ Nouvel agent</button>
           </div>
         </div>
         <div class="sw-panel-body">
+          ${renderSwarmHarnessLoginBox('antigravity')}
           ${agyLoginHintHtml}
           <div class="sw-preset-row">
             ${agyLoggedIn
@@ -6829,16 +6872,20 @@ function renderSwarmHarnessesTab(insts, agents) {
           </div>
         </div>`).join('')}</div>`
       : '<div class="sw-empty">Aucun agent Claude Code configur&eacute; pour le moment.</div>';
+    const claudeBusy = Boolean(swarmHarnessBusy.claude || busyAll);
     detailHtml = `<div class="sw-ac-wrap">
       <div class="sw-panel">
         <div class="sw-panel-head">
           <span>Authentification &amp; Credentials Claude Code</span>
           <div class="sw-toolbar">
             <span class="tag ${claudeMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(authLabel)}</span>
-            <button type="button" class="primary" data-act="swarm-harness-create" data-runner="claude">+ Nouvel agent Claude</button>
+            <button type="button" class="primary" data-act="swarm-harness-login" data-harness="claude" ${(claudeBusy || claudeMeta.installed === false) ? 'disabled' : ''}>${ic('lock')} ${claudeMeta.has_account ? 'Reconnecter Claude (URL)' : 'Connexion Claude (URL)'}</button>
+            <button type="button" data-act="swarm-harness-logout" data-harness="claude" ${(claudeBusy || !claudeMeta.has_account) ? 'disabled' : ''}>D&eacute;connecter</button>
+            <button type="button" data-act="swarm-harness-create" data-runner="claude">+ Nouvel agent Claude</button>
           </div>
         </div>
         <div class="sw-panel-body">
+          ${renderSwarmHarnessLoginBox('claude')}
           <div class="sw-preset-row">
             ${claudeMeta.account_email ? `<span class="tag sw-idle">Compte : ${esc(claudeMeta.account_email)}</span>` : '<span class="d-meta-pill">Aucun compte OAuth d\u00e9tect\u00e9</span>'}
             ${claudeMeta.subscription ? `<span class="tag swarm">${esc(claudeMeta.subscription)}</span>` : ''}
@@ -7115,6 +7162,183 @@ async function swarmAgyClearKey() {
 function swarmAgyLoginHintClose() {
   swarmAgyLoginHint = null;
   renderSwarmView(false);
+}
+
+function swarmLoginKey(harness) {
+  return (swarmHarnessHost || 'local') + ':' + harness;
+}
+
+function renderSwarmHarnessLoginBox(harness) {
+  const st = swarmHarnessLogin[swarmLoginKey(harness)];
+  if (!st) return '';
+  const isDone = st.status === 'completed';
+  const isErr = st.status === 'failed';
+  const badgeCls = isDone ? 'sw-idle' : (isErr ? 'sw-off' : 'sw-busy');
+  const badgeTxt = isDone ? 'Connect\u00e9' : (isErr ? '\u00c9chec' : 'En attente OAuth\u2026');
+  const urlRow = st.login_url
+    ? `<div class="sw-preset-row" style="margin-top:6px">
+        <span>URL de connexion :</span>
+        <a href="${esc(st.login_url)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(st.login_url)}</a>
+        <button type="button" data-act="swarm-harness-copy-url" data-url="${esc(st.login_url)}">Copier URL</button>
+      </div>`
+    : `<div class="sw-preset-row" style="margin-top:6px">
+        <span>Commande interactive (si aucune URL n'appara\u00eet) :</span>
+        <code>${esc(st.command || harness)}</code>
+        <button type="button" data-act="swarm-harness-copy-url" data-url="${esc(st.command || harness)}">Copier commande</button>
+      </div>`;
+  const codeRow = (!isDone && st.session_id)
+    ? `<div class="sw-toolbar" style="margin-top:8px;flex-wrap:wrap">
+        <input id="swLoginCode_${esc(harness)}" type="text" autocomplete="off" placeholder="Coller le code / URL de retour OAuth (si demand\u00e9)" style="flex:1;min-width:220px" />
+        <button type="button" class="primary" data-act="swarm-harness-login-code" data-harness="${esc(harness)}">Valider code</button>
+        <button type="button" data-act="swarm-harness-login-poll" data-harness="${esc(harness)}">${ic('refresh')} V&eacute;rifier statut</button>
+        <button type="button" data-act="swarm-harness-login-cancel" data-harness="${esc(harness)}">Annuler</button>
+      </div>`
+    : `<div class="sw-toolbar" style="margin-top:8px">
+        <button type="button" data-act="swarm-harness-login-cancel" data-harness="${esc(harness)}">Fermer</button>
+      </div>`;
+  const outBlock = st.output
+    ? `<pre class="sw-stream-pre" style="max-height:140px;margin-top:8px">${escPre(st.output.slice(0, 2000))}</pre>`
+    : '';
+  return `<div class="sw-panel" style="margin-bottom:10px;border-color:var(--accent)">
+    <div class="sw-panel-head">
+      <span>Session OAuth &mdash; ${esc(harness)}</span>
+      <span class="tag ${badgeCls}">${esc(badgeTxt)}</span>
+    </div>
+    <div class="sw-panel-body">
+      ${st.error ? `<div class="sw-banner is-err" style="margin-bottom:6px"><span>${esc(st.error)}</span></div>` : ''}
+      ${urlRow}
+      ${codeRow}
+      ${outBlock}
+    </div>
+  </div>`;
+}
+
+async function swarmHarnessLoginStart(harness) {
+  if (!harness) return;
+  const host = swarmHarnessHost || 'local';
+  const payload = {action: 'swarm_harness_action', op: 'harness_login_start', harness};
+  if (host !== 'local') payload.host = host;
+  if (harness === 'antigravity') {
+    const acc = (document.getElementById('swAgyAccount')?.value || '').trim();
+    if (acc) payload.account = acc;
+  } else if (harness === 'autoclaw') {
+    const ag = (document.getElementById('swAcLoginAgent')?.value || '').trim();
+    const prov = (document.getElementById('swAcLoginProvider')?.value || 'zai').trim();
+    if (ag) payload.agent = ag;
+    if (prov) payload.provider = prov;
+  }
+  swarmHarnessBusy[harness] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      swarmHarnessLogin[swarmLoginKey(harness)] = j;
+      if (j.login_url) {
+        toast(`URL de connexion ${harness} pr\u00eate \u2014 ouvre le lien dans ton navigateur`, 'ok', 3600);
+      } else {
+        toast(`Session ${harness} lanc\u00e9e (v\u00e9rifie la sortie / commande)`, 'info', 3200);
+      }
+    } else if (j && j.error) {
+      toast(String(j.error), 'err', 4200);
+    }
+  } finally {
+    delete swarmHarnessBusy[harness];
+    renderSwarmView(false);
+  }
+}
+
+async function swarmHarnessLoginPoll(harness) {
+  const key = swarmLoginKey(harness);
+  const cur = swarmHarnessLogin[key];
+  if (!cur || !cur.session_id) return;
+  const host = swarmHarnessHost || 'local';
+  const payload = {action: 'swarm_harness_action', op: 'harness_login_poll', harness, session_id: cur.session_id};
+  if (host !== 'local') payload.host = host;
+  swarmHarnessBusy[harness] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      swarmHarnessLogin[key] = j;
+      swarmApplyHarnessPayload(j, host);
+      if (j.status === 'completed') {
+        toast(`Connexion ${harness} r\u00e9ussie !`, 'ok', 3200);
+      }
+    } else if (j && j.error) {
+      toast(String(j.error), 'err', 4000);
+    }
+  } finally {
+    delete swarmHarnessBusy[harness];
+    renderSwarmView(false);
+  }
+}
+
+async function swarmHarnessLoginCode(harness) {
+  const key = swarmLoginKey(harness);
+  const cur = swarmHarnessLogin[key];
+  if (!cur || !cur.session_id) return;
+  const code = (document.getElementById('swLoginCode_' + harness)?.value || '').trim();
+  if (!code) {
+    toast('Colle d\u2019abord le code OAuth', 'err', 2600);
+    return;
+  }
+  const host = swarmHarnessHost || 'local';
+  const payload = {action: 'swarm_harness_action', op: 'harness_login_code', harness, session_id: cur.session_id, code};
+  if (host !== 'local') payload.host = host;
+  swarmHarnessBusy[harness] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      swarmHarnessLogin[key] = j;
+      swarmApplyHarnessPayload(j, host);
+      toast(j.status === 'completed' ? `Connexion ${harness} valid\u00e9e !` : 'Code envoy\u00e9, v\u00e9rifie le statut', 'ok', 3200);
+    } else if (j && j.error) {
+      toast(String(j.error), 'err', 4000);
+    }
+  } finally {
+    delete swarmHarnessBusy[harness];
+    renderSwarmView(false);
+  }
+}
+
+async function swarmHarnessLoginCancel(harness) {
+  const key = swarmLoginKey(harness);
+  const cur = swarmHarnessLogin[key];
+  delete swarmHarnessLogin[key];
+  renderSwarmView(false);
+  if (cur && cur.session_id && cur.status === 'pending') {
+    const host = swarmHarnessHost || 'local';
+    const payload = {action: 'swarm_harness_action', op: 'harness_login_cancel', harness, session_id: cur.session_id};
+    if (host !== 'local') payload.host = host;
+    await postAction(payload);
+  }
+}
+
+async function swarmHarnessLogout(harness) {
+  if (!harness) return;
+  const host = swarmHarnessHost || 'local';
+  const payload = {action: 'swarm_harness_action', op: 'harness_logout', harness};
+  if (host !== 'local') payload.host = host;
+  if (harness === 'autoclaw') {
+    const ag = (document.getElementById('swAcLoginAgent')?.value || '').trim();
+    if (ag) payload.agent = ag;
+  }
+  swarmHarnessBusy[harness] = true;
+  renderSwarmView(false);
+  try {
+    const j = await postAction(payload);
+    if (j && j.ok) {
+      swarmApplyHarnessPayload(j, host);
+      delete swarmHarnessLogin[swarmLoginKey(harness)];
+      toast(j.message || `D\u00e9connexion ${harness} effectu\u00e9e`, 'ok', 3000);
+    } else if (j && j.error) {
+      toast(String(j.error), 'err', 4000);
+    }
+  } finally {
+    delete swarmHarnessBusy[harness];
+    renderSwarmView(false);
+  }
 }
 
 function swarmHarnessCreateFrom(runner, cloneName) {

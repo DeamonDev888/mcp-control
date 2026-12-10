@@ -16,6 +16,7 @@ pub mod detect;
 pub mod endpoints;
 pub mod harnesses;
 pub mod jobs;
+pub mod login;
 pub mod logos;
 pub mod rpc;
 pub mod tools;

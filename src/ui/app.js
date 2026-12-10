@@ -1046,16 +1046,19 @@ function srvRow(s) {
   const runnerLogo = (s.swarm_kind === 'resident' && typeof swarmRunnerLogoOnly === 'function')
     ? swarmRunnerLogoOnly(swarmResidentRunner(s))
     : '';
+  const displayLabel = (s.swarm_kind === 'resident' && s.swarm_agent && /^swarm-/i.test(s.label || ''))
+    ? `swarm-${s.swarm_agent}`
+    : s.label;
   /* Ligne 1 : état + logo boutique éventuel + nom + compteur d'outils + switch ON/OFF.
      Ligne 2 : métadonnées (état si hors-ligne, port/programme, latence, badges)
      à gauche, actions rapides (favori, autoboot, play/stop) séparées à droite. */
   return `<div class="srow ${isSel?'sel':''} ${isMulti?'multi-sel':''} ${s.enabled?'':'off'}" draggable="true"
-    role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}${isMulti ? ' aria-selected="true"' : ''} aria-label="Serveur ${esc(s.label)} (${esc(s.state)})"
+    role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}${isMulti ? ' aria-selected="true"' : ''} aria-label="Serveur ${esc(displayLabel)} (${esc(s.state)})"
     title="Cliquer pour ouvrir · Ctrl+clic ou Shift+clic pour multi-s\u00e9lectionner"
     data-act="select" data-id="${esc(s.id)}">
     <div class="l1">
       ${chkBadge}<span class="dot ${esc(s.state)}"></span>${srvStoreLogo(s, false)}
-      <span class="nm" title="${esc(s.label)}">${esc(s.label)}</span>
+      <span class="nm" title="${esc(displayLabel)}">${esc(displayLabel)}</span>
       <div class="l1-right">
         ${runnerLogo}<span class="cnt" title="${esc(toolsTip)}">${esc(s.tools_count)}</span>${offPill}${rowToggle(s)}
       </div>
@@ -7383,6 +7386,12 @@ const ACT = {
   'swarm-harness-refresh': el => swarmHarnessRefresh(el.dataset.harness),
   'swarm-harness-check-update': el => swarmHarnessCheckUpdate(el.dataset.harness),
   'swarm-harness-update': el => swarmHarnessUpdate(el.dataset.harness),
+  'swarm-harness-login': el => swarmHarnessLoginStart(el.dataset.harness),
+  'swarm-harness-login-poll': el => swarmHarnessLoginPoll(el.dataset.harness),
+  'swarm-harness-login-code': el => swarmHarnessLoginCode(el.dataset.harness),
+  'swarm-harness-login-cancel': el => swarmHarnessLoginCancel(el.dataset.harness),
+  'swarm-harness-logout': el => swarmHarnessLogout(el.dataset.harness),
+  'swarm-harness-copy-url': el => copyText(el.dataset.url || ''),
   'swarm-harness-out-close': () => swarmHarnessUpdateOutClose(),
   'swarm-harness-create': el => swarmHarnessCreateFrom(el.dataset.runner, el.dataset.clone),
   'swarm-cfg-set-env': () => swarmCfgSetEnv(),
