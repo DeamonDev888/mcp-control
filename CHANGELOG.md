@@ -1,3 +1,9 @@
+## [0.8.51] — 2026-12-11
+
+### Sécurité & CI — correctif `cargo deny` et nettoyage CI
+- **Dépendances (`Cargo.lock`)** : mise à jour `serde_json` `1.0.154 → 1.0.157` (correctif `RUSTSEC-2026-0649`, `RUSTSEC-2026-0650`, `RUSTSEC-2026-0659`) et remplacement des versions retirées (`yanked`) de `serde` / `serde_core` / `serde_derive` (`1.0.230`), `pin-project-lite` (`0.2.19`) et `async-executor` (`1.14.1`).
+- **CI (`src/swarm/actions.rs`, `src/ui/swarm.js`, `src/ui/swarm.css`, `src/ui/app.js`)** : correction `clippy::let_unit_value` sur `manage::save_config`, retrait des styles inline (CSP stricte) et de l'action orpheline `swarm-agy-logout`.
+
 ## [0.8.50] — 2026-12-09
 
 ### Essaim Swarm — Rebuild SSH fiable, labels résidents synchronisés et login harnais
