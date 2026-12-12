@@ -35,6 +35,8 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           title="Oublier le code d'accès enregistré dans ce navigateur"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x='4.5' y='10.5' width='15' height='10' rx='2'/><path d='M8 10.5V7a4 4 0 0 1 8 0v3.5'/></svg></button>
   <span class="tb-spacer"></span>
   <div class="tb-actions" role="toolbar" aria-label="Actions principales">
+    <button type="button" id="tbPalette" class="tb-palette" data-act="cmd-palette" aria-label="Palette de commandes" aria-keyshortcuts="Control+K"
+      title="Palette de commandes : actions, serveurs et agents au clavier (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg><span class="tb-palette-txt">Rechercher&hellip;</span><kbd class="tb-palette-kbd">Ctrl K</kbd></button>
     <button type="button" id="stUpdate" class="sb-upd" hidden data-act="update-download"
       aria-label="Mettre &agrave; jour l'application"
       title="T&eacute;l&eacute;charge directement la mise &agrave; jour pour cette machine"></button>
@@ -110,7 +112,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <label for="srvFilter" class="sr-only">Filtrer les serveurs</label>
       <input id="srvFilter" placeholder="Filtrer les serveurs&hellip;"
         aria-label="Filtrer les serveurs par nom, port, framework ou &eacute;tat"
-        title="Filtre par nom, port, framework ou &eacute;tat &mdash; raccourcis : / ou Ctrl+K, &Eacute;chap efface"
+        title="Filtre par nom, port, framework ou &eacute;tat &mdash; raccourci : / (Ctrl+K ouvre la palette de commandes), &Eacute;chap efface"
         data-act="srv-filter">
       <button type="button" id="srvFilterClear" hidden data-act="clear-filter" aria-label="Effacer le filtre" title="Effacer le filtre">&times;</button>
     </div>
@@ -226,6 +228,17 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </div>
     </form>
   </div>
+</dialog>
+
+<dialog id="cmdPal" class="cmdpal" aria-label="Palette de commandes">
+  <div class="cmdpal-search">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="cmdPalInput" type="text" role="combobox" aria-expanded="true" aria-controls="cmdPalList" aria-autocomplete="list"
+      autocomplete="off" spellcheck="false" placeholder="Rechercher une action, un serveur, un agent&hellip;" aria-label="Rechercher une commande">
+    <kbd class="cmdpal-kbd">&Eacute;chap</kbd>
+  </div>
+  <div id="cmdPalList" class="cmdpal-list" role="listbox" aria-label="R&eacute;sultats"></div>
+  <div class="cmdpal-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> naviguer</span><span><kbd>Entr&eacute;e</kbd> ouvrir</span><span id="cmdPalCount" class="cmdpal-count" aria-live="polite"></span></div>
 </dialog>
 
 <dialog id="storeDlg" aria-labelledby="dlgStoreTitle">
