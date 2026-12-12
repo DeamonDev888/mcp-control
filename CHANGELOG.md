@@ -1,3 +1,11 @@
+## [0.8.53] — 2026-12-12
+
+### Essaim Swarm — interface plus sobre et professionnelle
+- **Moins de bruit (`src/ui/swarm.js`)** : retrait du bandeau d'aide permanent sous les onglets (le rôle de chaque onglet reste dans son info-bulle ; seul le préalable bloquant « À faire d'abord » est affiché) et indicateurs limités à la vue d'ensemble.
+- **Libellés courts** : onglets Vue d'ensemble / Agents / Moteurs IA / Console / Tâches, indicateurs Orchestrateurs / Agents actifs / Agents / Tâches, sous-titre « Orchestration d'agents IA persistants ».
+- **Onglet Tâches sans jargon** : « Tâche en arrière-plan », « Tâches en parallèle », « Exécutions en cours », « Historique de la session » (noms d'outils MCP en info-bulle) et champs en français.
+- **Détails** : badge « ORCHESTRATEUR » redondant retiré des cartes, clés `.env` partagées Hermes rangées dans un pli mémorisé, titre « Moteurs IA, comptes et versions ».
+
 ## [0.8.52] — 2026-12-12
 
 ### Essaim Swarm — interface plus simple et complète
