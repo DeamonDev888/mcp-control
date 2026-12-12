@@ -1,3 +1,10 @@
+## [0.8.56] — 2026-12-12
+
+### Interface — palette de commandes (Ctrl+K)
+- **Palette (`src/ui/app.js`, `src/ui.rs`)** : Ctrl+K, ou le bouton « Rechercher… » de la barre de titre, ouvre une palette pour atteindre au clavier les actions de l'app (tableau de bord, onglets Essaim, boutique, scans, machines SSH, accès, réglages, journal…), les serveurs MCP de toutes les machines (avec pastille d'état) et les agents Swarm (ouvre leur fiche).
+- **Recherche floue** insensible aux accents, lettres trouvées surlignées, résultats groupés par catégorie ; les 6 dernières commandes s'affichent en « Récents » (identifiants seulement, `localStorage`).
+- **Clavier et accessibilité** : ↑ ↓, Tab, Page ↑/↓, Entrée, Échap ou clic sur le fond ; motif combobox/listbox ARIA avec nombre de résultats annoncé. « / » focalise toujours le filtre de l'explorateur.
+
 ## [0.8.55] — 2026-12-12
 
 ### Mise à jour — interface figée et installateur passif
