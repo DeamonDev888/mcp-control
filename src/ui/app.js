@@ -954,6 +954,7 @@ function loadStoreLogos() {
   }).catch(() => {});
 }
 
+/* Entrée de navigation « Vue Essaim » (hors des groupes de serveurs : elle résume toutes les machines). */
 function swarmHiveRow() {
   const st = (state && state.swarm_stats) || {instances: 0, residents: 0, up: 0};
   const nCtrl = st.instances || 0;
@@ -961,37 +962,18 @@ function swarmHiveRow() {
     ? Object.values(swarmCompiledSidebarMap()).reduce((n, arr) => n + arr.length, 0)
     : 0;
   const nRes = (st.residents || 0) + extraCompiled;
-  const up = st.up || 0;
   const hasCtrl = nCtrl > 0 || Boolean(state && (state.servers || []).some(s => s.id === 'store-swarm-control' || s.swarm_kind === 'instance'));
-  const stCls = up > 0 ? 'UP' : ((nCtrl > 0 || nRes > 0) ? 'DOWN' : 'PORT-ONLY');
   const isSel = activeView === 'swarm';
-  const ctrlLabel = `${nCtrl} ctrl`;
-  const resLabel = `${nRes} r\u00e9sid.`;
-  const tip = hasCtrl
-    ? `Essaim Swarm — ${nCtrl} contr\u00f4leur(s) Swarm-control, ${nRes} agent(s) r\u00e9sident(s) (clic droit pour les actions rapides)`
-    : 'Essaim Swarm — Swarm Control non install\u00e9 (cliquez pour installer)';
-  return `<div class="srow srow-hive ${isSel ? 'sel' : ''}" draggable="false"
-    role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}
-    aria-label="${esc(tip)}"
-    title="${esc(tip)}"
-    data-act="swarm-open">
-    <div class="l1">
-      <span class="dot ${esc(stCls)}"></span>
-      <span class="srv-logo swarm-logo" title="Essaim Swarm-control — Orchestration &amp; A2A"><img class="swarm-img" src="${esc(swarmLogoUrl('logo', 'hive'))}" alt="" aria-hidden="true"></span>
-      <span class="nm" title="${esc(tip)}">Essaim Swarm</span>
-      <div class="l1-right">
-        <span class="cnt" title="${esc(String(nCtrl))} contr\u00f4leur(s) Swarm-control">${esc(String(nCtrl))}</span>
-      </div>
-    </div>
-    <div class="l2">
-      <div class="srow-meta">
-        <span class="tag swarm">ESSAIM</span>
-        ${(!hasCtrl && nRes === 0)
-          ? '<span class="srow-pill">non install&eacute;</span>'
-          : `<span class="srow-pill" title="${esc(String(nCtrl))} contr\u00f4leur(s) Swarm-control">${esc(ctrlLabel)}</span><span class="srow-pill" title="${esc(String(nRes))} agent(s) r\u00e9sident(s)">${esc(resLabel)}</span>`}
-      </div>
-    </div>
-  </div>`;
+  const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const summary = (hasCtrl || nRes > 0)
+    ? `${plural(nCtrl, 'orchestrateur', 'orchestrateurs')} · ${plural(nRes, 'agent résident', 'agents résidents')}`
+    : 'Swarm Control non installé';
+  const tip = `Vue Essaim — orchestrateurs et agents de toutes les machines (${summary}). Clic droit : actions rapides.`;
+  return `<button type="button" class="swarm-nav ${isSel ? 'sel' : ''}" data-act="swarm-open"${isSel ? ' aria-current="page"' : ''} title="${esc(tip)}">
+    <span class="srv-logo swarm-logo" aria-hidden="true"><img class="swarm-img" src="${esc(swarmLogoUrl('logo', 'hive'))}" alt=""></span>
+    <span class="swarm-nav-txt"><span class="swarm-nav-name">Vue Essaim</span><span class="swarm-nav-sub">${esc(summary)}</span></span>
+    <span class="swarm-nav-chev" aria-hidden="true">&rsaquo;</span>
+  </button>`;
 }
 function swarmResidentRunner(s) {
   if (!s || s.swarm_kind !== 'resident') return '';
@@ -1731,10 +1713,18 @@ function renderServers() {
   }
   const hiveMatchesFilter = (explorerTab === 'swarm' || expStateFilter === 'swarm')
     && (!q || 'essaim swarm a2a orchestration agents'.includes(q));
-  const hiveHtml = hiveMatchesFilter ? swarmHiveRow() : '';
-  const swarmInstalled = Boolean((state.servers || []).some(s => s.id === 'store-swarm-control' || s.swarm_kind === 'instance'));
+  const hiveHtml = '';
+  const navEl = document.getElementById('swarmNav');
+  if (navEl) {
+    navEl.innerHTML = hiveMatchesFilter ? swarmHiveRow() : '';
+    setHidden(navEl, !hiveMatchesFilter);
+  }
+  const localNameEl = localHead ? localHead.querySelector('.gname') : null;
+  if (localNameEl) localNameEl.textContent = explorerTab === 'swarm' ? 'Cette machine' : 'Serveurs locaux';
+  // Invite d'installation propre à CETTE machine : seulement sans orchestrateur local.
+  const swarmInstalled = Boolean((state.servers || []).some(s => (s.id === 'store-swarm-control' || s.swarm_kind === 'instance') && hostOf(s) === 'local'));
   const swarmInstallRow = (explorerTab === 'swarm' && !swarmInstalled && !q)
-    ? `<div class="expl-swarm-install" role="listitem"><div class="expl-swarm-install-txt"><b>Swarm Control</b> n'est pas install&eacute; sur cette machine.</div><button type="button" class="primary" data-act="swarm-install">${ic('download')} Installer Swarm Control</button></div>`
+    ? `<div class="expl-swarm-install" role="listitem"><button type="button" data-act="swarm-install" title="Swarm Control n'est pas install&eacute; sur cette machine">${ic('download')} Installer Swarm Control sur cette machine</button></div>`
     : '';
   if (!state.servers.length) {
     setHidden(localHead, false); setText(count, '0/0');
@@ -3733,7 +3723,7 @@ function toolCtx(ev, id, name) {
 // régénéré à chaque rendu). Ligne serveur → menu serveur, ligne outil → menu outil.
 document.addEventListener('contextmenu', (ev) => {  const t = ev.target && ev.target.closest ? ev.target : null;
   if (!t) return;
-  const hiveRow = t.closest('.srow-hive');
+  const hiveRow = t.closest('.srow-hive, .swarm-nav');
   if (hiveRow && typeof swarmHiveCtx === 'function') { ev.preventDefault(); ev.stopPropagation(); swarmHiveCtx(ev); return; }
   const row = t.closest('.srow');
   if (row && row.dataset.id) { ev.preventDefault(); ev.stopPropagation(); rowCtx(ev, row.dataset.id); return; }

@@ -125,6 +125,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     <button type="button" id="hiddenBar" hidden data-act="show-hidden"
       title="Les serveurs masqu&eacute;s ne le restent que pour cette session : ils reviennent &agrave; la r&eacute;ouverture de l'application (ou d'un rechargement de la page)"></button>
     <div id="expBulkBar" class="bulk-bar" hidden role="region" aria-label="Actions de groupe sur les serveurs s&eacute;lectionn&eacute;s"></div>
+    <div id="swarmNav" hidden></div>
     <div id="localSec">
       <div class="grphead" id="localHead"><button type="button" class="grp-toggle" data-act="group-toggle" data-key="local" aria-expanded="true" aria-controls="srvList" title="Serveurs MCP locaux &agrave; cette machine (loopback) — cliquer pour replier/d&eacute;plier"><span class="gchev" aria-hidden="true">&#9662;</span><span class="gname">Serveurs locaux</span><span class="gcount" id="localCount"></span></button></div>
       <div class="grpbody" id="srvList" role="list" aria-label="Serveurs locaux"></div>
@@ -2411,8 +2412,8 @@ mod tests {
 
         let hive = fn_body(APP_JS, "swarmHiveRow");
         assert!(
-            hive.contains("nCtrl") && hive.contains("nRes") && hive.contains("ctrl"),
-            "swarmHiveRow() doit afficher le nombre de contrôleurs Swarm-control et d'agents résidents"
+            hive.contains("nCtrl") && hive.contains("nRes") && hive.contains("orchestrateur"),
+            "swarmHiveRow() (entrée « Vue Essaim ») doit résumer le nombre d'orchestrateurs et d'agents résidents"
         );
 
         let det = fn_body(APP_JS, "renderDetail");
