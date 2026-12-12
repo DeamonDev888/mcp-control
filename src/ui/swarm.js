@@ -1335,7 +1335,7 @@ function renderSwarmView(skipIfSame) {
         <div class="sw-head-ico">${swarmIconSvg('ic-hornet')}</div>
         <div class="sw-head-txt">
           <h1 class="sw-head-title">Essaim Swarm <span class="tag swarm">Natif &middot; LiteMCP</span>${primaryInst && primaryInst.version ? `<span class="d-meta-pill">v${esc(primaryInst.version)}</span>` : ''}</h1>
-          <div class="sw-head-sub">Cr&eacute;ez, configurez et faites collaborer vos agents IA persistants en un clic</div>
+          <div class="sw-head-sub">Orchestration d&rsquo;agents IA persistants</div>
         </div>
       </div>
       <div class="sw-head-acts">
@@ -1358,36 +1358,38 @@ function renderSwarmView(skipIfSame) {
     ['install', (!storeInstalled && !swarmBooting) ? renderSwarmInstallPrompt() : ''],
     ['guide', showGuide ? renderSwarmQuickGuide(insts, ress, agents) : ''],
     ['banners', renderSwarmBanners(insts, agents, anns)],
-    ['kpis', (!storeInstalled || swarmBooting) ? '' : `<div class="sw-kpis">
+    ['kpis', (!storeInstalled || swarmBooting || swarmTab !== 'hive') ? '' : `<div class="sw-kpis">
       <button type="button" class="sw-kpi is-link ${instKpiCls}" data-act="swarm-kpi-jump" data-target="hive" title="Voir les orchestrateurs Swarm-control (clic droit sur une carte pour configurer)">
-        <div class="k-head"><span class="k-lbl">Orchestrateur</span><span class="dot ${upInsts.length > 0 ? 'UP' : 'DOWN'}"></span></div>
+        <div class="k-head"><span class="k-lbl">Orchestrateurs</span><span class="dot ${upInsts.length > 0 ? 'UP' : 'DOWN'}"></span></div>
         <span class="k-val">${esc(instKpiVal)}</span>
         <span class="k-sub" title="${esc(instKpiTip)}">${esc(instKpiSub)}</span>
       </button>
       <button type="button" class="sw-kpi is-link accent-cyan" data-act="swarm-kpi-jump" data-target="residents" title="Agents d&eacute;marr&eacute;s en continu avec session et m&eacute;moire &mdash; cliquer pour les voir">
-        <div class="k-head"><span class="k-lbl">Agents actifs (r&eacute;sidents)</span><span class="dot ${resUp > 0 ? 'UP' : 'PAUSED'}"></span></div>
+        <div class="k-head"><span class="k-lbl" title="Agents r&eacute;sidents : d&eacute;marr&eacute;s en continu avec session et m&eacute;moire">Agents actifs</span><span class="dot ${resUp > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(resUp))}/${esc(String(totalRes))}</span>
-        <span class="k-sub">${resUp > 0 ? 'en ligne, pr&ecirc;ts &agrave; r&eacute;pondre' : (totalRes ? 'aucun agent en ligne' : 'aucun agent d&eacute;marr&eacute; en continu')}</span>
+        <span class="k-sub">${resUp > 0 ? 'en ligne' : (totalRes ? 'aucun en ligne' : 'aucun d&eacute;marr&eacute;')}</span>
       </button>
       <button type="button" class="sw-kpi is-link accent-orange" data-act="swarm-kpi-jump" data-target="agents" title="Voir tous vos agents configur&eacute;s ou en cr&eacute;er un nouveau">
-        <div class="k-head"><span class="k-lbl">Agents configur&eacute;s</span><span class="dot ${agents.length > 0 ? 'UP' : 'PAUSED'}"></span></div>
+        <div class="k-head"><span class="k-lbl">Agents</span><span class="dot ${agents.length > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(agents.length))}</span>
         <span class="k-sub">${esc(runnerSub)}</span>
       </button>
       <button type="button" class="sw-kpi is-link accent-purple" data-act="swarm-kpi-jump" data-target="runs" title="Suivre les t&acirc;ches en cours ou lancer plusieurs agents en parall&egrave;le">
-        <div class="k-head"><span class="k-lbl">T&acirc;ches &amp; Activit&eacute;</span><span class="dot ${(runningJobs + activeRuns) > 0 ? 'UP' : 'PAUSED'}"></span></div>
+        <div class="k-head"><span class="k-lbl">T&acirc;ches</span><span class="dot ${(runningJobs + activeRuns) > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(runningJobs + activeRuns))} <span class="k-unit">en cours</span></span>
-        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) &agrave; suivre' : esc(String(totalTurns)) + ' &eacute;change(s) termin&eacute;(s)'}</span>
+        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) &agrave; suivre' : esc(String(totalTurns)) + ' &eacute;change(s)'}</span>
       </button>
     </div>`],
     ['tabs', `    <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
       <button type="button" class="sw-tab ${swarmTab==='hive'?'sel':''}" role="tab" aria-selected="${swarmTab==='hive'?'true':'false'}" data-act="swarm-tab" data-tab="hive" title="Orchestrateurs, agents actifs et activit&eacute; en direct">${ic('activity')}<span>Vue d'ensemble</span><span class="sw-tab-badge">${esc(String(totalRes))}</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents" title="Cr&eacute;er, configurer, d&eacute;marrer ou supprimer vos agents">${ic('monitor')}<span>Mes agents</span><span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='harnesses'?'sel':''}" role="tab" aria-selected="${swarmTab==='harnesses'?'true':'false'}" data-act="swarm-tab" data-tab="harnesses" title="Moteurs IA (local ou SSH) : versions, comptes et profils (${esc(swarmNativeRunnerList())})">${ic('lock')}<span>Moteurs IA &amp; Comptes</span>${swarmHarnessBadgeHtml()}</button>
-      <button type="button" class="sw-tab ${swarmTab==='console'?'sel':''}" role="tab" aria-selected="${swarmTab==='console'?'true':'false'}" data-act="swarm-tab" data-tab="console" title="Discuter avec un agent et &eacute;diter ses fichiers ou outils MCP">${ic('terminal')}<span>Discuter &amp; Configurer</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='runs'?'sel':''}" role="tab" aria-selected="${swarmTab==='runs'?'true':'false'}" data-act="swarm-tab" data-tab="runs" title="Lancer une ou plusieurs t&acirc;ches en parall&egrave;le et suivre la sortie en direct">${ic('zap')}<span>T&acirc;ches &amp; Parall&egrave;le</span>${(runningJobs + activeRuns) ? `<span class="sw-tab-badge">${esc(String(runningJobs + activeRuns))}</span>` : ''}</button>
+      <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents" title="Cr&eacute;er, configurer, d&eacute;marrer ou supprimer vos agents">${ic('monitor')}<span>Agents</span><span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
+      <button type="button" class="sw-tab ${swarmTab==='harnesses'?'sel':''}" role="tab" aria-selected="${swarmTab==='harnesses'?'true':'false'}" data-act="swarm-tab" data-tab="harnesses" title="Moteurs IA (local ou SSH) : versions, comptes et profils (${esc(swarmNativeRunnerList())})">${ic('lock')}<span>Moteurs IA</span>${swarmHarnessBadgeHtml()}</button>
+      <button type="button" class="sw-tab ${swarmTab==='console'?'sel':''}" role="tab" aria-selected="${swarmTab==='console'?'true':'false'}" data-act="swarm-tab" data-tab="console" title="Discuter avec un agent et &eacute;diter ses fichiers ou outils MCP">${ic('terminal')}<span>Console</span></button>
+      <button type="button" class="sw-tab ${swarmTab==='runs'?'sel':''}" role="tab" aria-selected="${swarmTab==='runs'?'true':'false'}" data-act="swarm-tab" data-tab="runs" title="Lancer une ou plusieurs t&acirc;ches en parall&egrave;le et suivre la sortie en direct">${ic('zap')}<span>T&acirc;ches</span>${(runningJobs + activeRuns) ? `<span class="sw-tab-badge">${esc(String(runningJobs + activeRuns))}</span>` : ''}</button>
     </div>`],
-    ['help', `<div class="sw-tab-help" role="note">${esc(SWARM_TAB_HELP[swarmTab] || '')}${(!upInsts.length && ['agents', 'console', 'runs'].includes(swarmTab)) ? `<br><b>&Agrave; faire d'abord :</b> ${storeInstalled ? 'd&eacute;marrez l&rsquo;orchestrateur Swarm (bouton en haut)' : 'installez Swarm Control (bouton ci-dessus)'} &mdash; cet onglet restera vide sinon.` : ''}</div>`],
+    // Aide permanente retirée (le rôle de chaque onglet est dans son info-bulle) : seul le
+    // préalable bloquant reste affiché.
+    ['help', (!upInsts.length && ['agents', 'console', 'runs'].includes(swarmTab)) ? `<div class="sw-tab-help" role="note"><b>&Agrave; faire d'abord :</b> ${storeInstalled ? 'd&eacute;marrez l&rsquo;orchestrateur Swarm (bouton en haut)' : 'installez Swarm Control (bouton ci-dessus)'} &mdash; cet onglet restera vide sinon.</div>` : ''],
     ['body', bodyHtml],
   ];
   const replaced = swarmApplyParts(contentEl, swParts);
@@ -1505,14 +1507,6 @@ function renderResMemoryDrawer(serverId) {
     </div>
   </div>`;
 }
-
-const SWARM_TAB_HELP = {
-  hive: "Vue d'ensemble : voyez d'un coup d'œil qui est en ligne, qui travaille, et envoyez un message rapide à un agent.",
-  agents: "Mes agents : créez un agent, choisissez son moteur IA, puis démarrez-le. Un agent démarré garde sa mémoire.",
-  harnesses: "Moteurs IA & Comptes : les moteurs IA installés sur ce PC (Claude, Hermes…) et les comptes connectés. Rien à faire si tout est vert.",
-  console: "Discuter & Configurer : discutez avec un agent, modifiez ses fichiers et branchez ses serveurs MCP (outils).",
-  runs: "Tâches & Parallèle : lancez une tâche (ou plusieurs en même temps) et suivez la sortie en direct.",
-};
 
 function swarmOrchLatestVersion() {
   return (typeof storeVersions !== 'undefined' && storeVersions && storeVersions['swarm-control']) || '';
@@ -1680,7 +1674,6 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
         </div>
       </div>
       <div class="sw-node-meta">
-        <span class="tag swarm">ORCHESTRATEUR</span>
         ${renderSwarmOrchVersion(inst)}
         ${inst.url ? `<span class="srow-pill">${esc(inst.url.replace(/^https?:\/\//, ''))}</span>` : ''}
         <span>agents : <b>${esc(String(agCount))}</b></span>
@@ -4371,7 +4364,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       <div class="sw-toolbar">
         ${isArchMode ? `${swarmRunnerDatalist()}${swarmRunnerInput('id="swAskRunner" aria-label="Runner arch&eacute;type"', 'claude')}<select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
         <input id="swAskModel" placeholder="mod&egrave;le (opt.)" ${targetOpts.length ? '' : 'disabled'}>
-        ${(isInstMode || isArchMode) ? `<input id="swAskPath" placeholder="workdir path (opt.)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Relire (verifier)</label>` : ''}
+        ${(isInstMode || isArchMode) ? `<input id="swAskPath" placeholder="Dossier de travail (optionnel)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Faire relire le r&eacute;sultat</label>` : ''}
         <button type="button" class="primary" data-act="swarm-send-ask" data-target="${esc(swarmConsoleTarget)}" ${targetOpts.length ? '' : 'disabled'}>${ic('play')} Envoyer</button>
         <button type="button" data-act="swarm-clear-feed" data-target="${esc(swarmConsoleTarget)}">Effacer vue</button>
       </div>
@@ -4457,7 +4450,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
           </div>
         </div>`;
       }).join('')
-    : '<div class="sw-empty">Aucun run actif report&eacute; par Swarm-control.</div>';
+    : '<div class="sw-empty">Aucune ex&eacute;cution en cours.</div>';
 
   const jobsHtml = jobs.length
     ? jobs.slice(0, 15).map(j => {
@@ -4478,7 +4471,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
 
   return `${agentListHtml}${swarmRunnerDatalist()}<div class="sw-form">
       <div class="sw-sec-head">
-        <h2>Run unitaire en arri&egrave;re-plan (<code>run_agent {background: true}</code>)</h2>
+        <h2 title="Outil MCP : run_agent {background: true}">T&acirc;che en arri&egrave;re-plan</h2>
         ${insts.length > 1 ? `<select id="swBgInst" aria-label="Instance run">${instOpts}</select>` : ''}
       </div>
       <div class="sw-bg-row">
@@ -4493,25 +4486,25 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       </div>
       <div class="sw-toolbar sw-bg-opts">
         <input id="swBgModel" placeholder="mod&egrave;le (opt.)" aria-label="Mod&egrave;le arri&egrave;re-plan">
-        <input id="swBgPath" placeholder="workdir path (opt.)" aria-label="R&eacute;pertoire de travail">
-        <label class="sw-check"><input type="checkbox" id="swBgVerify"> Relire (verifier)</label>
+        <input id="swBgPath" placeholder="Dossier de travail (optionnel)" aria-label="R&eacute;pertoire de travail">
+        <label class="sw-check"><input type="checkbox" id="swBgVerify"> Faire relire le r&eacute;sultat</label>
       </div>
     </div>
 
     <div class="sw-form">
       <div class="sw-sec-head">
-        <h2>Ex&eacute;cution parall&egrave;le (<code>${parToolLbl}</code>, jusqu'&agrave; 10 t&acirc;ches)</h2>
+        <h2 title="Outil MCP : ${esc(parToolLbl)}">T&acirc;ches en parall&egrave;le <span class="sw-lbl-hint">jusqu'&agrave; 10</span></h2>
         ${insts.length > 1 ? `<select id="swParInst" aria-label="Instance cible">${instOpts}</select>` : ''}
       </div>
       ${parRows}
       <div class="sw-toolbar">
         <button type="button" data-act="swarm-par-add">+ Ajouter une t&acirc;che</button>
-        <label class="sw-check"><input type="checkbox" id="swParWait" checked> Attendre tous les r&eacute;sultats (<code>waitAll</code>)</label>
+        <label class="sw-check"><input type="checkbox" id="swParWait" checked> Attendre tous les r&eacute;sultats</label>
         <button type="button" class="primary" data-act="swarm-par-run" ${upInsts.length ? '' : 'disabled'}>${ic('zap')} Lancer en parall&egrave;le</button>
       </div>
     </div>
 
-    <div class="sw-sec-head"><h2>Runs actifs (<code>${ctrlToolLbl}</code>) <span class="sw-tab-badge">${esc(String(allRuns.length))}</span></h2></div>
+    <div class="sw-sec-head"><h2 title="Outil MCP : ${esc(ctrlToolLbl)}">Ex&eacute;cutions en cours <span class="sw-tab-badge">${esc(String(allRuns.length))}</span></h2></div>
     ${runsHtml}
     ${swarmStreamOut ? `<div class="sw-form">
       <div class="sw-sec-head">
@@ -4524,7 +4517,7 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       <pre class="sw-stream-pre">${escPre(swarmStreamOut.text)}</pre>
     </div>` : ''}
 
-    <div class="sw-sec-head"><h2>Historique des t&acirc;ches de la session <span class="sw-tab-badge">${esc(String(jobs.length))}</span></h2></div>
+    <div class="sw-sec-head"><h2>Historique de la session <span class="sw-tab-badge">${esc(String(jobs.length))}</span></h2></div>
     ${jobsHtml}`;
 }
 
@@ -6676,7 +6669,7 @@ function renderSwarmHarnessesTab(insts, agents) {
   if (isRemoteScope && remEntry && remEntry.loading) {
     return `<div class="sw-ac-wrap">
       <div class="sw-sec-head">
-        <h2>Harnais, Comptes &amp; Versions</h2>
+        <h2>Moteurs IA, comptes et versions</h2>
       </div>
       ${scopeBarHtml}
       <div class="loading-card" role="status"><span class="spin">${ic('refresh')}</span><span>Interrogation des harnais, profils et identifiants sur ${esc(scopeInfo.sub)} via SSH&hellip;</span></div>
@@ -6885,7 +6878,7 @@ function renderSwarmHarnessesTab(insts, agents) {
             const suffix = pc > 0 ? ` (${ac}/${pc})` : (types ? ` (${types})` : '');
             return `<span class="d-meta-pill" title="${esc(pr.name + suffix)}">${esc(pr.name)}${esc(suffix)}</span>`;
           }).join('')}</div>` : ''}
-          ${sharedEnv.length ? `<div class="sw-preset-row"><span>Cl&eacute;s .env partag&eacute;es :</span>${sharedEnv.slice(0, 12).map(k => `<span class="d-meta-pill">${esc(k)} \u00b7 ***</span>`).join('')}</div>` : ''}
+          ${sharedEnv.length ? `<details class="fold sw-fold" data-fold="sw-hermes-env"${swarmFoldOpen('sw-hermes-env', false) ? ' open' : ''}><summary>Cl&eacute;s .env partag&eacute;es <span class="sw-lbl-hint">${esc(String(sharedEnv.length))} cl&eacute;(s), valeurs masqu&eacute;es</span></summary><div class="sw-preset-row">${sharedEnv.map(k => `<span class="d-meta-pill">${esc(k)} \u00b7 ***</span>`).join('')}</div></details>` : ''}
         </div>
       </div>
       ${profCards}
@@ -7098,7 +7091,7 @@ function renderSwarmHarnessesTab(insts, agents) {
 
   return `<div class="sw-ac-wrap">
     <div class="sw-sec-head">
-      <h2>Harnais, Comptes &amp; Versions</h2>
+      <h2>Moteurs IA, comptes et versions</h2>
       <div class="sw-toolbar">
         <button type="button" data-act="swarm-harness-check-update" data-harness="all" ${busyAll ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier toutes les MAJ${isRemoteScope ? ' (SSH)' : ''}</button>
         <button type="button" data-act="swarm-harness-refresh" data-harness="all" ${busyAll ? 'disabled' : ''}>Actualiser tout${isRemoteScope ? ' (SSH)' : ''}</button>
