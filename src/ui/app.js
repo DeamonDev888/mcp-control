@@ -4605,6 +4605,39 @@ async function fetchManualUpdateUrl() {
   if (dl && dl.url && /^https:\/\//i.test(dl.url)) lastUpdateUrl = dl.url;
 }
 
+/* Voile « interface figée » pendant l'installation : l'ancienne version s'arrête puis
+   l'installateur prend le relais (sa fenêtre de progression passive), sans clic possible
+   entre-temps. Retiré sur erreur ; le rechargement de la nouvelle version l'efface. */
+function renderUpdateFreeze(u) {
+  let el = document.getElementById('updFreeze');
+  if (!u) {
+    if (el) { el.remove(); document.body.classList.remove('upd-frozen'); }
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updFreeze';
+    el.className = 'upd-freeze';
+    el.setAttribute('role', 'alertdialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-labelledby', 'updFreezeTitle');
+    el.setAttribute('aria-describedby', 'updFreezeMsg');
+    el.tabIndex = -1;
+    el.innerHTML = '<div class="upd-freeze-card"><span class="upd-freeze-spin" aria-hidden="true"></span>'
+      + '<div class="upd-freeze-title" id="updFreezeTitle"></div>'
+      + '<div class="upd-freeze-msg" id="updFreezeMsg"></div></div>';
+    document.body.appendChild(el);
+    document.body.classList.add('upd-frozen');
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    try { el.focus({preventScroll: true}); } catch (e) {}
+  }
+  const ver = u.version || _updateTargetVer || '';
+  setText(document.getElementById('updFreezeTitle'), 'Mise \u00e0 jour' + (ver ? ' vers v' + ver : '') + ' en cours');
+  setText(document.getElementById('updFreezeMsg'), u.phase === 'restarting'
+    ? 'L\u2019application va se fermer, s\u2019installer puis se relancer d\u2019elle-m\u00eame. Ne fermez rien.'
+    : 'Installation de la nouvelle version\u2026 L\u2019application se relancera d\u2019elle-m\u00eame.');
+}
+
 function renderUpdateProgress(u) {
   const banner = document.getElementById('updateBanner');
   const bTxt = document.getElementById('updBannerTxt');
@@ -4633,6 +4666,7 @@ function renderUpdateProgress(u) {
 
   if (!u || !u.phase || u.phase === 'idle') {
     _updatingNow = false;
+    renderUpdateFreeze(null);
     setHidden(banner, true);
     setHidden(row, true);
     if (btn) btn.disabled = !_updateAvailableKnown;
@@ -4643,6 +4677,7 @@ function renderUpdateProgress(u) {
   const active = !!u.active;
   const isOk = phase === 'restarting' || phase === 'done';
   const isErr = phase === 'error';
+  renderUpdateFreeze((phase === 'installing' || phase === 'restarting') ? u : null);
   _updatingNow = active;
   if (u.version) _updateTargetVer = String(u.version);
   if (active) _updateDismissedAt = 0;

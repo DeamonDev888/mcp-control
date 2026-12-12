@@ -740,7 +740,7 @@ pub fn replace_binary_file(
     Ok(())
 }
 
-/// Lance l'installateur silencieux NSIS (Windows Desktop) ou remplace le
+/// Lance l'installateur NSIS en mode passif (Windows Desktop) ou remplace le
 /// binaire autonome puis relance automatiquement la nouvelle version.
 fn launch_verified_update(downloaded: &std::path::Path, asset: &str) -> Result<(), String> {
     let is_nsis = cfg!(windows) && asset.ends_with("-setup.exe");
@@ -759,8 +759,13 @@ fn launch_verified_update(downloaded: &std::path::Path, asset: &str) -> Result<(
         replace_binary_file(downloaded, &current_exe)?;
         current_exe
     };
+    // `/P` (passif, modèle NSIS Tauri) : aucune page ni question (l'ancienne instance
+    // est fermée sans confirmation), mais une petite fenêtre de progression reste
+    // visible entre la fermeture de l'app et sa relance — au lieu d'un trou sans rien
+    // à l'écran avec `/S`. La pause et la relance sont faites par les hooks
+    // (`desktop/nsis/installer-hooks.nsh`), détectées via `MCC_UPDATE_WAIT_PID`.
     let forward_args: Vec<String> = if is_nsis {
-        vec!["/S".to_string()]
+        vec!["/P".to_string()]
     } else {
         std::env::args().skip(1).collect()
     };
