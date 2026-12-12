@@ -1,3 +1,10 @@
+## [0.8.55] — 2026-12-12
+
+### Mise à jour — interface figée et installateur passif
+- **Interface figée (`src/ui/app.js`)** : pendant les phases « Installation » et « Redémarrage », un voile plein écran « Mise à jour vers vX en cours » bloque les clics et capte le focus jusqu'à la relance ; il est retiré en cas d'échec.
+- **Installateur passif (`src/manage/update.rs`)** : l'auto-mise à jour Windows lance l'installateur NSIS en mode passif (`/P`) au lieu de silencieux (`/S`) — une petite fenêtre de progression, sans page ni question, reste visible entre la fermeture de l'ancienne version et la relance. Effectif à partir de la mise à jour suivante (c'est la version installée qui lance l'installateur).
+- **Hooks NSIS (`desktop/nsis/installer-hooks.nsh`)** : pause de libération du binaire et relance automatique déclenchées par `MCC_UPDATE_WAIT_PID` (couvre `/P` comme `/S`, aucune relance lors d'une installation manuelle), registre `$R9` préservé.
+
 ## [0.8.54] — 2026-12-12
 
 ### Explorateur — entrée « Vue Essaim » hors des serveurs locaux
