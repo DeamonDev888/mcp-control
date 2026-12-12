@@ -12,6 +12,7 @@ let swarmA2aEvents = []; // [{ts, kind, from, to, via, meta, body, err}]
 let swarmSelectedInst = '';
 let swarmFilterAllInsts = false;
 let swarmNewInst = '';
+let swarmMachine = 'all'; // filtre global de l'onglet : 'all' | 'local' | '<ip SSH>'
 let swarmFilterRunner = 'all';
 let swarmFilterState = 'all';
 let swarmSearch = '';
@@ -55,6 +56,7 @@ let swarmHarnessHost = 'local'; // 'local' | '<ip SSH>'
 let swarmRemoteHarnesses = {}; // { [host]: { loading, error, hermes, claude, antigravity, autoclaw } }
 let swarmHarnessBusy = {};
 let swarmHarnessUpdateOut = null; // {harness, text, ok}
+let swarmOrchUpdating = new Set(); // ids d'orchestrateurs en cours de mise à jour
 let swarmAgyLoginHint = null; // {host, command, message}
 let swarmHarnessLogin = {}; // { "<host>:<harness>": { session_id, harness, status, login_url, output, command, error } }
 let swarmGuideOpen = null; // null = auto (ouvert si 0 agent), true/false = choix utilisateur
@@ -133,6 +135,12 @@ const SWARM_RUNNER_META = {
   gemini: 'Gemini CLI',
   codex: 'OpenAI Codex',
 };
+
+/* Liste lisible des moteurs natifs (source unique : SWARM_NATIVE_RUNNERS). */
+function swarmNativeRunnerList() {
+  const short = {claude: 'Claude Code', antigravity: 'Antigravity', autoclaw: 'AutoClaw', opencode: 'OpenCode', grokbot: 'Grokbot', hermes: 'Hermes'};
+  return SWARM_NATIVE_RUNNERS.map(r => short[r] || (SWARM_RUNNER_META[r] || r).replace(/\s*\(.*\)$/, '')).join(', ');
+}
 
 const SWARM_RUNNER_ICONS = {
   claude: {
@@ -828,7 +836,7 @@ function swarmCaptureInputs(root) {
   return snap;
 }
 
-function swarmRestoreInputs(root, snap) {
+function swarmRestoreInputs(root, snap, within) {
   if (!root || !snap) return;
   const skipIds = new Set([
     'swNewRunner', 'swNewInst', 'swNewClass', 'swCfgEditor', 'swConsoleTarget', 'swCfgAgentSel',
@@ -838,6 +846,8 @@ function swarmRestoreInputs(root, snap) {
     if (skipIds.has(id)) continue;
     const el = document.getElementById(id);
     if (!el) continue;
+    // Rendu partiel : un champ qui n'a pas été recréé garde sa valeur, son focus et son curseur.
+    if (within && !within(el)) continue;
     const s = snap[id];
     if (el.type === 'checkbox' && typeof s.checked === 'boolean') {
       el.checked = s.checked;
@@ -915,10 +925,10 @@ function renderSwarmInstallPrompt() {
       <div class="sw-install-body">
         <div class="sw-install-title">
           <b>Swarm Control n'est pas install&eacute;</b>
-          <span class="tag swarm">Rust &middot; Natif</span>
+          <span class="tag swarm">Natif &middot; LiteMCP</span>
           ${ver ? `<span class="d-meta-pill">v${esc(ver)}</span>` : ''}
         </div>
-        <p class="sw-install-desc">Installez l'orchestrateur multi-agents natif pour cr&eacute;er et piloter vos agents persistants (Claude Code, Hermes, Antigravity, AutoClaw, runners g&eacute;n&eacute;riques) avec m&eacute;moire et protocole A2A. Le binaire officiel est t&eacute;l&eacute;charg&eacute; depuis GitHub Releases et v&eacute;rifi&eacute; par SHA-256.</p>
+        <p class="sw-install-desc">Installez l'orchestrateur multi-agents natif pour cr&eacute;er et piloter vos agents persistants (${esc(swarmNativeRunnerList())}, runners g&eacute;n&eacute;riques) avec m&eacute;moire et protocole A2A. Le binaire officiel est t&eacute;l&eacute;charg&eacute; depuis GitHub Releases et v&eacute;rifi&eacute; par SHA-256.</p>
       </div>
     </div>
     <div class="sw-install-acts">
@@ -996,6 +1006,8 @@ function swarmExtraCompiledList() {
   const byHost = swarmCompiledSidebarMap();
   const out = [];
   for (const h of Object.keys(byHost)) {
+    // Filtre « Machine » global : n'inclure que la machine choisie.
+    if (swarmMachine !== 'all' && h !== swarmMachine) continue;
     for (const a of byHost[h]) out.push(a);
   }
   return out;
@@ -1044,6 +1056,7 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     swarmNewRunner,
     swarmHarnessTab,
     swarmHarnessHost,
+    swarmMachine,
     remoteHarnessSig: Object.entries(swarmRemoteHarnesses).map(([h, v]) => [
       h,
       Boolean(v && v.loading),
@@ -1053,6 +1066,9 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
     ]),
     swarmHarnessBusy,
     swarmHarnessUpdateOut,
+    scLatest: swarmOrchLatestVersion(),
+    scUpdating: [...swarmOrchUpdating].sort().join(','),
+    instVers: insts.map(i => [i.id, i.version || '', i.state || '']),
     swarmGuideOpen,
     swarmAutoclawSearch,
     swarmAutoclawFilter,
@@ -1118,15 +1134,124 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
   });
 }
 
+/* Rendu par zones : seules les zones dont le HTML a changé sont remplacées.
+   Un MutationObserver invalide une zone modifiée hors rendu (bouton passé en
+   « chargement… », badge ajouté) pour qu'elle soit reconstruite au rendu suivant. */
+let _swPartsCache = {};
+let _swPartsObserver = null;
+function swarmPartsObserve(wrap) {
+  if (typeof MutationObserver !== 'function') return;
+  if (!_swPartsObserver) {
+    _swPartsObserver = new MutationObserver(records => {
+      for (const rec of records) {
+        const node = rec.target.nodeType === 1 ? rec.target : rec.target.parentElement;
+        const part = node && node.closest ? node.closest('[data-sw-part]') : null;
+        if (part) delete _swPartsCache[part.dataset.swPart];
+      }
+    });
+  }
+  _swPartsObserver.disconnect();
+  _swPartsObserver.observe(wrap, {subtree: true, childList: true, attributes: true, characterData: true});
+}
+function swarmApplyParts(contentEl, parts) {
+  const names = parts.map(p => p[0]).join(',');
+  const wrap = contentEl.querySelector(':scope > .sw-wrap');
+  if (_swPartsObserver) _swPartsObserver.takeRecords().forEach(rec => {
+    const node = rec.target.nodeType === 1 ? rec.target : rec.target.parentElement;
+    const part = node && node.closest ? node.closest('[data-sw-part]') : null;
+    if (part) delete _swPartsCache[part.dataset.swPart];
+  });
+  if (!wrap || wrap.dataset.parts !== names) {
+    if (_swPartsObserver) _swPartsObserver.disconnect();
+    contentEl.innerHTML = `<div class="sw-wrap" data-parts="${esc(names)}">${parts.map(([n, h]) => `<div class="sw-part" data-sw-part="${esc(n)}">${h || ''}</div>`).join('')}</div>`;
+    _swPartsCache = {};
+    parts.forEach(([n, h]) => { _swPartsCache[n] = h || ''; });
+    swarmPartsObserve(contentEl.querySelector(':scope > .sw-wrap'));
+    return null;
+  }
+  if (_swPartsObserver) _swPartsObserver.disconnect();
+  const changed = new Set();
+  for (const [n, h] of parts) {
+    const html = h || '';
+    if (_swPartsCache[n] === html) continue;
+    const el = wrap.querySelector(`:scope > [data-sw-part="${n}"]`);
+    if (!el) continue;
+    el.innerHTML = html;
+    _swPartsCache[n] = html;
+    changed.add(n);
+  }
+  swarmPartsObserve(wrap);
+  return changed;
+}
+
+/* Machine d'une instance / d'un résident : 'local' ou l'IP SSH. */
+function swarmInstMachine(inst) {
+  const h = String((inst && inst.host) || '').trim();
+  return (h && !isLoopbackHost(h)) ? h : 'local';
+}
+function swarmResMachine(r) {
+  const live = (typeof byId === 'function' && r && r.id) ? byId(r.id) : null;
+  if (live && typeof hostOf === 'function') return hostOf(live);
+  return swarmInstMachine(r);
+}
+
+/* Barre « Machine » commune à tous les onglets (affichée dès qu'une machine SSH existe). */
+function renderSwarmMachineBar(allInsts) {
+  const hosts = swarmHarnessHosts(allInsts);
+  if (hosts.length < 2) return '';
+  const counts = {};
+  allInsts.forEach(i => { const m = swarmInstMachine(i); counts[m] = (counts[m] || 0) + 1; });
+  const btn = (id, icon, badge, label, tip) => {
+    const sel = swarmMachine === id;
+    return `<button type="button" class="sw-scope-btn ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel ? 'true' : 'false'}" data-act="swarm-machine" data-machine="${esc(id)}" title="${esc(tip)}">${icon}${badge}<span>${esc(label)}</span>${counts[id] ? `<span class="sw-tab-badge" title="orchestrateur(s)">${esc(String(counts[id]))}</span>` : ''}</button>`;
+  };
+  return `<div class="sw-scope-bar sw-machine-bar" role="radiogroup" aria-label="Machine affich&eacute;e dans Swarm Control">
+    <span class="sw-scope-lbl">Machine :</span>
+    <div class="sw-toolbar">
+      ${btn('all', ic('activity'), '', 'Toutes', 'Afficher les orchestrateurs et agents de toutes les machines')}
+      ${hosts.map(h => btn(h.id, h.isRemote ? ic('globe') : ic('monitor'), h.isRemote ? '<span class="tag sw-a2a">SSH</span>' : '<span class="tag sw-idle">LOCAL</span>', h.label, h.isRemote ? 'Uniquement la machine SSH ' + h.sub + ' (orchestrateurs, agents, moteurs IA)' : 'Uniquement cette machine (orchestrateurs, agents, moteurs IA)')).join('')}
+    </div>
+  </div>`;
+}
+
+function swarmSetMachine(id) {
+  const next = (id && String(id).trim()) || 'all';
+  swarmMachine = next;
+  const insts = (swarmData && swarmData.instances) || [];
+  if (next === 'all') {
+    swarmFilterAllInsts = true;
+    renderSwarmView(false);
+    return;
+  }
+  const onMachine = insts.filter(i => swarmInstMachine(i) === next);
+  if (onMachine.length === 1) {
+    swarmFilterAllInsts = false;
+    swarmSelectedInst = onMachine[0].id;
+  } else {
+    swarmFilterAllInsts = true;
+  }
+  const up = onMachine.find(i => swarmEffectiveState(i) === 'UP') || onMachine[0];
+  if (up) swarmNewInst = up.id;
+  // Les moteurs IA suivent la même machine (charge les infos SSH si besoin, puis rend).
+  swarmSetHarnessHost(next);
+}
+
 function renderSwarmView(skipIfSame) {
   const contentEl = document.getElementById('content');
   if (!contentEl || activeView !== 'swarm') return;
 
-  const insts = (swarmData && swarmData.instances) || [];
-  const ress = (swarmData && swarmData.residents) || [];
+  const allInsts = (swarmData && swarmData.instances) || [];
+  const allRess = (swarmData && swarmData.residents) || [];
   const anns = ((swarmData && swarmData.announcements) || []).filter(a => !a.followed && a.swarm_kind === 'resident');
-  const agents = swarmAllAgents();
+  const allAgents = swarmAllAgents();
   const jobs = (swarmData && swarmData.jobs) || [];
+  // Filtre « Machine » : la machine choisie peut avoir disparu (hôte SSH retiré) → retour à « Toutes ».
+  if (swarmMachine !== 'all' && !swarmHarnessHosts(allInsts).some(h => h.id === swarmMachine)) swarmMachine = 'all';
+  const byMachine = swarmMachine !== 'all';
+  const insts = byMachine ? allInsts.filter(i => swarmInstMachine(i) === swarmMachine) : allInsts;
+  const instIds = new Set(insts.map(i => i.id));
+  const ress = byMachine ? allRess.filter(r => swarmResMachine(r) === swarmMachine) : allRess;
+  const agents = byMachine ? allAgents.filter(a => !a._instanceId || instIds.has(a._instanceId)) : allAgents;
 
   const nextSig = swarmViewSignature(insts, ress, anns, agents, jobs);
   if (skipIfSame && nextSig === _sigSwarm && contentEl.querySelector('.sw-wrap')) {
@@ -1135,6 +1260,7 @@ function renderSwarmView(skipIfSame) {
   _sigSwarm = nextSig;
 
   const savedInputs = swarmCaptureInputs(contentEl);
+  const moreWasOpen = Boolean(contentEl.querySelector('details.sw-more[open]'));
   if (contentEl.querySelector('.sw-par-runner')) swarmSyncParallelDraftFromDom();
   const prevScroll = {
     timeline: contentEl.querySelector('.sw-timeline')?.scrollTop ?? null,
@@ -1153,8 +1279,8 @@ function renderSwarmView(skipIfSame) {
   const activeRuns = insts.reduce((acc, i) => acc + ((i.runs || []).length), 0);
   const totalTurns = ress.reduce((acc, r) => acc + (((swarmResidentLive[r.id] || r.status || {}).turnsDone) || 0), 0);
 
-  const storeInstalled = swarmIsInstalled(insts);
-  const primaryInst = upInsts[0] || insts[0] || null;
+  const storeInstalled = swarmIsInstalled(allInsts);
+  const primaryInst = upInsts.find(i => !i.via_ssh) || upInsts[0] || insts.find(i => !i.via_ssh) || insts[0] || null;
 
   let primaryCta = '';
   if (!storeInstalled) {
@@ -1191,7 +1317,7 @@ function renderSwarmView(skipIfSame) {
   } else if (swarmTab === 'agents') {
     bodyHtml = renderSwarmAgentsTab(insts, agents);
   } else if (swarmTab === 'harnesses') {
-    bodyHtml = renderSwarmHarnessesTab(insts, agents);
+    bodyHtml = renderSwarmHarnessesTab(allInsts, agents);
   } else if (swarmTab === 'console') {
     bodyHtml = renderSwarmConsoleTab(insts, ress, agents, jobs);
   } else if (swarmTab === 'runs') {
@@ -1203,12 +1329,12 @@ function renderSwarmView(skipIfSame) {
     ? (storeInstalled && agents.length === 0)
     : Boolean(swarmGuideOpen);
 
-  contentEl.innerHTML = `<div class="sw-wrap">
-    <div class="sw-head">
+  const swParts = [
+    ['head', `    <div class="sw-head">
       <div class="sw-head-l">
         <div class="sw-head-ico">${swarmIconSvg('ic-hornet')}</div>
         <div class="sw-head-txt">
-          <h1 class="sw-head-title">Essaim Swarm <span class="tag swarm">LiteMCP</span>${primaryInst && primaryInst.version ? `<span class="d-meta-pill">v${esc(primaryInst.version)}</span>` : ''}</h1>
+          <h1 class="sw-head-title">Essaim Swarm <span class="tag swarm">Natif &middot; LiteMCP</span>${primaryInst && primaryInst.version ? `<span class="d-meta-pill">v${esc(primaryInst.version)}</span>` : ''}</h1>
           <div class="sw-head-sub">Cr&eacute;ez, configurez et faites collaborer vos agents IA persistants en un clic</div>
         </div>
       </div>
@@ -1216,18 +1342,23 @@ function renderSwarmView(skipIfSame) {
         <button type="button" class="sw-live-btn ${swarmLive ? 'is-on' : ''}" data-act="swarm-live-toggle" aria-pressed="${swarmLive ? 'true' : 'false'}" title="Rafra&icirc;chissement automatique toutes les 5 s"><span class="sw-live-dot" aria-hidden="true"></span><span>${swarmLive ? 'LIVE' : 'Live OFF'}</span></button>
         <button type="button" class="${showGuide ? 'sel' : ''}" data-act="swarm-guide-toggle" aria-pressed="${showGuide ? 'true' : 'false'}" title="Afficher ou masquer le guide de d&eacute;marrage en 3 &eacute;tapes">${ic('star')} Guide</button>
         <button type="button" data-act="swarm-refresh" title="Rafra&icirc;chir maintenant">${ic('refresh')} Actualiser</button>
-        <button type="button" data-act="scan" title="Scanner les ports locaux (23080&ndash;23099)">${ic('search')} Scanner</button>
-        <button type="button" data-act="swarm-sync-logos" title="Synchroniser les logos SVG officiels depuis GitHub">${ic('tag')} Logos</button>
+        <details class="sw-more">
+          <summary title="Autres actions" aria-label="Autres actions">&hellip;</summary>
+          <div class="sw-more-menu" role="menu">
+            <button type="button" role="menuitem" data-act="scan" title="Scanner les ports locaux (23080&ndash;23099)">${ic('search')} Scanner les ports</button>
+            <button type="button" role="menuitem" data-act="swarm-sync-logos" title="Synchroniser les logos SVG officiels depuis GitHub">${ic('tag')} Synchroniser les logos</button>
+            <button type="button" role="menuitem" data-act="store-check-versions" title="Interroger GitHub Releases pour les derni&egrave;res versions publi&eacute;es">${ic('refresh')} V&eacute;rifier les versions</button>
+          </div>
+        </details>
         <span class="sw-act-sep" aria-hidden="true"></span>
         ${primaryCta}
       </div>
-    </div>
-
-    ${(!storeInstalled && !swarmBooting) ? renderSwarmInstallPrompt() : ''}
-    ${showGuide ? renderSwarmQuickGuide(insts, ress, agents) : ''}
-    ${renderSwarmBanners(insts, agents, anns)}
-
-    ${(!storeInstalled || swarmBooting) ? '' : `<div class="sw-kpis">
+    </div>`],
+    ['machine', (storeInstalled && !swarmBooting) ? renderSwarmMachineBar(allInsts) : ''],
+    ['install', (!storeInstalled && !swarmBooting) ? renderSwarmInstallPrompt() : ''],
+    ['guide', showGuide ? renderSwarmQuickGuide(insts, ress, agents) : ''],
+    ['banners', renderSwarmBanners(insts, agents, anns)],
+    ['kpis', (!storeInstalled || swarmBooting) ? '' : `<div class="sw-kpis">
       <button type="button" class="sw-kpi is-link ${instKpiCls}" data-act="swarm-kpi-jump" data-target="hive" title="Voir les orchestrateurs Swarm-control (clic droit sur une carte pour configurer)">
         <div class="k-head"><span class="k-lbl">Orchestrateur</span><span class="dot ${upInsts.length > 0 ? 'UP' : 'DOWN'}"></span></div>
         <span class="k-val">${esc(instKpiVal)}</span>
@@ -1248,22 +1379,32 @@ function renderSwarmView(skipIfSame) {
         <span class="k-val">${esc(String(runningJobs + activeRuns))} <span class="k-unit">en cours</span></span>
         <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) &agrave; suivre' : esc(String(totalTurns)) + ' &eacute;change(s) termin&eacute;(s)'}</span>
       </button>
-    </div>`}
-
-    <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
+    </div>`],
+    ['tabs', `    <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
       <button type="button" class="sw-tab ${swarmTab==='hive'?'sel':''}" role="tab" aria-selected="${swarmTab==='hive'?'true':'false'}" data-act="swarm-tab" data-tab="hive" title="Orchestrateurs, agents actifs et activit&eacute; en direct">${ic('activity')}<span>Vue d'ensemble</span><span class="sw-tab-badge">${esc(String(totalRes))}</span></button>
       <button type="button" class="sw-tab ${swarmTab==='agents'?'sel':''}" role="tab" aria-selected="${swarmTab==='agents'?'true':'false'}" data-act="swarm-tab" data-tab="agents" title="Cr&eacute;er, configurer, d&eacute;marrer ou supprimer vos agents">${ic('monitor')}<span>Mes agents</span><span class="sw-tab-badge">${esc(String(agents.length))}</span></button>
-      <button type="button" class="sw-tab ${swarmTab==='harnesses'?'sel':''}" role="tab" aria-selected="${swarmTab==='harnesses'?'true':'false'}" data-act="swarm-tab" data-tab="harnesses" title="Moteurs IA locaux : versions, comptes et profils (Hermes, Claude, Antigravity, AutoClaw)">${ic('lock')}<span>Moteurs IA &amp; Comptes</span>${swarmHarnessBadgeHtml()}</button>
+      <button type="button" class="sw-tab ${swarmTab==='harnesses'?'sel':''}" role="tab" aria-selected="${swarmTab==='harnesses'?'true':'false'}" data-act="swarm-tab" data-tab="harnesses" title="Moteurs IA (local ou SSH) : versions, comptes et profils (${esc(swarmNativeRunnerList())})">${ic('lock')}<span>Moteurs IA &amp; Comptes</span>${swarmHarnessBadgeHtml()}</button>
       <button type="button" class="sw-tab ${swarmTab==='console'?'sel':''}" role="tab" aria-selected="${swarmTab==='console'?'true':'false'}" data-act="swarm-tab" data-tab="console" title="Discuter avec un agent et &eacute;diter ses fichiers ou outils MCP">${ic('terminal')}<span>Discuter &amp; Configurer</span></button>
       <button type="button" class="sw-tab ${swarmTab==='runs'?'sel':''}" role="tab" aria-selected="${swarmTab==='runs'?'true':'false'}" data-act="swarm-tab" data-tab="runs" title="Lancer une ou plusieurs t&acirc;ches en parall&egrave;le et suivre la sortie en direct">${ic('zap')}<span>T&acirc;ches &amp; Parall&egrave;le</span>${(runningJobs + activeRuns) ? `<span class="sw-tab-badge">${esc(String(runningJobs + activeRuns))}</span>` : ''}</button>
-    </div>
+    </div>`],
+    ['help', `<div class="sw-tab-help" role="note">${esc(SWARM_TAB_HELP[swarmTab] || '')}${(!upInsts.length && ['agents', 'console', 'runs'].includes(swarmTab)) ? `<br><b>&Agrave; faire d'abord :</b> ${storeInstalled ? 'd&eacute;marrez l&rsquo;orchestrateur Swarm (bouton en haut)' : 'installez Swarm Control (bouton ci-dessus)'} &mdash; cet onglet restera vide sinon.` : ''}</div>`],
+    ['body', bodyHtml],
+  ];
+  const replaced = swarmApplyParts(contentEl, swParts);
+  // Zone remplacée ? (null = tout a été reconstruit)
+  const wasReplaced = name => replaced === null || replaced.has(name);
+  const inReplaced = el => {
+    if (replaced === null) return true;
+    const part = el.closest('[data-sw-part]');
+    return Boolean(part && replaced.has(part.dataset.swPart));
+  };
+  if (replaced !== null && replaced.size === 0) return;
 
-    <div class="sw-tab-help" role="note">${esc(SWARM_TAB_HELP[swarmTab] || '')}${(!upInsts.length && ['agents', 'console', 'runs'].includes(swarmTab)) ? `<br><b>&Agrave; faire d'abord :</b> ${storeInstalled ? 'd&eacute;marrez l&rsquo;orchestrateur Swarm (bouton en haut)' : 'installez Swarm Control (bouton ci-dessus)'} &mdash; cet onglet restera vide sinon.` : ''}</div>
-
-    ${bodyHtml}
-  </div>`;
-
-  swarmRestoreInputs(contentEl, savedInputs);
+  swarmRestoreInputs(contentEl, savedInputs, inReplaced);
+  if (moreWasOpen && wasReplaced('head')) {
+    const moreEl = contentEl.querySelector('details.sw-more');
+    if (moreEl) moreEl.open = true;
+  }
   const tlEl = contentEl.querySelector('.sw-timeline');
   if (tlEl && prevScroll.timeline != null) tlEl.scrollTop = prevScroll.timeline;
   const memEl = contentEl.querySelector('.sw-mem-hits');
@@ -1373,6 +1514,72 @@ const SWARM_TAB_HELP = {
   runs: "Tâches & Parallèle : lancez une tâche (ou plusieurs en même temps) et suivez la sortie en direct.",
 };
 
+function swarmOrchLatestVersion() {
+  return (typeof storeVersions !== 'undefined' && storeVersions && storeVersions['swarm-control']) || '';
+}
+
+/* Version installée vs dernière release publiée, par machine (local / SSH). */
+function swarmOrchUpdateInfo(inst) {
+  const srv = (typeof byId === 'function' && inst && inst.id) ? byId(inst.id) : null;
+  const cur = String((inst && inst.version) || (srv && srv.version) || '').trim();
+  const latest = String(swarmOrchLatestVersion()).trim();
+  const isRemote = Boolean(inst && inst.via_ssh);
+  const host = isRemote ? String(inst.host || '').trim() : 'local';
+  const hasUpdate = Boolean(cur && latest && isStoreVersionNewer(latest, cur));
+  const ahead = Boolean(cur && latest && isStoreVersionNewer(cur, latest));
+  // En local, l'action update_store ne connaît que l'entrée Boutique store-swarm-control.
+  const canUpdate = isRemote ? Boolean(host) : (inst && inst.id === 'store-swarm-control');
+  return {cur, latest, isRemote, host, hasUpdate, ahead, canUpdate};
+}
+
+function renderSwarmOrchVersion(inst) {
+  const u = swarmOrchUpdateInfo(inst);
+  const machine = u.isRemote
+    ? `<span class="tag sw-a2a" title="Orchestrateur distant via SSH">SSH ${esc(u.host || 'distant')}</span>`
+    : '<span class="tag sw-idle" title="Orchestrateur sur cette machine">LOCAL</span>';
+  let status = '';
+  if (!u.cur) {
+    status = '<span class="sw-orch-ver-note">version inconnue</span>';
+  } else if (u.hasUpdate) {
+    status = `<span class="tag sw-busy" title="Derni&egrave;re release publi&eacute;e : ${esc(fmtStoreVer(u.latest))}">MAJ ${esc(fmtStoreVer(u.latest))}</span>`;
+  } else if (u.ahead) {
+    status = `<span class="tag swarm-res" title="Plus r&eacute;cente que la derni&egrave;re release publi&eacute;e (${esc(fmtStoreVer(u.latest))}) : compil&eacute;e depuis les sources">hors release</span>`;
+  } else if (u.latest) {
+    status = '<span class="tag swarm-res">&agrave; jour</span>';
+  }
+  return `<div class="sw-orch-ver">${machine}<span>v<b>${esc(u.cur ? u.cur.replace(/^v/i, '') : '?')}</b></span>${status}</div>`;
+}
+
+function renderSwarmOrchUpdateBtn(inst) {
+  const u = swarmOrchUpdateInfo(inst);
+  if (!u.hasUpdate) return '';
+  const busy = swarmOrchUpdating.has(inst.id);
+  const where = u.isRemote ? ` sur ${u.host}` : ' sur cette machine';
+  if (!u.canUpdate) {
+    return `<button type="button" data-act="open-store-update" data-store-id="swarm-control" data-host="${esc(u.host)}" title="Cet orchestrateur n'est pas g&eacute;r&eacute; par la Boutique : ouvrir la Boutique pour le mettre &agrave; jour">${ic('download')} MAJ via Boutique</button>`;
+  }
+  return `<button type="button" class="primary" data-act="swarm-orch-update" data-inst="${esc(inst.id)}" ${busy ? 'disabled' : ''} title="T&eacute;l&eacute;charger ${esc(fmtStoreVer(u.latest))} (SHA-256 v&eacute;rifi&eacute;) et red&eacute;marrer l'orchestrateur${esc(where)}">${busy ? '<span class="spin">' + ic('refresh') + '</span> Mise &agrave; jour&hellip;' : ic('download') + ' Mettre &agrave; jour ' + esc(fmtStoreVer(u.latest))}</button>`;
+}
+
+async function swarmOrchUpdate(btn) {
+  const instId = btn && btn.dataset.inst;
+  const insts = (swarmData && swarmData.instances) || [];
+  const inst = insts.find(i => i.id === instId);
+  if (!inst || swarmOrchUpdating.has(instId)) return;
+  const u = swarmOrchUpdateInfo(inst);
+  if (!u.canUpdate) return;
+  swarmOrchUpdating.add(instId);
+  renderSwarmView(false);
+  try {
+    await updateServerDirect('swarm-control', u.host, inst.id, null);
+  } finally {
+    swarmOrchUpdating.delete(instId);
+    _sigSwarm = '';
+    await swarmRefresh(false);
+    renderSwarmView(false);
+  }
+}
+
 function renderSwarmHiveTab(insts, ress, agents, jobs) {
   const edges = [];
   const timeline = [];
@@ -1474,7 +1681,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
       </div>
       <div class="sw-node-meta">
         <span class="tag swarm">ORCHESTRATEUR</span>
-        ${inst.version ? `<span>v<b>${esc(inst.version)}</b></span>` : ''}
+        ${renderSwarmOrchVersion(inst)}
         ${inst.url ? `<span class="srow-pill">${esc(inst.url.replace(/^https?:\/\//, ''))}</span>` : ''}
         <span>agents : <b>${esc(String(agCount))}</b></span>
         ${runCount ? `<span class="tag sw-busy">${esc(String(runCount))} run${runCount > 1 ? 's' : ''}</span>` : ''}
@@ -1485,9 +1692,13 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
              <button type="button" class="primary" data-act="swarm-quick-create" data-inst="${esc(inst.id)}" title="Cr&eacute;er un nouvel agent sur cet orchestrateur">+ Cr&eacute;er agent</button>`
           : `<button type="button" class="primary" data-act="row-act" data-op="start" data-id="${esc(inst.id)}">${ic('play')} D&eacute;marrer</button>`}
         <button type="button" data-act="select" data-id="${esc(inst.id)}" title="Ouvrir la fiche MCP et la configuration du serveur">${ic('gear')} Configurer</button>
+        ${renderSwarmOrchUpdateBtn(inst)}
       </div>
     </div>`;
   }).join('');
+  const scLatest = swarmOrchLatestVersion();
+  const orchUpdates = insts.filter(i => swarmOrchUpdateInfo(i).hasUpdate).length;
+  const orchHead = `<div class="sw-topo-sub sw-orch-head"><span>Orchestrateurs (${esc(String(insts.length))})</span><span class="sw-orch-rel">${scLatest ? `Derni&egrave;re release publi&eacute;e : <b>${esc(fmtStoreVer(scLatest))}</b>${orchUpdates ? ` &middot; <span class="tag sw-busy">${esc(String(orchUpdates))} MAJ</span>` : ''}` : 'Derni&egrave;re release : inconnue'}<button type="button" class="sw-orch-check" data-act="store-check-versions" title="Interroger GitHub Releases pour la derni&egrave;re version publi&eacute;e">${ic('refresh')} V&eacute;rifier</button></span></div>`;
 
   const resNodes = ress.map(r => {
     const st = swarmResidentLive[r.id] || r.status || {};
@@ -1619,7 +1830,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
   return `<div class="sw-topo">
       <div class="sw-topo-col">
         <div class="sw-topo-head"><span>Topologie de l'essaim</span><span class="sw-ctx-hint">Clic droit sur une carte pour configurer</span></div>
-        ${instNodes ? `<div class="sw-topo-sub">Orchestrateurs (${esc(String(insts.length))})</div>${instNodes}` : ''}
+        ${instNodes ? `${orchHead}${instNodes}` : ''}
         ${(allResNodes || emptyResHint) ? `<div class="sw-topo-sub" title="Agents d&eacute;marr&eacute;s en continu qui gardent leur session et leur m&eacute;moire">Agents actifs &middot; r&eacute;sidents (${esc(String(totalResCount))})</div>${allResNodes}${emptyResHint}` : ''}
       </div>
       <div class="sw-topo-col">
@@ -3196,25 +3407,6 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
                 ? swarmHermesModels()
                 : ['sonnet', 'opus', 'haiku'])));
   const quickModelDatalist = `<datalist id="swQuickModelPresets">${quickModels.map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist>`;
-  const ocDetailRow = activeRunner === 'opencode'
-    ? `<div class="sw-quick-agy-wrap">
-        <div class="sw-quick-agy">
-          <select id="swQuickOcVariant" aria-label="Variante OpenCode">
-            <option value=""${!model.ocVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
-            ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${model.ocVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
-          </select>
-          <input id="swQuickOcAgent" placeholder="Agent OpenCode (--agent, ex. build)" value="${esc(model.ocAgent)}">
-          <input id="swQuickOcAttach" placeholder="Serveur --attach (opt.)" value="${esc(model.ocAttach)}">
-          <button type="button" data-act="swarm-cfg-set-opencode-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil OpenCode</button>
-        </div>
-        <div class="sw-quick-agy-adv">
-          <input id="swQuickOcFallback" placeholder="Mod&egrave;les fallback anti-429 (ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free)" value="${esc(model.ocFallbackModels)}">
-        </div>
-        <div class="sw-agy-flags">
-          <label class="sw-check"><input type="checkbox" id="swQuickOcAutoApprove"${model.ocAutoApprove !== false ? ' checked' : ''}><span>Auto-approuver les outils en mode headless (<code>permission: allow</code>)</span></label>
-        </div>
-      </div>`
-    : '';
   const agyQuickRow = activeRunner === 'antigravity'
     ? `<div class="sw-quick-agy">
         <select id="swQuickAgyEffort" aria-label="Effort Antigravity">
@@ -3650,22 +3842,6 @@ function renderSwarmAgentWorkspace(opts) {
       </div>`
     : '';
   const acCurMode = model.acMode || 'yolo';
-  const curOcVariant = (parsed && (parsed.variant || (parsed.env && parsed.env.OPENCODE_VARIANT))) || '';
-  const curOcAgent = (parsed && (parsed.opencodeAgent || (parsed.env && parsed.env.OPENCODE_AGENT))) || '';
-  const curOcFallback = Array.isArray(parsed && parsed.fallbackModels)
-    ? parsed.fallbackModels.join(', ')
-    : ((parsed && parsed.env && parsed.env.OPENCODE_FALLBACK_MODELS) || '');
-  const ocQuickRow = activeRunner === 'opencode'
-    ? `<div class="sw-quick-agy">
-        <select id="swQuickOcVariant" aria-label="Variante OpenCode">
-          <option value=""${!curOcVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
-          ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${curOcVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
-        </select>
-        <input id="swQuickOcAgent" placeholder="Agent OpenCode (build/plan)" value="${esc(curOcAgent)}">
-        <input id="swQuickOcFallback" placeholder="Fallback models (virgules)" value="${esc(curOcFallback)}">
-        <button type="button" data-act="swarm-cfg-set-opencode-profile">Appliquer profil OpenCode</button>
-      </div>`
-    : '';
   const acQuickRow = activeRunner === 'autoclaw'
     ? `<div class="sw-quick-ac">
         <select id="swQuickAcMode" aria-label="Mode de permission AutoClaw">
@@ -3934,9 +4110,7 @@ function renderSwarmAgentWorkspace(opts) {
       ${isGlobalRo ? '<span class="d-meta-pill">lecture seule (via r&eacute;sident)</span>' : ''}
     </div>
     <div class="sw-panel-body">
-      <div class="sw-tabs">
-        ${cfgFiles.map(f => `<button type="button" class="sw-tab ${swarmCfgFile===f?'sel':''}" data-act="swarm-cfg-file" data-file="${esc(f)}">${esc(f)}</button>`).join('')}
-      </div>
+      ${renderSwarmFilePicker(cfgFiles)}
       <div class="sw-field">
         <label for="swCfgEditor"><span>${esc(swarmCfgFile)}${activeRunner === 'hermes' && swarmCfgFile === 'prompt.md' ? ' (SOUL.md)' : (activeRunner === 'hermes' && swarmCfgFile === 'settings.json' ? ' (config.yaml)' : '')}</span><span class="sw-toolbar">${swarmCfgDirty ? '<span class="tag sw-busy" id="swCfgDirtyBadge">non enregistr&eacute;</span>' : ''}${isReadOnlyFile ? '' : '<span class="d-meta-pill">Ctrl+S</span>'}</span></label>
         <textarea id="swCfgEditor" class="sw-editor-lg" placeholder="Contenu de ${esc(swarmCfgFile)}&hellip;" ${isReadOnlyFile ? 'disabled' : ''}>${esc(curContent)}</textarea>
@@ -4038,7 +4212,7 @@ function renderSwarmAgentWorkspace(opts) {
     ${roBanner}
     ${loadingBanner}
 
-    <div class="sw-tabs" role="tablist" aria-label="Sections de gestion de l'agent">
+    <div class="sw-tabs sw-subtabs" role="tablist" aria-label="Sections de gestion de l'agent">
       <button type="button" class="sw-tab ${swarmAgentTab==='general'?'sel':''}" role="tab" aria-selected="${swarmAgentTab==='general'?'true':'false'}" data-act="swarm-agent-tab" data-tab="general">${ic('gear')}<span>Moteur &amp; Budget</span></button>
       <button type="button" class="sw-tab ${swarmAgentTab==='prompt'?'sel':''}" role="tab" aria-selected="${swarmAgentTab==='prompt'?'true':'false'}" data-act="swarm-agent-tab" data-tab="prompt">${ic('terminal')}<span>Prompt</span><span class="sw-tab-badge">~${esc(swarmFmtTokens(model.promptTokens))}</span></button>
       <button type="button" class="sw-tab ${swarmAgentTab==='skills'?'sel':''}" role="tab" aria-selected="${swarmAgentTab==='skills'?'true':'false'}" data-act="swarm-agent-tab" data-tab="skills">${ic('zap')}<span>Skills</span><span class="sw-tab-badge">${esc(String(model.skills.length))}</span></button>
@@ -4048,6 +4222,25 @@ function renderSwarmAgentWorkspace(opts) {
 
     ${activeBody}
   </div>`;
+}
+
+/* Choix du fichier brut à éditer : rangée de pastilles (et non un 3e niveau d'onglets). */
+function renderSwarmFilePicker(cfgFiles) {
+  return `<div class="sw-file-picker" role="radiogroup" aria-label="Fichier &agrave; &eacute;diter">
+    <span class="sw-file-picker-lbl">Fichier :</span>
+    ${cfgFiles.map(f => {
+      const sel = swarmCfgFile === f;
+      return `<button type="button" class="sw-file-chip ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel ? 'true' : 'false'}" data-act="swarm-cfg-file" data-file="${esc(f)}">${esc(f)}</button>`;
+    }).join('')}
+  </div>`;
+}
+
+function swarmFoldOpen(name, dflt) {
+  try {
+    const v = localStorage.getItem('mcc.fold.' + name);
+    if (v !== null) return v === 'true';
+  } catch (e) {}
+  return Boolean(dflt);
 }
 
 function swarmAvailableCfgFiles(filesMap, runner) {
@@ -4195,9 +4388,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
           </select>
         </div>
       </div>
-      <div class="sw-tabs">
-        ${cfgFiles.map(f => `<button type="button" class="sw-tab ${swarmCfgFile===f?'sel':''}" data-act="swarm-cfg-file" data-file="${esc(f)}">${esc(f)}</button>`).join('')}
-      </div>
+      ${renderSwarmFilePicker(cfgFiles)}
       <div class="sw-field">
         <label for="swCfgEditor"><span>${esc(swarmCfgFile)}${activeRunner === 'hermes' && swarmCfgFile === 'prompt.md' ? ' (SOUL.md)' : (activeRunner === 'hermes' && swarmCfgFile === 'settings.json' ? ' (config.yaml)' : '')}</span><span class="sw-toolbar">${swarmCfgDirty ? '<span class="tag sw-busy" id="swCfgDirtyBadge">non enregistr&eacute;</span>' : ''}${(!swarmCfgAgent || isReadOnlyFile) ? '' : '<span class="d-meta-pill">Ctrl+S</span>'}</span></label>
         <textarea id="swCfgEditor" placeholder="S&eacute;lectionnez un agent ci-dessus pour lire et modifier sa configuration&hellip;" ${(!swarmCfgAgent || isReadOnlyFile) ? 'disabled' : ''}>${esc(curContent)}</textarea>
@@ -4205,8 +4396,11 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       <div class="sw-toolbar">
         <button type="button" class="primary" data-act="swarm-cfg-save" ${(!swarmCfgAgent || isReadOnlyFile) ? 'disabled' : ''}>${ic('check')} Enregistrer ${esc(swarmCfgFile)}</button>
       </div>
-      ${renderSwarmQuickCfg(filesMap, activeRunner, isGlobalRo, cfgAgObj && cfgAgObj.model)}
-      ${renderSwarmMcpSection(filesMap, activeRunner, isGlobalRo)}
+      ${swarmCfgAgent ? `<details class="fold sw-fold" data-fold="sw-console-adv"${swarmFoldOpen('sw-console-adv', false) ? ' open' : ''}>
+        <summary>R&eacute;glages rapides &amp; serveurs MCP <span class="sw-lbl-hint">mod&egrave;le, budget, outils MCP de ${esc(swarmCfgAgent)}</span></summary>
+        ${renderSwarmQuickCfg(filesMap, activeRunner, isGlobalRo, cfgAgObj && cfgAgObj.model)}
+        ${renderSwarmMcpSection(filesMap, activeRunner, isGlobalRo)}
+      </details>` : ''}
     </div>
   </div>`;
 }
@@ -6450,7 +6644,9 @@ function renderSwarmHarnessesTab(insts, agents) {
   const ocModels = Array.isArray(ocMeta.models) ? ocMeta.models : [];
   const ocFreeModels = ocModels.filter(m => m && m.free);
 
-  const scopeBarHtml = `<div class="sw-scope-bar" role="tablist" aria-label="Choisir la machine (Local ou SSH)">
+  // La barre globale « Machine » (en haut de l'onglet) remplace ce sélecteur dès qu'elle est affichée.
+  const globalMachineBar = swarmMachine !== 'all' && swarmIsInstalled(insts) && hosts.length >= 2;
+  const scopeBarHtml = `${globalMachineBar ? '' : `<div class="sw-scope-bar" role="tablist" aria-label="Choisir la machine (Local ou SSH)">
     <span class="sw-scope-lbl">Machine &amp; identifiants :</span>
     <div class="sw-toolbar">
       ${hosts.map(h => {
@@ -6466,7 +6662,7 @@ function renderSwarmHarnessesTab(insts, agents) {
         </button>`;
       }).join('')}
     </div>
-  </div>
+  </div>`}
   <div class="sw-scope-banner ${isRemoteScope ? 'is-ssh' : 'is-local'}">
     <div class="sw-banner-l">
       <span class="tag ${isRemoteScope ? 'sw-a2a' : 'sw-idle'}">${isRemoteScope ? 'SSH DISTANT' : 'MACHINE LOCALE'}</span>
@@ -6573,7 +6769,7 @@ function renderSwarmHarnessesTab(insts, agents) {
     </div>
     <div class="sw-toolbar">
       <button type="button" data-act="swarm-harness-check-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier MAJ</button>
-      <button type="button" class="${m.update_available ? 'primary' : ''}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${(busyCur || m.installed === false) ? 'disabled' : ''}>${ic('download')} ${busyCur ? 'Mise \u00e0 jour\u2026' : (m.update_available ? 'Mettre \u00e0 jour' : 'Forcer MAJ')}</button>
+      <button type="button" class="${m.update_available ? 'primary' : 'sw-btn-quiet'}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${(busyCur || m.installed === false) ? 'disabled' : ''} title="${m.update_available ? 'Installer la derni\u00e8re version' : 'D\u00e9j\u00e0 \u00e0 jour : r\u00e9installe la version courante (confirmation demand\u00e9e)'}">${ic('download')} ${busyCur ? 'Mise \u00e0 jour\u2026' : (m.update_available ? 'Mettre \u00e0 jour' : 'R\u00e9installer')}</button>
       <button type="button" data-act="swarm-harness-refresh" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>Actualiser</button>
     </div>
   </div>`;
@@ -6926,6 +7122,7 @@ function swarmSetHarnessTab(harness) {
 function swarmSetHarnessHost(host) {
   const next = (host && host.trim()) ? host.trim() : 'local';
   swarmHarnessHost = next;
+  if (swarmMachine !== 'all') swarmMachine = next;
   swarmHarnessUpdateOut = null;
   if (next !== 'local') {
     const cur = swarmRemoteHarnesses[next];
@@ -7031,6 +7228,16 @@ async function swarmHarnessCheckUpdate(harness) {
 async function swarmHarnessUpdate(harness) {
   if (!harness) return;
   const host = swarmHarnessHost || 'local';
+  const meta = swarmHarnessMetaFor(harness, host) || {};
+  if (!meta.update_available && typeof askConfirm === 'function') {
+    const ok = await askConfirm({
+      title: 'R\u00e9installer \u00ab ' + harness + ' \u00bb',
+      msg: harness + ' est d\u00e9j\u00e0 \u00e0 jour' + (host !== 'local' ? ' sur ' + host : '') + '. R\u00e9installer quand m\u00eame la version courante ?',
+      detail: 'Utile seulement si l\u2019installation semble cass\u00e9e. Les agents qui utilisent ce moteur peuvent \u00eatre interrompus pendant l\u2019op\u00e9ration.',
+      okLabel: 'R\u00e9installer',
+    });
+    if (!ok) return;
+  }
   swarmHarnessBusy[harness] = true;
   renderSwarmView(false);
   try {
@@ -7766,4 +7973,19 @@ document.addEventListener('input', (ev) => {
       meta.appendChild(b);
     }
   }
+});
+
+/* Menu « ⋯ » de l'en-tête : fermeture au clic extérieur et sur Échap (comportement de menu attendu). */
+document.addEventListener('click', ev => {
+  document.querySelectorAll('details.sw-more[open]').forEach(d => {
+    if (!d.contains(ev.target)) d.open = false;
+  });
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape') return;
+  const open = document.querySelector('details.sw-more[open]');
+  if (!open) return;
+  open.open = false;
+  const sum = open.querySelector('summary');
+  if (sum) sum.focus();
 });

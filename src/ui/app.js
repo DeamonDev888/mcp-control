@@ -580,6 +580,7 @@ async function load() {
           if (!v) return;
           storeVersions = Object.assign(storeVersions || {}, v);
           renderServers();
+          if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
           if (selectedId && detailCache) renderDetail();
           const sd = document.getElementById('storeDlg');
           if (sd && sd.open) renderStoreItems();
@@ -5540,6 +5541,7 @@ async function checkStoreVersions(btn) {
       storeVersions = Object.assign(storeVersions || {}, v);
       renderStoreItems();
       renderServers();
+      if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
       if (selectedId && detailCache) renderDetail();
       const n = Object.keys(storeVersions).length;
       toast('Versions v\u00e9rifi\u00e9es (' + n + ' serveurs)', 'ok', 2800);
@@ -7308,6 +7310,7 @@ const ACT = {
   'swarm-open': () => openSwarmView(),
   'swarm-install': el => swarmInstallOrchestrator(el),
   'swarm-refresh': () => swarmRefresh(true),
+  'swarm-orch-update': el => swarmOrchUpdate(el),
   'swarm-sync-logos': () => swarmSyncLogos(),
   'swarm-live-toggle': () => swarmToggleLive(),
   'swarm-a2a-filter': el => swarmSetA2aFilter(el.dataset.mode),
@@ -7381,6 +7384,7 @@ const ACT = {
   'swarm-ac-purge': el => swarmAcPurge(el.dataset.profile),
   'swarm-harness-tab': el => swarmSetHarnessTab(el.dataset.harness),
   'swarm-harness-host': el => swarmSetHarnessHost(el.dataset.host),
+  'swarm-machine': el => swarmSetMachine(el.dataset.machine),
   'swarm-open-harness': el => swarmOpenHarness(el.dataset.harness),
   'swarm-harness-refresh': el => swarmHarnessRefresh(el.dataset.harness),
   'swarm-harness-check-update': el => swarmHarnessCheckUpdate(el.dataset.harness),
@@ -7604,6 +7608,9 @@ function runAction(ev) {
   if (ev.type === 'input' && isNonTextChamp(el)) return;
   const fn = ACT[el.dataset.act];
   if (!fn) return;
+  // Menu « ⋯ » (<details>) : se referme dès qu'une de ses actions est choisie.
+  const more = ev.type === 'click' && el.closest ? el.closest('details.sw-more') : null;
+  if (more) more.open = false;
   fn(el, ev);
 }
 
