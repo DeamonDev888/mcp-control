@@ -1,3 +1,11 @@
+## [0.8.54] — 2026-12-12
+
+### Explorateur — entrée « Vue Essaim » hors des serveurs locaux
+- **Navigation (`src/ui/app.js`)** : la carte « Essaim Swarm » n'est plus rendue comme un serveur dans le groupe local ; elle devient une entrée « Vue Essaim » au-dessus des groupes, avec un résumé toutes machines (« N orchestrateurs · N agents résidents »), sans pastille d'état ni badge.
+- **Groupe « Cette machine »** : nom du groupe local dans l'onglet Swarm (« Serveurs locaux » inchangé dans l'onglet Serveurs).
+- **Invite d'installation** : bouton compact « Installer Swarm Control sur cette machine », affiché seulement en l'absence d'orchestrateur local (un orchestrateur SSH ne la masque plus).
+- **Fiche agent (`src/ui/swarm.css`)** : icône de l'agent agrandie à 60 px dans l'en-tête.
+
 ## [0.8.53] — 2026-12-12
 
 ### Essaim Swarm — interface plus sobre et professionnelle
