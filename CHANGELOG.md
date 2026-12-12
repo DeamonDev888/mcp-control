@@ -1,3 +1,14 @@
+## [0.8.52] — 2026-12-12
+
+### Essaim Swarm — interface plus simple et complète
+- **Orchestrateurs par machine (`src/ui/swarm.js`)** : chaque orchestrateur affiche sa machine (LOCAL / SSH), sa version comparée à la dernière release publiée de swarm-control (`MAJ vX`, `à jour`, `hors release` pour une version compilée depuis les sources) et un bouton « Mettre à jour » direct sur la bonne machine. L'en-tête et l'indicateur « Orchestrateur » privilégient l'instance locale.
+- **Barre « Machine » globale (`src/ui/swarm.js`)** : Toutes / Local / chaque hôte SSH ; filtre orchestrateurs, agents, résidents, indicateurs et moteurs IA, et synchronise les sélecteurs d'instance existants.
+- **En-tête allégé (`src/ui/swarm.js`, `src/ui/app.js`)** : Scanner, Logos et Vérifier les versions passent dans un menu « ⋯ » (fermeture au clic extérieur et sur Échap, état conservé pendant le rafraîchissement LIVE).
+- **Libellés et sécurité** : badge unique « Natif · LiteMCP », liste des moteurs générée depuis `SWARM_NATIVE_RUNNERS` (OpenCode et Grokbot inclus) ; « Forcer MAJ » devient « Réinstaller » avec confirmation.
+- **Rendu par zones (`src/ui/swarm.js`, `src/ui/swarm.css`)** : seules les zones modifiées sont remplacées (saisie, curseur, menu et défilement préservés ailleurs) ; un `MutationObserver` reconstruit les zones modifiées hors rendu.
+- **Espace agent à deux niveaux** : sous-navigation soulignée, choix du fichier brut en pastilles, réglages rapides et MCP de la console regroupés dans un pli mémorisé.
+- **Nettoyage** : retrait de lignes OpenCode dupliquées (code mort).
+
 ## [0.8.51] — 2026-12-11
 
 ### Sécurité & CI — correctif `cargo deny` et nettoyage CI
