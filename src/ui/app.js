@@ -1029,8 +1029,8 @@ function srvRow(s) {
   const runnerLogo = (s.swarm_kind === 'resident' && typeof swarmRunnerLogoOnly === 'function')
     ? swarmRunnerLogoOnly(swarmResidentRunner(s))
     : '';
-  const displayLabel = (s.swarm_kind === 'resident' && s.swarm_agent && /^swarm-/i.test(s.label || ''))
-    ? `swarm-${s.swarm_agent}`
+  const displayLabel = (s.swarm_kind === 'resident' && /^swarm-/i.test(s.label || ''))
+    ? (s.swarm_agent || String(s.label || '').replace(/^swarm-/i, ''))
     : s.label;
   /* Ligne 1 : état + logo boutique éventuel + nom + compteur d'outils + switch ON/OFF.
      Ligne 2 : métadonnées (état si hors-ligne, port/programme, latence, badges)
