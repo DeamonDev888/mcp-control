@@ -1,3 +1,9 @@
+## [0.8.57] — 2026-12-13
+
+### Essaim Swarm — installation/MAJ des harnais depuis l'UI & logo Grokbot
+- **Installation & mise à jour des harnais (`src/ui/swarm.js`, `src/swarm/harnesses.rs`, `src/swarm/actions.rs`)** : quand un harnais (`claude`, `hermes`, `antigravity`, `opencode`, `grokbot`) est absent, le bouton d'action n'est plus grisé et propose **Installer** (avec confirmation, exécution de l'installeur officiel local ou SSH et journal en direct) ; pour **AutoClaw** desktop, le bouton propose **Télécharger** (`https://autoclaw.z.ai`). Ajout du bouton **Installer Grokbot** dans le bandeau Grokbot, mise à jour réelle `npm install -g grokbot@latest` et vérification de la dernière version sur le registre npm.
+- **Logo Grokbot (`src/ui/swarm.js`)** : remplacement de l'icône générique par le logo vectoriel **xAI Grok**.
+
 ## [0.8.56] — 2026-12-12
 
 ### Interface — palette de commandes (Ctrl+K)

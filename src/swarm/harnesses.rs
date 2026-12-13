@@ -1430,7 +1430,13 @@ fn find_grokbot_binary() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         let h = PathBuf::from(home);
         let candidates: Vec<PathBuf> = if cfg!(windows) {
-            let mut v = vec![h.join(".grokbot").join("bin").join("grokbot.exe")];
+            let mut v = vec![
+                h.join(".grokbot").join("bin").join("grokbot.exe"),
+                h.join(".cargo").join("bin").join("grokbot.exe"),
+            ];
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                v.push(PathBuf::from(local).join("Programs").join("grokbot").join("grokbot.exe"));
+            }
             let roaming = std::env::var_os("APPDATA")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join("AppData").join("Roaming"));
@@ -1440,6 +1446,7 @@ fn find_grokbot_binary() -> Option<PathBuf> {
         } else {
             vec![
                 h.join(".grokbot").join("bin").join("grokbot"),
+                h.join(".cargo").join("bin").join("grokbot"),
                 h.join(".local").join("bin").join("grokbot"),
                 h.join(".local").join("bin").join("grok"),
             ]
@@ -1614,10 +1621,11 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
                 .and_then(|d| d.get("version").and_then(Value::as_str).map(String::from));
             (v, None)
         }
-        "grokbot" => (
-            current_version.map(String::from),
-            Some("Mise \u{00e0} jour g\u{00e9}r\u{00e9}e via le CLI grokbot / npm".to_string()),
-        ),
+        "grokbot" => {
+            let v = fetch_https_json("https://registry.npmjs.org/grokbot/latest")
+                .and_then(|d| d.get("version").and_then(Value::as_str).map(String::from));
+            (v, None)
+        }
         _ => (None, None),
     };
     let avail = match (latest.as_deref(), current_version) {
@@ -1644,46 +1652,84 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
 }
 
 #[cfg(not(test))]
+fn install_command_for(harness: &str) -> Option<(PathBuf, Vec<String>)> {
+    let ps = |script: &str| {
+        (
+            PathBuf::from("powershell"),
+            vec![
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-Command".into(),
+                script.into(),
+            ],
+        )
+    };
+    let sh = |script: &str| (PathBuf::from("sh"), vec!["-c".into(), script.into()]);
+    let npm = |pkg: &str| {
+        (
+            PathBuf::from(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            vec!["install".into(), "-g".into(), pkg.into()],
+        )
+    };
+    match harness {
+        "claude" => Some(if cfg!(windows) {
+            ps("irm https://claude.ai/install.ps1 | iex")
+        } else {
+            sh("curl -fsSL https://claude.ai/install.sh | bash")
+        }),
+        "hermes" => Some(if cfg!(windows) {
+            ps("irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex")
+        } else {
+            sh("curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash")
+        }),
+        "antigravity" => Some(if cfg!(windows) {
+            ps("irm https://antigravity.google/cli/install.ps1 | iex")
+        } else {
+            sh("curl -fsSL https://antigravity.google/cli/install.sh | bash")
+        }),
+        "opencode" => Some(if cfg!(windows) {
+            npm("opencode-ai@latest")
+        } else {
+            sh("curl -fsSL https://opencode.ai/install | bash")
+        }),
+        "grokbot" => Some(npm("grokbot@latest")),
+        _ => None,
+    }
+}
+
+#[cfg(not(test))]
 pub fn run_harness_update(harness: &str) -> Result<Value, String> {
-    let (bin, args): (PathBuf, &[&str]) = match harness {
-        "claude" => (
-            find_claude_binary()
-                .ok_or_else(|| "CLI claude introuvable sur cette machine".to_string())?,
-            &["update"],
-        ),
-        "hermes" => (
-            find_hermes_binary()
-                .ok_or_else(|| "CLI hermes introuvable sur cette machine".to_string())?,
-            &["update", "--yes"],
-        ),
-        "antigravity" => {
-            let bin = find_agy_binary()
-                .ok_or_else(|| "CLI agy introuvable sur cette machine".to_string())?;
-            (bin, &["update"])
-        }
-        "autoclaw" => {
-            return Ok(json!({
-                "harness": "autoclaw",
-                "updated": false,
-                "output": if cfg!(any(windows, target_os = "macos")) {
-                    "AutoClaw se met \u{00e0} jour directement depuis sa fen\u{00ea}tre desktop (ouvrez un profil AutoClaw)."
-                } else {
-                    "Linux : AutoClaw n'a pas de mise \u{00e0} jour en ligne de commande. R\u{00e9}installez le paquet plus r\u{00e9}cent (site officiel Z.AI) puis relancez la sonde ; mcp-control ne t\u{00e9}l\u{00e9}charge pas cet installeur."
-                },
-            }));
-        }
-        "opencode" => (
-            find_opencode_binary()
-                .ok_or_else(|| "CLI opencode introuvable sur cette machine".to_string())?,
-            &["upgrade"],
-        ),
-        "grokbot" => {
-            return Ok(json!({
-                "harness": "grokbot",
-                "updated": false,
-                "output": "Mettez \u{00e0} jour grokbot via votre gestionnaire de paquets (npm / cargo) puis actualisez la sonde.",
-            }));
-        }
+    if harness == "autoclaw" {
+        return Ok(json!({
+            "harness": "autoclaw",
+            "updated": false,
+            "docs_url": "https://autoclaw.z.ai",
+            "output": if cfg!(any(windows, target_os = "macos")) {
+                "AutoClaw est une application desktop : t\u{00e9}l\u{00e9}chargez ou mettez \u{00e0} jour AutoClaw depuis https://autoclaw.z.ai puis actualisez la sonde."
+            } else {
+                "Linux : t\u{00e9}l\u{00e9}chargez le paquet AutoClaw officiel (https://autoclaw.z.ai) puis actualisez la sonde."
+            },
+        }));
+    }
+    let (bin, args): (PathBuf, Vec<String>) = match harness {
+        "claude" => match find_claude_binary() {
+            Some(b) => (b, vec!["update".into()]),
+            None => install_command_for("claude").unwrap(),
+        },
+        "hermes" => match find_hermes_binary() {
+            Some(b) => (b, vec!["update".into(), "--yes".into()]),
+            None => install_command_for("hermes").unwrap(),
+        },
+        "antigravity" => match find_agy_binary() {
+            Some(b) => (b, vec!["update".into()]),
+            None => install_command_for("antigravity").unwrap(),
+        },
+        "opencode" => match find_opencode_binary() {
+            Some(b) => (b, vec!["upgrade".into()]),
+            None => install_command_for("opencode").unwrap(),
+        },
+        "grokbot" => install_command_for("grokbot").unwrap(),
         other => return Err(format!("harnais inconnu : {other}")),
     };
     let mut cmd = std::process::Command::new(&bin);
@@ -1694,7 +1740,7 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
             .env("PYTHONIOENCODING", "utf-8");
     }
     let out = cmd
-        .args(args)
+        .args(&args)
         .output()
         .map_err(|e| format!("impossible de lancer {} : {e}", bin.display()))?;
     let combined = format!(

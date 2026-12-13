@@ -2125,11 +2125,12 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                         "grokbot": super::harnesses::probe_grokbot_meta(),
                     })
                 }
-                "update" => {
+                "install" | "update" => {
+                    let verb = if op == "install" { "installation" } else { "mise à jour" };
                     manage::add_log(
                         state,
                         "info",
-                        &format!("[swarm] mise à jour du harnais {harness}"),
+                        &format!("[swarm] {verb} du harnais {harness}"),
                     );
                     match super::harnesses::run_harness_update(&harness) {
                         Ok(data) => {

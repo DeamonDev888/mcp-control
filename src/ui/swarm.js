@@ -161,7 +161,7 @@ const SWARM_RUNNER_ICONS = {
   },
   grokbot: {
     vb: '0 0 24 24',
-    body: `<rect width="24" height="24" rx="5" fill="#111113"/><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" d="M16.5 7.5A6.5 6.5 0 1 0 18.5 12"/><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" d="M9.5 14.5 18 6"/>`,
+    body: `<rect width="24" height="24" rx="5" fill="#0B0B0D"/><path fill="#FFFFFF" transform="translate(2.4 2.4) scale(0.8)" d="M9.27 15.29l7.98-5.89c.39-.29.95-.12 1.07.35.98 3.92.25 8.28-2.73 11.27-2.99 2.99-7.17 3.7-11.22 2.71L8.63 21.75c3.06 2.09 6.84 1.24 8.78-1.58 1.54-2.26 1.79-5.05.78-7.43l-8.92 2.55zm-4.96 2.86L2.04 20.4c-.49.49-.35 1.32.28 1.59 1.66.71 3.47 1.06 5.29 1.01l-3.3-4.85zm16.95-15.4c.49-.49.35-1.32-.28-1.59-3.98-1.7-8.77-.92-12.01 2.32-3.24 3.24-4.02 8.03-2.32 12.01.21.49.84.64 1.23.28l13.38-13.02zm-12.5 9.1c-1.18-2.46-.71-5.48 1.3-7.49 1.88-1.88 4.65-2.42 7.05-1.45L8.76 11.85z"/>`,
   },
   gemini: {
     vb: '0 0 24 24',
@@ -6762,7 +6762,7 @@ function renderSwarmHarnessesTab(insts, agents) {
     </div>
     <div class="sw-toolbar">
       <button type="button" data-act="swarm-harness-check-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier MAJ</button>
-      <button type="button" class="${m.update_available ? 'primary' : 'sw-btn-quiet'}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${(busyCur || m.installed === false) ? 'disabled' : ''} title="${m.update_available ? 'Installer la derni\u00e8re version' : 'D\u00e9j\u00e0 \u00e0 jour : r\u00e9installe la version courante (confirmation demand\u00e9e)'}">${ic('download')} ${busyCur ? 'Mise \u00e0 jour\u2026' : (m.update_available ? 'Mettre \u00e0 jour' : 'R\u00e9installer')}</button>
+      <button type="button" class="${(m.installed === false || m.update_available) ? 'primary' : 'sw-btn-quiet'}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''} title="${m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger l\u2019installeur desktop AutoClaw' : 'T\u00e9l\u00e9charger et installer ' + esc(activeCard.title)) : (m.update_available ? 'Installer la derni\u00e8re version' : 'D\u00e9j\u00e0 \u00e0 jour : r\u00e9installe la version courante (confirmation demand\u00e9e)')}">${ic('download')} ${busyCur ? (m.installed === false ? 'Installation\u2026' : 'Mise \u00e0 jour\u2026') : (m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger' : 'Installer') : (m.update_available ? 'Mettre \u00e0 jour' : 'R\u00e9installer'))}</button>
       <button type="button" data-act="swarm-harness-refresh" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>Actualiser</button>
     </div>
   </div>`;
@@ -7027,6 +7027,7 @@ function renderSwarmHarnessesTab(insts, agents) {
           <span class="tag ${gbMeta.has_api_key ? 'sw-idle' : 'sw-off'}">${gbMeta.has_api_key ? 'XAI_API_KEY d\u00e9tect\u00e9e' : 'XAI_API_KEY absente'}</span>
         </div>
         <div class="sw-toolbar">
+          ${gbMeta.installed === false ? `<button type="button" class="primary" data-act="swarm-harness-update" data-harness="grokbot" ${busyCur ? 'disabled' : ''}>${ic('download')} ${busyCur ? 'Installation\u2026' : 'Installer Grokbot'}</button>` : ''}
           <button type="button" data-act="swarm-harness-refresh" data-harness="grokbot">${ic('refresh')} Actualiser</button>
           <button type="button" class="primary" data-act="swarm-harness-create" data-runner="grokbot">+ Nouvel agent Grokbot</button>
         </div>
@@ -7222,7 +7223,21 @@ async function swarmHarnessUpdate(harness) {
   if (!harness) return;
   const host = swarmHarnessHost || 'local';
   const meta = swarmHarnessMetaFor(harness, host) || {};
-  if (!meta.update_available && typeof askConfirm === 'function') {
+  const isInstall = meta.installed === false;
+  if (isInstall && harness === 'autoclaw') {
+    window.open('https://autoclaw.z.ai', '_blank', 'noopener,noreferrer');
+    toast('Page de t\u00e9l\u00e9chargement AutoClaw ouverte (https://autoclaw.z.ai)', 'info', 4000);
+    return;
+  }
+  if (isInstall && typeof askConfirm === 'function') {
+    const ok = await askConfirm({
+      title: 'Installer \u00ab ' + harness + ' \u00bb',
+      msg: 'T\u00e9l\u00e9charger et installer le harnais ' + harness + (host !== 'local' ? ' sur ' + host : ' sur cette machine') + ' ?',
+      detail: 'Ex\u00e9cute l\u2019installeur officiel du harnais puis actualise la sonde.',
+      okLabel: 'Installer',
+    });
+    if (!ok) return;
+  } else if (!isInstall && !meta.update_available && typeof askConfirm === 'function') {
     const ok = await askConfirm({
       title: 'R\u00e9installer \u00ab ' + harness + ' \u00bb',
       msg: harness + ' est d\u00e9j\u00e0 \u00e0 jour' + (host !== 'local' ? ' sur ' + host : '') + '. R\u00e9installer quand m\u00eame la version courante ?',
@@ -7234,14 +7249,14 @@ async function swarmHarnessUpdate(harness) {
   swarmHarnessBusy[harness] = true;
   renderSwarmView(false);
   try {
-    const payload = {action: 'swarm_harness_action', op: 'update', harness};
+    const payload = {action: 'swarm_harness_action', op: isInstall ? 'install' : 'update', harness};
     if (host !== 'local') payload.host = host;
     const j = await postAction(payload);
     if (j && j.ok) {
       swarmApplyHarnessPayload(j, host);
-      const out = (j.data && j.data.output) || 'Mise \u00e0 jour termin\u00e9e';
+      const out = (j.data && j.data.output) || (isInstall ? 'Installation termin\u00e9e' : 'Mise \u00e0 jour termin\u00e9e');
       swarmHarnessUpdateOut = {harness, text: out, ok: true};
-      toast(j.data && j.data.updated ? `${harness} mis \u00e0 jour` : out, 'ok', 3200);
+      toast(j.data && j.data.updated ? `${harness} ${isInstall ? 'install\u00e9' : 'mis \u00e0 jour'}` : out, 'ok', 3200);
     } else if (j && j.error) {
       swarmHarnessUpdateOut = {harness, text: String(j.error), ok: false};
     }
