@@ -1,3 +1,9 @@
+## [0.8.58] — 2026-12-13
+
+### Interface — barre supérieure épurée & bouton de mise à jour bleu
+- **Barre de titre (`src/ui.rs`, `src/ui/app.css`, `src/ui/app.js`)** : retrait du bouton « Rechercher… » de la barre d'actions (le raccourci `Ctrl+K` reste disponible).
+- **Bouton de mise à jour (`src/ui/app.css`)** : le bouton `#stUpdate` (`.sb-upd`) s'affiche désormais avec un fond bleu (`#2563eb` → `#1d4ed8`) et texte blanc lorsqu'une mise à jour est disponible.
+
 ## [0.8.57] — 2026-12-13
 
 ### Essaim Swarm — installation/MAJ des harnais depuis l'UI & logo Grokbot

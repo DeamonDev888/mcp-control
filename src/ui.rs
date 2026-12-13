@@ -35,8 +35,6 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           title="Oublier le code d'accès enregistré dans ce navigateur"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x='4.5' y='10.5' width='15' height='10' rx='2'/><path d='M8 10.5V7a4 4 0 0 1 8 0v3.5'/></svg></button>
   <span class="tb-spacer"></span>
   <div class="tb-actions" role="toolbar" aria-label="Actions principales">
-    <button type="button" id="tbPalette" class="tb-palette" data-act="cmd-palette" aria-label="Palette de commandes" aria-keyshortcuts="Control+K"
-      title="Palette de commandes : actions, serveurs et agents au clavier (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg><span class="tb-palette-txt">Rechercher&hellip;</span><kbd class="tb-palette-kbd">Ctrl K</kbd></button>
     <button type="button" id="stUpdate" class="sb-upd" hidden data-act="update-download"
       aria-label="Mettre &agrave; jour l'application"
       title="T&eacute;l&eacute;charge directement la mise &agrave; jour pour cette machine"></button>

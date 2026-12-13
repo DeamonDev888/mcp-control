@@ -7469,7 +7469,6 @@ const ACT = {
   'swarm-mcp-remove': el => swarmAgentMcpRemove(el.dataset.key),
   'swarm-clone-harness': el => swarmAgentCloneHarness(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'store': () => openStore(),
-  'cmd-palette': () => openCmdPalette(),
   'access-open': el => openAccessDlg(el.dataset.pending === '1'),
   'settings-open': () => openSettingsDlg(),
   'refresh-all': () => refreshAll(),

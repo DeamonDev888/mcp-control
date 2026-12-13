@@ -1126,10 +1126,10 @@ button.tile:active:not(:disabled){transform:translateY(0)}
 #stAuto.auto-on{color:var(--ok-ink);border-color:var(--ok-line);background:var(--ok-soft)}
 .sb-ver{font:0.6875rem/1 var(--mono);color:var(--t3);letter-spacing:.02em;flex-shrink:0}
 .sb-upd,.tb-actions > button.sb-upd{height:1.5rem;min-height:1.5rem;padding:0 0.75rem;font:600 0.6875rem/1 var(--sans);letter-spacing:.01em;gap:0.3125rem;flex-shrink:0;
-  color:var(--pri-ink);border:1px solid var(--pri-border);background:var(--pri-bg);
-  border-radius:var(--rpill);box-shadow:var(--pri-shadow)}
-.sb-upd:hover:not(:disabled),.tb-actions > button.sb-upd:hover:not(:disabled){background:var(--pri-bg-hover);border-color:var(--pri-border-hover);color:var(--pri-ink-hover);box-shadow:var(--pri-shadow-hover)}
-.sb-upd:active:not(:disabled),.tb-actions > button.sb-upd:active:not(:disabled){background:var(--pri-bg-active);border-color:var(--pri-border)}
+  color:#ffffff;border:1px solid #3b82f6;background:linear-gradient(180deg,#2563eb 0%,#1d4ed8 100%);
+  border-radius:var(--rpill);box-shadow:0 1px 4px rgba(37,99,235,.40),inset 0 1px 0 rgba(255,255,255,.22)}
+.sb-upd:hover:not(:disabled),.tb-actions > button.sb-upd:hover:not(:disabled){background:linear-gradient(180deg,#2e6df6 0%,#1f53dc 100%);border-color:#60a5fa;color:#ffffff;box-shadow:0 2px 10px rgba(37,99,235,.55),inset 0 1px 0 rgba(255,255,255,.28)}
+.sb-upd:active:not(:disabled),.tb-actions > button.sb-upd:active:not(:disabled){background:#1e40af;border-color:#3b82f6}
 .netwarn{color:var(--bad-ink);border-color:var(--bad-line);background:var(--bad-soft)}
 .netwarn:hover:not(:disabled){color:var(--bad-ink);border-color:var(--bad);background:var(--bad-soft)}
 .netwarn:not([hidden]){margin-left:auto}
@@ -1713,12 +1713,7 @@ body.upd-frozen{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.upd-freeze-spin{animation:none;border-top-color:var(--orange)}}
 
 /* --- Palette de commandes (Ctrl+K) --- */
-.tb-actions > button.tb-palette{gap:0.4375rem;min-width:11.5rem;justify-content:flex-start;color:var(--t3);background:var(--wash);border-color:var(--border-soft);font-weight:400}
-.tb-actions > button.tb-palette:hover:not(:disabled){color:var(--t2);border-color:var(--border-ctl);background:var(--hover)}
-.tb-palette .ic{width:0.875rem;height:0.875rem;flex-shrink:0}
-.tb-palette-txt{flex:1;text-align:left}
-.tb-palette-kbd,.cmdpal kbd{font:500 0.625rem/1 var(--mono);color:var(--t3);padding:0.1875rem 0.3125rem;border:1px solid var(--border-soft);border-bottom-width:2px;border-radius:4px;background:var(--elevated)}
-@media (max-width:1100px){.tb-actions > button.tb-palette{min-width:0}.tb-palette-txt,.tb-palette-kbd{display:none}}
+.cmdpal kbd{font:500 0.625rem/1 var(--mono);color:var(--t3);padding:0.1875rem 0.3125rem;border:1px solid var(--border-soft);border-bottom-width:2px;border-radius:4px;background:var(--elevated)}
 dialog.cmdpal{width:min(40rem,calc(100vw - 2rem));max-height:min(32rem,calc(100vh - 6rem));margin:12vh auto auto;overflow:hidden}
 dialog.cmdpal[open]{animation:cmdPalIn .12s var(--ease)}
 @keyframes cmdPalIn{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:none}}
