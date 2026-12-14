@@ -1,3 +1,9 @@
+## [0.8.61] — 2026-12-13
+
+### Explorateur Swarm — cartes Swarm Control & héritage Vue Essaim
+- **Onglet Swarm (`src/ui/app.js`, `src/ui/swarm.js`, `src/ui.rs`)** : les serveurs orchestrateurs Swarm Control (`swarm_kind === 'instance'`) sont déplacés de l'onglet « Serveurs » vers l'onglet « Swarm », en tête de leur machine respective (locale ou SSH distante), devant leurs agents résidents.
+- **Héritage Vue Essaim (`src/ui/app.js`, `src/ui/app.css`, `src/ui.rs`)** : suppression de la carte dédiée « Vue Essaim » (`#swarmNav` / `swarmHiveRow`) ; les cartes Swarm Control en héritent le style (`.srow-hive`), l'ouverture directe de la vue Essaim au clic gauche et les actions rapides Essaim au clic droit (tout en conservant « Ouvrir la fiche MCP complète »).
+
 ## [0.8.60] — 2026-12-13
 
 ### Boutique — nettoyage du catalogue GitHub
