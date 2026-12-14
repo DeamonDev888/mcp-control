@@ -1,3 +1,10 @@
+## [0.8.63] — 2026-12-14
+
+### Essaim Swarm — bouton « Précédent », compteur d'onglet sobre & correctif CI
+- **Navigation agents (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui/swarm.css`)** : ajout d'un bouton `← Précédent` avec pile d'historique (`swarmNavHistory` / `swarmAgentBack`) dans l'espace de gestion des agents et l'en-tête Swarm.
+- **Onglet Swarm (`src/ui/swarm.css`)** : remplacement du rond jaune (`--badge-count-bg`) sur l'onglet Swarm de l'explorateur par un compteur rectangulaire discret en monospace.
+- **Tests & CI (`src/gateway.rs`, `src/manage/tests.rs`, `src/ui/app.js`, `rustfmt`)** : mise à jour du nombre de serveurs boutique (98 → 95), retrait de l'action orpheline `swarm-open` de `ACT` et formatage `cargo fmt`.
+
 ## [0.8.62] — 2026-12-13
 
 ### Boutique — nettoyage du catalogue GitHub
