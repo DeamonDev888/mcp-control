@@ -1,3 +1,8 @@
+## [0.8.64] — 2026-12-14
+
+### Correctif build desktop
+- **Tauri (`desktop/tauri.conf.json`)** : suppression d'une virgule en double sur le champ `version` qui bloquait la compilation desktop de la `v0.8.63`.
+
 ## [0.8.63] — 2026-12-14
 
 ### Essaim Swarm — bouton « Précédent », compteur d'onglet sobre & correctif CI
