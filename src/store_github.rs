@@ -109,21 +109,6 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         version: "0.0.19",
     },
     StoreItem {
-        id: "gh-tradingview",
-        name: "TradingView MCP",
-        desc: "Données marché, screeners, indicateurs techniques et backtesting TradingView pour agents IA (atilaahmettaner/tradingview-mcp)",
-        cat: "Données",
-        kind: "python",
-        program: "uvx",
-        args: &[
-            "--from",
-            "git+https://github.com/atilaahmettaner/tradingview-mcp",
-            "tradingview-mcp",
-        ],
-        env_vars: &[],
-        version: "0.9.0",
-    },
-    StoreItem {
         id: "gh-freecad",
         name: "FreeCAD MCP",
         desc: "Contrôle FreeCAD (modélisation 3D paramétrique et analyse FEA) depuis Claude et agents MCP (neka-nat/freecad-mcp)",

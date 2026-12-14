@@ -84,10 +84,15 @@ fn store_github_logos_valides_et_complets() {
         serde_json::from_str(crate::logos::LOGOS_JSON)
             .expect("LOGOS_JSON doit être un objet JSON valide");
     assert!(
-        crate::store_github::STORE_GITHUB.len() >= 22,
-        "STORE_GITHUB doit contenir au moins 22 serveurs"
+        crate::store_github::STORE_GITHUB.len() >= 21,
+        "STORE_GITHUB doit contenir au moins 21 serveurs"
     );
-    for removed in ["gh-metatrader", "gh-financial-datasets", "gh-ai-trader"] {
+    for removed in [
+        "gh-metatrader",
+        "gh-financial-datasets",
+        "gh-ai-trader",
+        "gh-tradingview",
+    ] {
         assert!(
             find_store_item(removed).is_none(),
             "{removed} doit être retiré de la boutique"
