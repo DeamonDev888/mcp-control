@@ -84,17 +84,19 @@ fn store_github_logos_valides_et_complets() {
         serde_json::from_str(crate::logos::LOGOS_JSON)
             .expect("LOGOS_JSON doit être un objet JSON valide");
     assert!(
-        crate::store_github::STORE_GITHUB.len() >= 24,
-        "STORE_GITHUB doit contenir au moins 24 serveurs"
+        crate::store_github::STORE_GITHUB.len() >= 22,
+        "STORE_GITHUB doit contenir au moins 22 serveurs"
     );
-    assert!(
-        find_store_item("gh-metatrader").is_none(),
-        "gh-metatrader doit être retiré de la boutique"
-    );
-    assert!(
-        !logos.contains_key("gh-metatrader"),
-        "le logo gh-metatrader doit être retiré de LOGOS_JSON"
-    );
+    for removed in ["gh-metatrader", "gh-financial-datasets", "gh-ai-trader"] {
+        assert!(
+            find_store_item(removed).is_none(),
+            "{removed} doit être retiré de la boutique"
+        );
+        assert!(
+            !logos.contains_key(removed),
+            "le logo {removed} doit être retiré de LOGOS_JSON"
+        );
+    }
     for it in crate::store_github::STORE_GITHUB {
         let svg = logos
             .get(it.id)
