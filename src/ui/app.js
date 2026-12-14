@@ -863,6 +863,10 @@ function resolveStoreId(s) {
     if (match && match.id && match.id.startsWith('store-')) return match.id.slice(6);
   }
   if (s.swarm_kind === 'instance') return 'swarm-control';
+  const tvHint = ((s.server_name || '') + ' ' + (s.id || '') + ' ' + (s.label || '') + ' ' + ((s.start_cmd && s.start_cmd.program) || '')).toLowerCase();
+  if (tvHint.includes('tradingview-mcp') || tvHint.includes('mcp-tradingview') || /^tradingview(?:-|\b)/.test((s.id || '').toLowerCase())) {
+    return 'tradingview-mcp';
+  }
   return '';
 }
 function isStoreVersionNewer(latest, current) {
@@ -5642,6 +5646,7 @@ const PKG_LOGOS = [
   ['brave', 'brave'], ['n8n', 'n8n'], ['gitlab', 'gitlab'], ['sentry', 'sentry'],
   ['server-google-maps', 'googlemaps'], ['paddleocr', 'paddlepaddle'],
   ['chrome-devtools', 'googlechrome'], ['mcp-discord', 'discord'],
+  ['tradingview-mcp', 'tradingview-mcp'], ['mcp-tradingview', 'tradingview-mcp'],
 ];
 function storeLogoSvg(inner) {
   return `<span class="slogo-well${logoContrastCls(inner)}"><svg class="slogo" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg></span>`;

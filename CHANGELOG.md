@@ -1,3 +1,9 @@
+## [0.8.59] — 2026-12-13
+
+### Boutique MCP — TradingView MCP (Rust + Obscura) & logo TradingView partout
+- **Boutique MCP (`src/manage/store.rs`)** : ajout de **TradingView MCP (Rust + Obscura)** (`DeamonDev888/mcp-tradingview`, `v0.5.1`) en binaire natif GitHub Releases (Windows, macOS Universal, Linux) — 40 outils, analyses illimitées sans clé API TradingView, dessins directs par l'agent sur le graphique (PNG 1920×1080) et navigateur Obscura stealth optionnel.
+- **Logo TradingView partout (`src/logos.rs`, `src/ui/app.js`)** : ajout du logo officiel TradingView (`#2962FF`) dans la Boutique et détection automatique (`resolveStoreId` + `PKG_LOGOS`) pour afficher le logo TradingView sur les cartes serveur et la vue détail (installation Boutique comme instances locales/distantes).
+
 ## [0.8.58] — 2026-12-13
 
 ### Interface — barre supérieure épurée & bouton de mise à jour bleu

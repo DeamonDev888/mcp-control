@@ -491,7 +491,7 @@ pub const STORE: &[StoreItem] = &[
     StoreItem {
         id: "tradingview-mcp",
         name: "TradingView MCP (Rust + Obscura)",
-        desc: "Serveur MCP 100 % Rust pour TradingView : 40 outils (Scanner 1-POST, WebSocket OHLCV/Quotes, TA 5-TF, rendu PNG 1920x1080, Backtest, Pine Compiler, Watchlists, Alertes, PostgreSQL optionnel et navigateur Obscura stealth) — DeamonDev888/mcp-tradingview",
+        desc: "Serveur MCP 100 % Rust pour TradingView : 40 outils, analyses illimitées sans clé API TV, dessins directs par l'agent sur le graphique (PNG 1920x1080), Scanner 1-POST, WebSocket OHLCV/Quotes, TA 5-TF, Backtest, Pine Compiler, PostgreSQL optionnel et Obscura stealth (DeamonDev888/mcp-tradingview)",
         cat: "Données",
         kind: "rust",
         program: "tradingview-mcp",
@@ -502,7 +502,7 @@ pub const STORE: &[StoreItem] = &[
             "TV_DATABASE_URL",
             "OBSCURA_BIN",
         ],
-        version: "0.5.0",
+        version: "0.5.1",
     },
 ];
 

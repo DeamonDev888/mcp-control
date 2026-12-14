@@ -304,28 +304,28 @@ fn store_tradingview_mcp_release_os_et_versions() {
     assert_eq!(spec.default_port, 3145);
 
     let rel_json = json!({
-        "tag_name": "v0.5.0",
+        "tag_name": "v0.5.1",
         "assets": [
             {
-                "name": "tradingview-mcp-v0.5.0-x86_64-pc-windows-msvc.zip",
-                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-v0.5.0-x86_64-pc-windows-msvc.zip"
+                "name": "tradingview-mcp-v0.5.1-x86_64-pc-windows-msvc.zip",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.1/tradingview-mcp-v0.5.1-x86_64-pc-windows-msvc.zip"
             },
             {
                 "name": "tradingview-mcp-windows-x86_64.exe",
-                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-windows-x86_64.exe"
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.1/tradingview-mcp-windows-x86_64.exe"
             },
             {
                 "name": "tradingview-mcp-linux-x86_64",
-                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-linux-x86_64"
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.1/tradingview-mcp-linux-x86_64"
             },
             {
                 "name": "tradingview-mcp-macos-universal",
-                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-macos-universal"
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.1/tradingview-mcp-macos-universal"
             }
         ]
     });
     let (tag, assets) = parse_github_release_json(&rel_json).expect("release JSON valide");
-    assert_eq!(tag, "v0.5.0");
+    assert_eq!(tag, "v0.5.1");
     assert_eq!(
         select_release_asset(spec, "windows", "x86_64", &assets)
             .expect("asset Windows")
