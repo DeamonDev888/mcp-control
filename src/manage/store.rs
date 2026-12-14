@@ -488,6 +488,22 @@ pub const STORE: &[StoreItem] = &[
         env_vars: &[],
         version: "0.7.5",
     },
+    StoreItem {
+        id: "tradingview-mcp",
+        name: "TradingView MCP (Rust + Obscura)",
+        desc: "Serveur MCP 100 % Rust pour TradingView : 40 outils (Scanner 1-POST, WebSocket OHLCV/Quotes, TA 5-TF, rendu PNG 1920x1080, Backtest, Pine Compiler, Watchlists, Alertes, PostgreSQL optionnel et navigateur Obscura stealth) — DeamonDev888/mcp-tradingview",
+        cat: "Données",
+        kind: "rust",
+        program: "tradingview-mcp",
+        args: &["--port", "3145"],
+        env_vars: &[
+            "TV_SESSION_ID",
+            "TV_SESSION_ID_SIGN",
+            "TV_DATABASE_URL",
+            "OBSCURA_BIN",
+        ],
+        version: "0.5.0",
+    },
 ];
 
 /// Spécification d'un serveur MCP distribué en binaire natif via GitHub Releases.
@@ -500,14 +516,24 @@ pub struct GitHubReleaseSpec {
     pub mcp_path: &'static str,
 }
 
-pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[GitHubReleaseSpec {
-    id: "swarm-control",
-    repo: "DeamonDev888/swarm-control",
-    bin_name: "swarm-control",
-    default_port: 23080,
-    port_end: 23099,
-    mcp_path: "/mcp",
-}];
+pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
+    GitHubReleaseSpec {
+        id: "swarm-control",
+        repo: "DeamonDev888/swarm-control",
+        bin_name: "swarm-control",
+        default_port: 23080,
+        port_end: 23099,
+        mcp_path: "/mcp",
+    },
+    GitHubReleaseSpec {
+        id: "tradingview-mcp",
+        repo: "DeamonDev888/mcp-tradingview",
+        bin_name: "tradingview-mcp",
+        default_port: 3145,
+        port_end: 3164,
+        mcp_path: "/mcp",
+    },
+];
 
 pub(crate) fn find_github_release(sid: &str) -> Option<&'static GitHubReleaseSpec> {
     STORE_GITHUB_RELEASES.iter().find(|r| r.id == sid)

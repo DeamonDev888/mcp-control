@@ -4250,7 +4250,7 @@ mod tests {
             .chain(crate::store_glama::STORE_GLAMA.iter())
             .chain(crate::store_github::STORE_GITHUB.iter())
             .collect();
-        assert_eq!(items.len(), 97, "la boutique doit contenir 97 serveurs");
+        assert_eq!(items.len(), 98, "la boutique doit contenir 98 serveurs");
         {
             let mut servers = lockv(&state.servers);
             for it in &items {

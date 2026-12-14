@@ -292,10 +292,71 @@ fn store_swarm_control_release_os_et_versions() {
 }
 
 #[test]
+fn store_tradingview_mcp_release_os_et_versions() {
+    let tv = find_store_item("tradingview-mcp").expect("tradingview-mcp présent dans la boutique");
+    assert_eq!(tv.name, "TradingView MCP (Rust + Obscura)");
+    assert_eq!(tv.kind, "rust");
+    assert_eq!(tv.args, &["--port", "3145"]);
+    let spec =
+        find_github_release("tradingview-mcp").expect("spec GitHub Release pour tradingview-mcp");
+    assert_eq!(spec.repo, "DeamonDev888/mcp-tradingview");
+    assert_eq!(spec.bin_name, "tradingview-mcp");
+    assert_eq!(spec.default_port, 3145);
+
+    let rel_json = json!({
+        "tag_name": "v0.5.0",
+        "assets": [
+            {
+                "name": "tradingview-mcp-v0.5.0-x86_64-pc-windows-msvc.zip",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-v0.5.0-x86_64-pc-windows-msvc.zip"
+            },
+            {
+                "name": "tradingview-mcp-windows-x86_64.exe",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-windows-x86_64.exe"
+            },
+            {
+                "name": "tradingview-mcp-linux-x86_64",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-linux-x86_64"
+            },
+            {
+                "name": "tradingview-mcp-macos-universal",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-tradingview/releases/download/v0.5.0/tradingview-mcp-macos-universal"
+            }
+        ]
+    });
+    let (tag, assets) = parse_github_release_json(&rel_json).expect("release JSON valide");
+    assert_eq!(tag, "v0.5.0");
+    assert_eq!(
+        select_release_asset(spec, "windows", "x86_64", &assets)
+            .expect("asset Windows")
+            .name,
+        "tradingview-mcp-windows-x86_64.exe"
+    );
+    assert_eq!(
+        select_release_asset(spec, "linux", "x86_64", &assets)
+            .expect("asset Linux")
+            .name,
+        "tradingview-mcp-linux-x86_64"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "aarch64", &assets)
+            .expect("asset macOS arm64")
+            .name,
+        "tradingview-mcp-macos-universal"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "x86_64", &assets)
+            .expect("asset macOS x86_64")
+            .name,
+        "tradingview-mcp-macos-universal"
+    );
+}
+
+#[test]
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 97);
+    assert_eq!(arr.len(), 98);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -630,7 +691,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 97, "la boutique doit exposer 97 serveurs");
+    assert_eq!(items.len(), 98, "la boutique doit exposer 98 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);
