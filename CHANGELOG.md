@@ -1,3 +1,8 @@
+## [0.8.60] — 2026-12-13
+
+### Boutique — nettoyage du catalogue GitHub
+- **Catalogue GitHub (`src/store_github.rs`, `src/logos.rs`, `src/manage/tests.rs`)** : retrait de **Financial Datasets MCP** (`gh-financial-datasets`) et **AI Trader** (`gh-ai-trader`) ainsi que de leurs logos SVG associés.
+
 ## [0.8.59] — 2026-12-13
 
 ### Boutique MCP — TradingView MCP (Rust + Obscura) & logo TradingView partout
