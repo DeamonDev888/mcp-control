@@ -2126,7 +2126,11 @@ pub fn handle_swarm_action(state: &Arc<AppState>, action: &str, req: &Value) -> 
                     })
                 }
                 "install" | "update" => {
-                    let verb = if op == "install" { "installation" } else { "mise à jour" };
+                    let verb = if op == "install" {
+                        "installation"
+                    } else {
+                        "mise à jour"
+                    };
                     manage::add_log(
                         state,
                         "info",

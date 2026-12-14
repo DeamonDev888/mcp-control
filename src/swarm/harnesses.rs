@@ -1435,7 +1435,12 @@ fn find_grokbot_binary() -> Option<PathBuf> {
                 h.join(".cargo").join("bin").join("grokbot.exe"),
             ];
             if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-                v.push(PathBuf::from(local).join("Programs").join("grokbot").join("grokbot.exe"));
+                v.push(
+                    PathBuf::from(local)
+                        .join("Programs")
+                        .join("grokbot")
+                        .join("grokbot.exe"),
+                );
             }
             let roaming = std::env::var_os("APPDATA")
                 .map(PathBuf::from)

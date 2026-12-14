@@ -2388,7 +2388,8 @@ mod tests {
             "swarmHiveRow() (« Vue Essaim ») doit être supprimé de app.js"
         );
         assert!(
-            APP_JS.contains("function isSwarmInstance") && APP_JS.contains("function isSwarmServer"),
+            APP_JS.contains("function isSwarmInstance")
+                && APP_JS.contains("function isSwarmServer"),
             "app.js doit définir isSwarmInstance() et isSwarmServer()"
         );
 
@@ -2449,6 +2450,15 @@ mod tests {
                 "s.swarm_kind === 'resident' ? `<button type=\"button\" class=\"tab ${detailTab === 'swarm-cfg'"
             ),
             "renderDetail() doit conserver Conversation et Config agent réservés aux agents résidents"
+        );
+
+        let ws = fn_body(SWARM_JS, "renderSwarmAgentWorkspace");
+        assert!(
+            ws.contains(r#"data-act="swarm-agent-back""#)
+                && SWARM_JS.contains("async function swarmAgentBack()")
+                && APP_JS.contains("'swarm-agent-back'")
+                && SWARM_CSS.contains(".sw-back-btn"),
+            "la gestion des agents doit proposer un bouton Précédent (swarm-agent-back) avec historique"
         );
     }
 

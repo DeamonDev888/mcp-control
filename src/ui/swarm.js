@@ -39,6 +39,7 @@ let swarmCfgData = null;
 let swarmCfgDirty = false;
 let swarmInspectedAgent = null; // { instId, name, runner }
 let swarmAgentTab = 'general'; // 'general' | 'prompt' | 'skills' | 'mcp' | 'files'
+let swarmNavHistory = []; // pile de navigation pour le bouton « Précédent » dans la gestion des agents
 let swarmMcpSearch = '';
 let swarmMcpCustomOpen = false;
 let swarmMcpCustomType = 'http'; // 'http' | 'stdio'
@@ -764,8 +765,87 @@ async function swarmPollJobs() {
   }
 }
 
-function swarmSetTab(tab) {
-  swarmTab = (!tab || tab === 'overview') ? 'hive' : tab;
+function swarmCaptureNavState() {
+  if (activeView === 'swarm') {
+    if (swarmTab === 'agents' && swarmInspectedAgent) {
+      return {
+        kind: 'agent',
+        instId: swarmInspectedAgent.instId || '',
+        name: swarmInspectedAgent.name || '',
+        runner: swarmInspectedAgent.runner || '',
+        agentTab: swarmAgentTab || 'general',
+      };
+    }
+    return { kind: 'swarm-tab', tab: swarmTab || 'hive' };
+  }
+  if (typeof selectedId !== 'undefined' && selectedId && typeof byId === 'function') {
+    const s = byId(selectedId);
+    if (s && s.swarm_kind === 'resident') {
+      return {
+        kind: 'resident',
+        id: s.id,
+        label: s.swarm_agent || s.label || s.id,
+        detailTab: typeof detailTab !== 'undefined' ? detailTab : 'swarm-cfg',
+        agentTab: swarmAgentTab || 'general',
+      };
+    }
+  }
+  return null;
+}
+
+function swarmNavStateKey(st) {
+  if (!st) return '';
+  if (st.kind === 'agent') return `agent:${st.instId}:${st.name}:${st.agentTab}`;
+  if (st.kind === 'resident') return `res:${st.id}:${st.detailTab}:${st.agentTab}`;
+  return `tab:${st.tab}`;
+}
+
+function swarmPushNav(snap) {
+  const cur = snap || swarmCaptureNavState();
+  if (!cur) return;
+  const key = swarmNavStateKey(cur);
+  const last = swarmNavHistory.length ? swarmNavHistory[swarmNavHistory.length - 1] : null;
+  if (last && swarmNavStateKey(last) === key) return;
+  swarmNavHistory.push(cur);
+  if (swarmNavHistory.length > 30) swarmNavHistory.shift();
+}
+
+function swarmBackHintLabel() {
+  const curKey = swarmNavStateKey(swarmCaptureNavState());
+  let target = null;
+  for (let i = swarmNavHistory.length - 1; i >= 0; i--) {
+    if (swarmNavStateKey(swarmNavHistory[i]) !== curKey) {
+      target = swarmNavHistory[i];
+      break;
+    }
+  }
+  if (!target) {
+    return (activeView === 'swarm' && swarmInspectedAgent)
+      ? 'Revenir \u00e0 la liste des agents'
+      : 'Revenir \u00e0 la gestion des agents';
+  }
+  const tabNames = { hive: "Vue d'ensemble", agents: 'Agents', harnesses: 'Moteurs IA', console: 'Console', runs: 'T\u00e2ches' };
+  const agTabNames = { general: 'Moteur & Budget', prompt: 'Prompt', skills: 'Skills', mcp: 'Serveurs MCP', files: 'Fichiers bruts' };
+  if (target.kind === 'swarm-tab') {
+    return 'Revenir \u00e0 ' + (tabNames[target.tab] || target.tab);
+  }
+  if (target.kind === 'agent') {
+    const sub = agTabNames[target.agentTab] || '';
+    return 'Revenir \u00e0 ' + (target.name || 'agent') + (sub ? ' (' + sub + ')' : '');
+  }
+  if (target.kind === 'resident') {
+    const sub = agTabNames[target.agentTab] || '';
+    return 'Revenir \u00e0 ' + (target.label || target.id) + (sub ? ' (' + sub + ')' : '');
+  }
+  return 'Revenir \u00e0 l\u2019\u00e9tape pr\u00e9c\u00e9dente';
+}
+
+function swarmSetTab(tab, opts) {
+  const next = (!tab || tab === 'overview') ? 'hive' : tab;
+  if (!(opts && opts.fromHistory) && (next !== swarmTab || swarmInspectedAgent)) {
+    swarmPushNav();
+  }
+  swarmTab = next;
   renderSwarmView();
   if (swarmTab === 'console' && swarmConsoleTarget.startsWith('res:')) {
     swarmEnsureResidentHistory(swarmConsoleTarget.slice(4));
@@ -773,6 +853,7 @@ function swarmSetTab(tab) {
 }
 
 function swarmQuickCreate(instId) {
+  swarmPushNav();
   swarmInspectedAgent = null;
   if (instId) swarmNewInst = instId;
   swarmTab = 'agents';
@@ -1053,6 +1134,7 @@ function swarmViewSignature(insts, ress, anns, agents, jobs) {
   const feedsLen = Object.keys(swarmFeedsByTarget).sort().map(k => k + ':' + swarmFeedsByTarget[k].length).join(',');
   return JSON.stringify({
     swarmTab,
+    swarmNavLen: swarmNavHistory.length,
     swarmLive,
     swarmLoading: !swarmData && swarmLoading,
     swarmA2aFilter,
@@ -1354,6 +1436,7 @@ function renderSwarmView(skipIfSame) {
         </div>
       </div>
       <div class="sw-head-acts">
+        ${(swarmNavHistory.length > 0 && !(swarmTab === 'agents' && swarmInspectedAgent)) ? `<button type="button" class="sw-back-btn" data-act="swarm-agent-back" title="${esc(swarmBackHintLabel())}">&larr; Pr&eacute;c&eacute;dent</button>` : ''}
         <button type="button" class="sw-live-btn ${swarmLive ? 'is-on' : ''}" data-act="swarm-live-toggle" aria-pressed="${swarmLive ? 'true' : 'false'}" title="Rafra&icirc;chissement automatique toutes les 5 s"><span class="sw-live-dot" aria-hidden="true"></span><span>${swarmLive ? 'LIVE' : 'Live OFF'}</span></button>
         <button type="button" class="${showGuide ? 'sel' : ''}" data-act="swarm-guide-toggle" aria-pressed="${showGuide ? 'true' : 'false'}" title="Afficher ou masquer le guide de d&eacute;marrage en 3 &eacute;tapes">${ic('star')} Guide</button>
         <button type="button" data-act="swarm-refresh" title="Rafra&icirc;chir maintenant">${ic('refresh')} Actualiser</button>
@@ -4150,7 +4233,8 @@ function renderSwarmAgentWorkspace(opts) {
     <div class="sw-agent-hero">
       <div class="sw-agent-hero-top">
         <div class="sw-agent-hero-id">
-          ${o.inAgentsTab ? `<button type="button" data-act="swarm-inspect-close">&larr; Agents</button>` : ''}
+          <button type="button" class="sw-back-btn" data-act="swarm-agent-back" title="${esc(swarmBackHintLabel())}">&larr; Pr&eacute;c&eacute;dent</button>
+          ${o.inAgentsTab ? `<button type="button" data-act="swarm-inspect-close" title="Retourner directement &agrave; la liste des agents">Agents</button>` : ''}
           <div class="sw-agent-avatar">${swarmIconSvg('ic-hornet', agName, 'resident', agCls)}${(isResUp || isBusy) ? `<span class="sw-avatar-dot${isBusy ? ' is-busy' : ''}" aria-hidden="true"></span>` : ''}</div>
           <div class="sw-card-id">
             <div class="sw-toolbar">
@@ -4787,6 +4871,7 @@ function renderSwarmDetailCfg(s) {
 /* ===== Handlers d'actions Swarm (appelés via la table ACT de app.js) ===== */
 
 function swarmOpenConsole(target, agentName, instId) {
+  swarmPushNav();
   if (instId) swarmSelectedInst = instId;
   if (target) swarmConsoleTarget = target;
   if (activeView !== 'swarm') {
@@ -5529,9 +5614,12 @@ function swarmYamlQuote(raw) {
   return /^[A-Za-z0-9_.:/@-]+$/.test(s) ? s : JSON.stringify(s);
 }
 
-async function swarmInspectAgent(instId, name, runner) {
+async function swarmInspectAgent(instId, name, runner, opts) {
   if (!name) return;
   if (!(await swarmConfirmDiscardCfg())) return;
+  if (!(opts && opts.fromHistory)) {
+    swarmPushNav();
+  }
   const effInst = instId || swarmFindInstanceForAgent(name) || swarmSelectedInst;
   if (swarmCfgAgent.toLowerCase() !== name.toLowerCase() || (runner && swarmCfgRunner && swarmCfgRunner !== runner)) {
     swarmCfgData = null;
@@ -5555,6 +5643,7 @@ async function swarmInspectAgent(instId, name, runner) {
 
 async function swarmInspectClose() {
   if (!(await swarmConfirmDiscardCfg())) return;
+  swarmPushNav();
   swarmInspectedAgent = null;
   swarmPromptDirty = false;
   swarmSkillDirty = false;
@@ -5563,10 +5652,60 @@ async function swarmInspectClose() {
   renderSwarmView(false);
 }
 
-async function swarmSetAgentTab(tab) {
+async function swarmAgentBack() {
+  if (!(await swarmConfirmDiscardCfg())) return;
+  const curKey = swarmNavStateKey(swarmCaptureNavState());
+  let prev = null;
+  while (swarmNavHistory.length) {
+    const cand = swarmNavHistory.pop();
+    if (swarmNavStateKey(cand) !== curKey) {
+      prev = cand;
+      break;
+    }
+  }
+  swarmCfgDirty = false;
+  swarmPromptDirty = false;
+  swarmSkillDirty = false;
+  swarmMcpCustomOpen = false;
+  swarmSkillAddOpen = false;
+  if (!prev) {
+    if (activeView === 'swarm' && swarmInspectedAgent) {
+      swarmInspectedAgent = null;
+      renderSwarmView(false);
+    } else if (activeView === 'swarm') {
+      swarmSetTab(swarmTab === 'agents' ? 'hive' : 'agents', { fromHistory: true });
+    } else {
+      openSwarmView('agents');
+    }
+    return;
+  }
+  if (prev.kind === 'agent') {
+    swarmAgentTab = prev.agentTab || 'general';
+    await swarmInspectAgent(prev.instId, prev.name, prev.runner, { fromHistory: true });
+    return;
+  }
+  if (prev.kind === 'resident' && typeof select === 'function') {
+    swarmAgentTab = prev.agentTab || 'general';
+    select(prev.id, { fromHistory: true, detailTab: prev.detailTab });
+    return;
+  }
+  if (prev.kind === 'swarm-tab') {
+    swarmInspectedAgent = null;
+    if (activeView !== 'swarm') {
+      openSwarmView(prev.tab || 'agents');
+    } else {
+      swarmSetTab(prev.tab || 'agents', { fromHistory: true });
+    }
+  }
+}
+
+async function swarmSetAgentTab(tab, opts) {
   const next = tab || 'general';
   if (next === swarmAgentTab) return;
   if (!(await swarmConfirmDiscardCfg())) return;
+  if (!(opts && opts.fromHistory)) {
+    swarmPushNav();
+  }
   swarmCfgDirty = false;
   swarmPromptDirty = false;
   swarmSkillDirty = false;

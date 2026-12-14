@@ -3161,9 +3161,12 @@ function goHome() {
   render();
 }
 
-function select(id) {
+function select(id, opts) {
   if (!id) { goHome(); return; }
   const s = byId(id);
+  if (!(opts && opts.fromHistory) && s && s.swarm_kind === 'resident' && typeof swarmPushNav === 'function') {
+    swarmPushNav();
+  }
   if (s) {
     const wantTab = isSwarmServer(s) ? 'swarm' : 'mcp';
     if (explorerTab !== wantTab) {
@@ -3189,6 +3192,7 @@ function select(id) {
     selectedTools.clear();
     lastToolAnchor = null;
     detailTab = (s && s.swarm_kind === 'resident') ? 'swarm-cfg' : 'outils';
+    if (opts && opts.detailTab) detailTab = opts.detailTab;
   }
   renderServers();
   renderAnnouncements();
@@ -7371,7 +7375,6 @@ const ACT = {
   'scan-net': () => { closeDiscoverMenu(); doScanNet(); },
   'machines': () => { closeDiscoverMenu(); openMachineDlg(); },
   'expl-tab': el => setExplorerTab(el.dataset.tab),
-  'swarm-open': () => openSwarmView(),
   'swarm-install': el => swarmInstallOrchestrator(el),
   'swarm-refresh': () => swarmRefresh(true),
   'swarm-orch-update': el => swarmOrchUpdate(el),
@@ -7473,6 +7476,7 @@ const ACT = {
   'swarm-stream-close': () => swarmStreamClose(),
   'swarm-inspect-agent': el => swarmInspectAgent(el.dataset.inst, el.dataset.name, el.dataset.runner),
   'swarm-inspect-close': () => swarmInspectClose(),
+  'swarm-agent-back': () => swarmAgentBack(),
   'swarm-agent-tab': el => swarmSetAgentTab(el.dataset.tab),
   'swarm-preset-model': el => swarmPresetModel(el.dataset.model),
   'swarm-preset-tok': el => swarmPresetTok(el.dataset.target, el.dataset.val),

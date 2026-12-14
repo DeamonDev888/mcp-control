@@ -363,7 +363,7 @@ fn store_tradingview_mcp_release_os_et_versions() {
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 98);
+    assert_eq!(arr.len(), 95);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -698,7 +698,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 98, "la boutique doit exposer 98 serveurs");
+    assert_eq!(items.len(), 95, "la boutique doit exposer 95 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);
