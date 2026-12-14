@@ -249,7 +249,7 @@ function swarmEnsurePoll() {
   }, 5000);
 }
 
-function openSwarmView(subTab, focusTarget) {
+function openSwarmView(subTab, focusTarget, instId) {
   closeDiscoverMenu();
   ctxClose(false);
   selectedId = null;
@@ -257,6 +257,20 @@ function openSwarmView(subTab, focusTarget) {
   activeView = 'swarm';
   if (explorerTab !== 'swarm') selectedServers.clear();
   explorerTab = 'swarm';
+  if (instId) {
+    swarmSelectedInst = instId;
+    swarmInspectedAgent = null;
+    const srv = (typeof byId === 'function') ? byId(instId) : null;
+    if (srv && typeof hostOf === 'function') {
+      const m = hostOf(srv);
+      const hosts = swarmHarnessHosts((swarmData && swarmData.instances) || []);
+      swarmMachine = hosts.length > 1 ? m : 'all';
+      swarmFilterAllInsts = swarmMachine === 'all';
+    }
+  } else if (!swarmSelectedInst && state && Array.isArray(state.servers)) {
+    const firstInst = state.servers.find(s => s.swarm_kind === 'instance' || s.id === 'store-swarm-control');
+    if (firstInst) swarmSelectedInst = firstInst.id;
+  }
   if (subTab) swarmTab = subTab === 'overview' ? 'hive' : subTab;
   if (focusTarget) swarmConsoleTarget = focusTarget;
   updateSwarmTopbarActive();
@@ -288,7 +302,7 @@ function updateSwarmBadge() {
   const extraCompiled = (typeof swarmCompiledSidebarMap === 'function')
     ? Object.values(swarmCompiledSidebarMap()).reduce((n, arr) => n + arr.length, 0)
     : 0;
-  const tot = (st.residents || 0) + extraCompiled;
+  const tot = (st.instances || 0) + (st.residents || 0) + extraCompiled;
   if (tot > 0) {
     el.textContent = String(tot);
     el.hidden = false;
@@ -1232,6 +1246,7 @@ function swarmSetMachine(id) {
   }
   const up = onMachine.find(i => swarmEffectiveState(i) === 'UP') || onMachine[0];
   if (up) swarmNewInst = up.id;
+  if (typeof renderServers === 'function') renderServers();
   // Les moteurs IA suivent la même machine (charge les infos SSH si besoin, puis rend).
   swarmSetHarnessHost(next);
 }
@@ -7661,9 +7676,8 @@ function swarmHiveCtx(ev) {
   const srvs = (state && Array.isArray(state.servers)) ? state.servers : [];
   const ctrls = srvs.filter(s => s.swarm_kind === 'instance');
   const openTab = (tab) => {
-    if (activeView !== 'swarm' && typeof swarmOpen === 'function') {
-      swarmTab = tab;
-      swarmOpen();
+    if (activeView !== 'swarm') {
+      openSwarmView(tab);
     } else {
       swarmSetTab(tab);
     }
@@ -7681,7 +7695,7 @@ function swarmHiveCtx(ev) {
   add(ic('activity') + ' Vue d\u2019ensemble (Topologie & A2A)', () => openTab('hive'));
   add(ic('monitor') + ' Agents (configur\u00e9s & cr\u00e9ation)', () => openTab('agents'));
   add(ic('play') + ' + Cr\u00e9er un nouvel agent', () => {
-    if (activeView !== 'swarm' && typeof swarmOpen === 'function') swarmOpen();
+    if (activeView !== 'swarm') openSwarmView('agents');
     swarmQuickCreate('');
   }, nCtrl === 0);
   add(ic('lock') + ' Harnais & Comptes (Local / SSH)', () => openTab('harnesses'));
@@ -7711,7 +7725,7 @@ function swarmHiveCtx(ev) {
   add(ic('refresh') + ' Actualiser l\u2019essaim', () => swarmRefresh(false));
   add(ic('search') + ' Scanner les ports locaux (23080\u201323099)', () => act('scan'));
   add(ic('star') + ' Afficher / Masquer le Guide 3 \u00e9tapes', () => {
-    if (activeView !== 'swarm' && typeof swarmOpen === 'function') swarmOpen();
+    if (activeView !== 'swarm') openSwarmView('hive');
     swarmToggleGuide();
   });
   showMenu(ev, items);

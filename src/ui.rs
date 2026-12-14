@@ -125,7 +125,6 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     <button type="button" id="hiddenBar" hidden data-act="show-hidden"
       title="Les serveurs masqu&eacute;s ne le restent que pour cette session : ils reviennent &agrave; la r&eacute;ouverture de l'application (ou d'un rechargement de la page)"></button>
     <div id="expBulkBar" class="bulk-bar" hidden role="region" aria-label="Actions de groupe sur les serveurs s&eacute;lectionn&eacute;s"></div>
-    <div id="swarmNav" hidden></div>
     <div id="localSec">
       <div class="grphead" id="localHead"><button type="button" class="grp-toggle" data-act="group-toggle" data-key="local" aria-expanded="true" aria-controls="srvList" title="Serveurs MCP locaux &agrave; cette machine (loopback) — cliquer pour replier/d&eacute;plier"><span class="gchev" aria-hidden="true">&#9662;</span><span class="gname">Serveurs locaux</span><span class="gcount" id="localCount"></span></button></div>
       <div class="grpbody" id="srvList" role="list" aria-label="Serveurs locaux"></div>
@@ -2379,52 +2378,67 @@ mod tests {
     }
 
     #[test]
-    fn onglet_swarm_affiche_uniquement_agents_residents_et_garde_instances_dans_mcp() {
+    fn onglet_swarm_affiche_instances_et_residents_sans_vue_essaim() {
+        assert!(
+            !INDEX_HTML.contains(r#"id="swarmNav""#),
+            "la carte dédiée #swarmNav (« Vue Essaim ») doit être supprimée de INDEX_HTML"
+        );
+        assert!(
+            !APP_JS.contains("function swarmHiveRow"),
+            "swarmHiveRow() (« Vue Essaim ») doit être supprimé de app.js"
+        );
+        assert!(
+            APP_JS.contains("function isSwarmInstance") && APP_JS.contains("function isSwarmServer"),
+            "app.js doit définir isSwarmInstance() et isSwarmServer()"
+        );
+
         let vis = fn_body(APP_JS, "srvVisible");
         assert!(
-            vis.contains("explorerTab === 'swarm' && s.swarm_kind !== 'resident'"),
-            "srvVisible() doit n'afficher que les agents résidents dans l'onglet Swarm"
+            vis.contains("explorerTab === 'swarm' && !isSwarmServer(s)"),
+            "srvVisible() doit afficher les orchestrateurs Swarm Control et les agents résidents dans l'onglet Swarm"
         );
         assert!(
-            vis.contains("explorerTab !== 'swarm' && s.swarm_kind === 'resident'"),
-            "srvVisible() doit masquer les agents résidents de l'onglet Serveurs (MCP)"
-        );
-        assert!(
-            !vis.contains("explorerTab === 'swarm' && !s.swarm_kind"),
-            "srvVisible() ne doit pas inclure les orchestrateurs (swarm_kind === 'instance') dans l'onglet Swarm"
+            vis.contains("explorerTab !== 'swarm' && isSwarmServer(s)"),
+            "srvVisible() doit masquer les serveurs Swarm Control et les agents résidents de l'onglet Serveurs (MCP)"
         );
 
         let rs = fn_body(APP_JS, "renderServers");
         assert!(
-            rs.contains("localAll.filter(s => s.swarm_kind === 'resident')")
-                && rs.contains("localAll.filter(s => s.swarm_kind !== 'resident')")
-                && rs.contains(".some(s => s.swarm_kind === 'resident')")
-                && rs.contains(".some(s => s.swarm_kind !== 'resident')")
-                && rs.contains(".filter(s => s.swarm_kind === 'resident')")
-                && rs.contains(".filter(s => s.swarm_kind !== 'resident')"),
-            "renderServers() doit séparer strictement les compteurs locaux et distants entre agents résidents (Swarm) et autres serveurs (MCP)"
+            rs.contains("localAll.filter(isSwarmServer)")
+                && rs.contains("localAll.filter(s => !isSwarmServer(s))")
+                && rs.contains(".some(isSwarmServer)")
+                && rs.contains(".some(s => !isSwarmServer(s))")
+                && rs.contains(".filter(isSwarmServer)")
+                && rs.contains(".filter(s => !isSwarmServer(s))"),
+            "renderServers() doit séparer les compteurs locaux et distants entre Swarm (orchestrateurs + résidents) et MCP"
         );
         assert!(
-            !rs.contains("Boolean(s.swarm_kind)"),
-            "renderServers() ne doit pas utiliser Boolean(s.swarm_kind) qui exposerait Swarm Control et Overmind dans l'onglet Swarm"
+            !rs.contains("swarmHiveRow"),
+            "renderServers() ne doit plus injecter la carte Vue Essaim"
         );
 
         let ann = fn_body(APP_JS, "renderAnnouncements");
         assert!(
-            ann.contains("explorerTab === 'swarm' ? a.swarm_kind === 'resident' : a.swarm_kind !== 'resident'"),
-            "renderAnnouncements() doit n'afficher les annonces d'agents résidents que dans l'onglet Swarm"
+            ann.contains("explorerTab === 'swarm' ? Boolean(a.swarm_kind) : !a.swarm_kind"),
+            "renderAnnouncements() doit router toutes les annonces Swarm (instances et résidents) vers l'onglet Swarm"
         );
 
         let sel = fn_body(APP_JS, "select");
         assert!(
-            sel.contains("s.swarm_kind === 'resident' ? 'swarm' : 'mcp'"),
-            "select() doit synchroniser l'onglet de l'explorateur selon que le serveur est un agent résident ou non"
+            sel.contains("isSwarmServer(s) ? 'swarm' : 'mcp'"),
+            "select() doit synchroniser l'onglet de l'explorateur selon que le serveur appartient à Swarm ou MCP"
         );
 
-        let hive = fn_body(APP_JS, "swarmHiveRow");
+        let click = fn_body(APP_JS, "handleServerClick");
         assert!(
-            hive.contains("nCtrl") && hive.contains("nRes") && hive.contains("orchestrateur"),
-            "swarmHiveRow() (entrée « Vue Essaim ») doit résumer le nombre d'orchestrateurs et d'agents résidents"
+            click.contains("isSwarmInstance") && click.contains("openSwarmView("),
+            "handleServerClick() doit donner l'héritage de Vue Essaim aux cartes Swarm Control (clic -> openSwarmView)"
+        );
+
+        let row = fn_body(APP_JS, "srvRow");
+        assert!(
+            row.contains("srow-hive") && row.contains("isSwarmInstance(s)"),
+            "srvRow() doit appliquer le style .srow-hive et la sélection Vue Essaim aux cartes Swarm Control"
         );
 
         let det = fn_body(APP_JS, "renderDetail");
