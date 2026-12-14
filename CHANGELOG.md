@@ -1,3 +1,8 @@
+## [0.8.62] — 2026-12-13
+
+### Boutique — nettoyage du catalogue GitHub
+- **Catalogue GitHub (`src/store_github.rs`, `src/logos.rs`, `src/manage/tests.rs`)** : retrait de **TradingView MCP** Python (`gh-tradingview` v0.9.0, `atilaahmettaner/tradingview-mcp`) au profit de la version native Rust (`tradingview-mcp`).
+
 ## [0.8.61] — 2026-12-13
 
 ### Explorateur Swarm — cartes Swarm Control & héritage Vue Essaim
