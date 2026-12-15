@@ -45,6 +45,177 @@ fn tools_cache_clear_one(state: &Arc<AppState>, id: &str) {
     lockv(tools_cache_slot()).remove(&key);
 }
 
+/// Circuit-breaker / backoff progressif par hôte SSH (`ip -> (échecs, prochaine tentative)`).
+/// Évite de lancer N `ssh.exe` en échec toutes les quelques secondes quand une machine
+/// distante est éteinte ou injoignable (15 s → 30 s → 60 s).
+// TODO(russh): Avec le pool de sessions persistantes `russh`, cet état de backoff
+// pilotera directement la reconnexion automatique du `Handle` par hôte.
+fn ssh_backoff_slot(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>> {
+    static SLOT: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) fn ssh_host_in_backoff(ip: &str) -> bool {
+    lockv(ssh_backoff_slot())
+        .get(ip)
+        .is_some_and(|(_, until)| std::time::Instant::now() < *until)
+}
+
+pub(crate) fn ssh_host_record_ok(ip: &str) {
+    lockv(ssh_backoff_slot()).remove(ip);
+}
+
+pub(crate) fn ssh_host_record_fail(ip: &str) {
+    let mut g = lockv(ssh_backoff_slot());
+    let fails = g.get(ip).map_or(0, |(f, _)| *f).saturating_add(1);
+    let secs = 15u64
+        .saturating_mul(1u64 << fails.saturating_sub(1).min(2))
+        .min(60);
+    g.insert(
+        ip.to_string(),
+        (
+            fails,
+            std::time::Instant::now() + std::time::Duration::from_secs(secs),
+        ),
+    );
+}
+
+fn is_ssh_transport_error(err: Option<&str>) -> bool {
+    let Some(e) = err else { return false };
+    let low = e.to_ascii_lowercase();
+    low.starts_with("ssh ")
+        || low.contains("client ssh ")
+        || low.contains("délai d'exécution dépassé")
+        || low.contains("connection timed out")
+        || low.contains("no route to host")
+        || low.contains("connection refused")
+}
+
+/// Cache de sondes SSH légères pré-calculées en 1 seul appel SSH par hôte au
+/// début du cycle (`begin_ssh_poll_cycle`).
+fn ssh_batch_cache_slot(
+) -> &'static std::sync::Mutex<std::collections::HashMap<(usize, String), probe::McpProbe>> {
+    static SLOT: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(usize, String), probe::McpProbe>>,
+    > = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn take_ssh_batch_probe(state: &Arc<AppState>, id: &str) -> Option<probe::McpProbe> {
+    let key = (Arc::as_ptr(state) as usize, id.to_string());
+    lockv(ssh_batch_cache_slot()).remove(&key)
+}
+
+/// Regroupe tous les serveurs `via_ssh` déjà UP par hôte SSH et exécute **1 seule
+/// session SSH légère par machine** avant que le pool de workers ne traite les
+/// serveurs un par un.
+// TODO(russh): Quand `russh` sera intégré, ce regroupement restera utile mais
+// passera par le pool de sessions persistantes sans aucun spawn de `ssh.exe`.
+pub(crate) fn begin_ssh_poll_cycle(state: &Arc<AppState>) {
+    let state_ptr = Arc::as_ptr(state) as usize;
+    lockv(ssh_batch_cache_slot()).retain(|(ptr, _), _| *ptr != state_ptr);
+
+    let ssh_hosts = lockv(&state.settings).ssh_hosts.clone();
+    if ssh_hosts.is_empty() {
+        return;
+    }
+
+    let mut by_host: std::collections::HashMap<String, Vec<probe::SshBatchItem>> =
+        std::collections::HashMap::new();
+    {
+        let servers = lockv(&state.servers);
+        for s in servers.iter() {
+            if !s.enabled || !s.via_ssh || s.state != SState::Up || s.server_name.is_none() {
+                continue;
+            }
+            if !tools_cache_fresh(state, &s.id) {
+                continue;
+            }
+            if let Transport::Http {
+                host: Some(ref h),
+                port,
+                ref path,
+                tls,
+                ref headers,
+            } = s.transport
+            {
+                if ssh_host_in_backoff(h) {
+                    continue;
+                }
+                by_host
+                    .entry(h.clone())
+                    .or_default()
+                    .push(probe::SshBatchItem {
+                        id: s.id.clone(),
+                        port,
+                        path: path.clone(),
+                        tls,
+                        headers: headers.clone(),
+                        prev_protocol: s.protocol.clone(),
+                    });
+            }
+        }
+    }
+
+    if by_host.is_empty() {
+        return;
+    }
+
+    let mut jobs: Vec<(crate::types::SshHost, Vec<probe::SshBatchItem>)> = Vec::new();
+    for (ip, items) in by_host {
+        if let Some(sh) = ssh_hosts.iter().find(|x| x.ip == ip) {
+            jobs.push((sh.clone(), items));
+        }
+    }
+    if jobs.is_empty() {
+        return;
+    }
+
+    let results: Vec<(
+        String,
+        Result<std::collections::HashMap<String, probe::McpProbe>, String>,
+    )> = if jobs.len() == 1 {
+        let (sh, items) = &jobs[0];
+        let res = probe::ssh_probe_servers_batch_light(&probe::SshTarget::from_host(sh), items, 2);
+        vec![(sh.ip.clone(), res)]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = jobs
+                .iter()
+                .map(|(sh, items)| {
+                    scope.spawn(move || {
+                        let res = probe::ssh_probe_servers_batch_light(
+                            &probe::SshTarget::from_host(sh),
+                            items,
+                            2,
+                        );
+                        (sh.ip.clone(), res)
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        })
+    };
+
+    let mut cache = lockv(ssh_batch_cache_slot());
+    for (ip, res) in results {
+        match res {
+            Ok(map) => {
+                ssh_host_record_ok(&ip);
+                for (id, probe) in map {
+                    cache.insert((state_ptr, id), probe);
+                }
+            }
+            Err(_) => {
+                ssh_host_record_fail(&ip);
+            }
+        }
+    }
+}
+
 /// Sonde manuelle d'un serveur : force le rechargement complet (`tools/list`).
 pub fn poll_one(state: &Arc<AppState>, id: &str) {
     poll_one_inner(state, id, true);
@@ -135,21 +306,48 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                 None
             };
             let mut res = if via_ssh {
-                match (&host, &ssh_host_cfg) {
-                    (Some(_), Some(sh)) => probe::ssh_probe_server_target_opts(
-                        &probe::SshTarget::from_host(sh),
-                        port,
-                        &path,
-                        6,
-                        tls,
-                        &headers,
-                    ),
-                    (Some(_), None) => probe::McpProbe::fail(
-                        "machine SSH non enregistrée — réenregistre-la dans Machines".to_string(),
-                        true,
-                    ),
-                    (None, _) => {
-                        probe::McpProbe::fail("serveur via SSH sans hôte".to_string(), true)
+                let batch_hit = if can_reuse {
+                    take_ssh_batch_probe(state, id).filter(|p| {
+                        p.mcp_up
+                            && p.name == prev_name
+                            && p.version == prev_version
+                            && p.protocol == prev_proto
+                    })
+                } else {
+                    None
+                };
+                if let Some(p) = batch_hit {
+                    p
+                } else if !force_full && host.as_deref().is_some_and(ssh_host_in_backoff) {
+                    // Hôte SSH en backoff (injoignable récemment) : on saute le spawn
+                    // de `ssh.exe` sur les cycles de fond pour éviter tout lag.
+                    return;
+                } else {
+                    match (&host, &ssh_host_cfg) {
+                        (Some(h), Some(sh)) => {
+                            let p = probe::ssh_probe_server_target_opts(
+                                &probe::SshTarget::from_host(sh),
+                                port,
+                                &path,
+                                6,
+                                tls,
+                                &headers,
+                            );
+                            if p.mcp_up || p.port_open || p.locked {
+                                ssh_host_record_ok(h);
+                            } else if is_ssh_transport_error(p.error.as_deref()) {
+                                ssh_host_record_fail(h);
+                            }
+                            p
+                        }
+                        (Some(_), None) => probe::McpProbe::fail(
+                            "machine SSH non enregistrée — réenregistre-la dans Machines"
+                                .to_string(),
+                            true,
+                        ),
+                        (None, _) => {
+                            probe::McpProbe::fail("serveur via SSH sans hôte".to_string(), true)
+                        }
                     }
                 }
             } else {
@@ -2936,5 +3134,41 @@ mod tests {
             !lockv(&state.log).iter().any(|e| e.msg.contains("[notif]")),
             "un serveur SSH qui tombe ne doit jamais déclencher de notification"
         );
+    }
+
+    #[test]
+    fn ssh_host_backoff_progresse_et_se_reinitialise() {
+        let ip = "198.51.100.77";
+        ssh_host_record_ok(ip);
+        assert!(!ssh_host_in_backoff(ip));
+
+        ssh_host_record_fail(ip);
+        assert!(
+            ssh_host_in_backoff(ip),
+            "après 1 échec l'hôte doit être en backoff"
+        );
+        let f1 = lockv(ssh_backoff_slot()).get(ip).map(|(f, _)| *f);
+        assert_eq!(f1, Some(1));
+
+        ssh_host_record_fail(ip);
+        let f2 = lockv(ssh_backoff_slot()).get(ip).map(|(f, _)| *f);
+        assert_eq!(f2, Some(2));
+
+        ssh_host_record_ok(ip);
+        assert!(
+            !ssh_host_in_backoff(ip),
+            "un succès doit lever le backoff immédiatement"
+        );
+    }
+
+    #[test]
+    fn is_ssh_transport_error_distingue_erreurs_reseau() {
+        assert!(is_ssh_transport_error(Some(
+            "ssh user@192.168.40.9 : délai d'exécution dépassé (15 s)"
+        )));
+        assert!(is_ssh_transport_error(Some("client ssh introuvable")));
+        assert!(is_ssh_transport_error(Some("Connection timed out")));
+        assert!(!is_ssh_transport_error(Some("via ssh : initialize rejeté")));
+        assert!(!is_ssh_transport_error(None));
     }
 }

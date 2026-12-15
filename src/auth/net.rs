@@ -46,6 +46,10 @@ pub const LITEMCP_WWW_AUTH: &str = "Signature realm=\"litemcp\", tag=\"litemcp-a
 pub const LOCKED_SERVER_MSG: &str =
     "serveur LiteMCP verrouillé (401 Signature) — appairer avec l'action locale server_pair";
 
+/// Motif affiché quand un serveur MCP répond 401 Bearer (ex. LiteMCP avec vérificateur Bearer).
+pub const BEARER_LOCKED_MSG: &str =
+    "serveur MCP protégé par jeton Bearer (401) — configurer l'en-tête Authorization dans les réglages du serveur";
+
 /// Message affiché dans le journal et l'interface quand `ui_bind` hors loopback
 /// est refusé faute de feature Cargo `tls` (DA5 = a, lot M4 pt 1).
 pub const TLS_MISSING_BIND_MSG: &str =
@@ -68,6 +72,19 @@ pub fn is_litemcp_auth_challenge(www_auth: &str) -> bool {
     rest.eq_ignore_ascii_case("signature")
         && t.contains("realm=\"litemcp\"")
         && t.contains("tag=\"litemcp-auth-v1\"")
+}
+
+/// Reconnaît un défi `WWW-Authenticate: Bearer` (ex. `Bearer` ou `Bearer realm="..."`).
+#[must_use]
+pub fn is_bearer_auth_challenge(www_auth: &str) -> bool {
+    let t = www_auth.trim();
+    let Some(prefix) = t.get(..6) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case("bearer") {
+        return false;
+    }
+    t.len() == 6 || t.as_bytes()[6].is_ascii_whitespace()
 }
 
 /// Vérifie la forme canonique d'une empreinte de certificat TLS :

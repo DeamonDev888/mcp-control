@@ -344,6 +344,8 @@ pub fn poll_all(state: &Arc<AppState>) {
     // P-3 : invalide la table port → process du cycle précédent afin qu'au plus
     // un seul `netstat` + `tasklist` soit construit pour ce cycle.
     probe::begin_port_owner_cycle();
+    // Regroupe les sondes légères `via_ssh` (1 seul SSH par machine au lieu de N).
+    begin_ssh_poll_cycle(state);
     // Les annonces litemcp NE SONT PLUS importées ici (audit S4, point 2) :
     // `litemcp_announcements` les liste à la demande, sans adoption ni écriture
     // de config. Le cycle ne lit donc plus %TEMP% et ne peut plus créer de

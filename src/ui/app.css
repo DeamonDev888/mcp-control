@@ -774,6 +774,7 @@ body.dead .tile .n{color:var(--t4)}
   background:transparent;border:1px solid transparent;border-radius:var(--r2);box-shadow:none;font:inherit;color:var(--t2)}
 .crumb-link:hover:not(:disabled){color:var(--t1);background:var(--hover);border-color:var(--border-soft);box-shadow:none}
 .crumb-sep{color:var(--t4);user-select:none}
+.crumb-back{margin-left:0.5rem;height:1.5rem;min-height:1.5rem;padding:0 0.5rem;font:500 0.71875rem/1 var(--sans)}
 
 .d-head{display:flex;flex-direction:column;gap:0.875rem;margin-bottom:0.125rem;padding:1.25rem 1.375rem;
   border-radius:var(--r5);border:1px solid var(--border-soft);background:var(--bg-surface);box-shadow:var(--sh-card)}

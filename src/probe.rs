@@ -135,6 +135,45 @@ impl McpProbe {
             error: Some(crate::auth::net::LOCKED_SERVER_MSG.to_string()),
         }
     }
+
+    /// Résultat d'une sonde vers un serveur MCP protégé par jeton Bearer (`401`
+    /// + `WWW-Authenticate: Bearer` + corps JSON-RPC `-32600`).
+    pub fn locked_bearer(host: String, health: bool, latency_ms: u64) -> McpProbe {
+        let fw = if health {
+            crate::frameworks::detect(
+                None,
+                Some(crate::LITEMCP_PROTOCOL),
+                true,
+                false,
+                false,
+                Some("rust"),
+            )
+            .or_else(|| crate::frameworks::by_id("litemcp"))
+        } else {
+            None
+        };
+        McpProbe {
+            mcp_up: false,
+            port_open: true,
+            locked: true,
+            pid: None,
+            host: Some(host),
+            name: None,
+            version: None,
+            protocol: health.then(|| crate::LITEMCP_PROTOCOL.to_string()),
+            sse: false,
+            sse_endpoint: false,
+            ws: false,
+            lang: fw.map(|f| f.lang.to_string()),
+            framework: fw.map(|f| f.id.to_string()),
+            in_container: false,
+            container_name: None,
+            tools: vec![],
+            metadata_reused: false,
+            latency_ms,
+            error: Some(crate::auth::net::BEARER_LOCKED_MSG.to_string()),
+        }
+    }
 }
 
 /// Canal JSON-RPC 2.0 vivant vers un serveur MCP stdio déjà initialisé.
@@ -1884,10 +1923,11 @@ pub fn parse_docker_ps_ports(output: &str) -> std::collections::HashMap<u16, Str
         if line.is_empty() {
             continue;
         }
-        let Some((raw_name, raw_ports)) = line.split_once('|').or_else(|| line.split_once('\t'))
+        let Some((raw_name, raw_rest)) = line.split_once('|').or_else(|| line.split_once('\t'))
         else {
             continue;
         };
+        let raw_ports = raw_rest.split_once('|').map_or(raw_rest, |(p, _)| p);
         let name = raw_name.trim();
         if name.is_empty() || raw_ports.trim().is_empty() {
             continue;
@@ -1992,6 +2032,192 @@ pub fn parse_ssh_container_probe(
         return (true, None);
     }
     (false, None)
+}
+
+/// Extrait le langage inféré depuis l'image Docker d'un conteneur publiant `port`
+/// (format `docker ps --format '{{.Names}}|{{.Ports}}|{{.Image}}'`).
+pub fn parse_docker_ps_image_lang(output: &str, port: u16) -> Option<String> {
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.splitn(3, '|');
+        let Some(name) = parts.next() else { continue };
+        let Some(ports) = parts.next() else { continue };
+        let Some(image) = parts.next() else { continue };
+        let fake = format!("{}|{}", name.trim(), ports.trim());
+        if !parse_docker_ps_ports(&fake).contains_key(&port) {
+            continue;
+        }
+        let img = image.trim().to_ascii_lowercase();
+        let lang = if img.contains("python")
+            || img.contains("uvicorn")
+            || img.contains("fastapi")
+            || img.contains("fastmcp")
+        {
+            "python"
+        } else if img.contains("node") || img.contains("deno") || img.contains("bun") {
+            "node"
+        } else if img.contains("rust") || img.contains("litemcp") {
+            "rust"
+        } else if img.contains("golang") || img.starts_with("go:") || img.contains("/go:") {
+            "go"
+        } else if img.contains("openjdk")
+            || img.contains("temurin")
+            || img.contains("corretto")
+            || img.contains("java")
+        {
+            "java"
+        } else if img.contains("dotnet") || img.contains("aspnet") {
+            "dotnet"
+        } else if img.contains("ruby") {
+            "ruby"
+        } else if img.contains("php") {
+            "php"
+        } else {
+            continue;
+        };
+        return Some(lang.to_string());
+    }
+    None
+}
+
+/// Parse un bloc d'en-têtes HTTP brut (issu de `curl -D`) en `(status_code, RespHead, www_authenticate)`.
+/// En cas de blocs multiples (ex. `100 Continue` puis `200 OK`), conserve le dernier bloc HTTP.
+pub fn parse_http_head_and_status(raw_headers: &str) -> (u16, RespHead, String) {
+    let mut status_code: u16 = 0;
+    let mut head = RespHead::default();
+    let mut www_auth = String::new();
+    for line in raw_headers.lines() {
+        let l = line.trim_end_matches('\r');
+        let low = l.to_ascii_lowercase();
+        if low.starts_with("http/") {
+            status_code = l
+                .split_whitespace()
+                .nth(1)
+                .and_then(|c| c.parse::<u16>().ok())
+                .unwrap_or(0);
+            head = RespHead::default();
+            www_auth.clear();
+            continue;
+        }
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
+        let k_low = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        match k_low.as_str() {
+            "content-type" => head.content_type = val.to_ascii_lowercase(),
+            "server" => head.server = val.to_string(),
+            "x-powered-by" => head.powered_by = val.to_string(),
+            "mcp-session-id" => head.session_id = val.to_string(),
+            "www-authenticate" => www_auth = val.to_string(),
+            _ => {}
+        }
+    }
+    (status_code, head, www_auth)
+}
+
+/// Infère le langage depuis la sortie `/proc/<pid>/cmdline`, `/proc/<pid>/exe` et marqueurs ELF
+/// collectée lors d'une sonde SSH.
+pub fn detect_lang_from_proc_text(proc_out: &str) -> Option<String> {
+    for raw_line in proc_out.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "__MCC_ELF_RUST__" {
+            return Some("rust".to_string());
+        }
+        if line == "__MCC_ELF_GO__" {
+            return Some("go".to_string());
+        }
+        let toks: Vec<String> = line.split_whitespace().map(String::from).collect();
+        if let Some((prog, args)) = toks.split_first() {
+            if let Some(lang) = detect_lang_stdio(prog, args) {
+                return Some(lang);
+            }
+        }
+        let low = line.to_ascii_lowercase();
+        if low.contains("uvicorn")
+            || low.contains("gunicorn")
+            || low.contains("hypercorn")
+            || low.contains("fastmcp")
+            || low.contains("fastapi")
+            || low.contains("starlette")
+            || low.contains("/.venv/")
+            || low.contains("/venv/")
+            || low.contains("site-packages")
+        {
+            return Some("python".to_string());
+        }
+        if low.contains("node_modules") || low.contains("tsx") || low.contains("ts-node") {
+            return Some("node".to_string());
+        }
+        if low.contains(".jar") {
+            return Some("java".to_string());
+        }
+        if low.contains(".rb") {
+            return Some("ruby".to_string());
+        }
+        if low.contains(".php") {
+            return Some("php".to_string());
+        }
+        if low.contains("/.cargo/")
+            || low.contains("/target/release/")
+            || low.contains("/target/debug/")
+        {
+            return Some("rust".to_string());
+        }
+    }
+    None
+}
+
+/// Extrait `(pid, lang)` d'un serveur distant depuis `ss -tlnp`, `/proc/<pid>/*` et `docker ps`.
+pub fn parse_ssh_proc_lang_and_pid(
+    ss_out: &str,
+    proc_out: &str,
+    docker_out: &str,
+    port: u16,
+) -> (Option<u32>, Option<String>) {
+    let owners = parse_ss_port_owners(ss_out);
+    let list = owners.get(&port);
+    let pid = list.and_then(|v| v.iter().find_map(|(p, _)| *p));
+    let lang = list
+        .and_then(|v| {
+            v.iter().find_map(|(_, comm)| {
+                detect_lang_from_image(comm).or_else(|| {
+                    let c = comm.to_ascii_lowercase();
+                    if matches!(c.as_str(), "uvicorn" | "gunicorn" | "hypercorn" | "fastmcp") {
+                        Some("python".to_string())
+                    } else if matches!(c.as_str(), "tsx" | "ts-node") {
+                        Some("node".to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+        })
+        .or_else(|| detect_lang_from_proc_text(proc_out))
+        .or_else(|| parse_docker_ps_image_lang(docker_out, port));
+    (pid, lang)
+}
+
+/// Détecte si la réponse `curl -s -i` à `GET /sse` correspond à un endpoint SSE legacy.
+pub fn parse_ssh_sse_endpoint(sse_out: &str) -> bool {
+    let trimmed = sse_out.trim_start();
+    let low = trimmed.to_ascii_lowercase();
+    let status_ok = low.starts_with("http/1.1 2")
+        || low.starts_with("http/1.0 2")
+        || low.starts_with("http/2 2");
+    status_ok && (low.contains("event:") || low.contains("text/event-stream"))
+}
+
+/// Détecte si la réponse `curl -s -i` à une requête WebSocket upgrade renvoie `101 Switching Protocols`.
+pub fn parse_ssh_ws_upgrade(ws_out: &str) -> bool {
+    let low = ws_out.trim_start().to_ascii_lowercase();
+    low.starts_with("http/1.1 101") || low.starts_with("http/1.0 101")
 }
 
 fn resolve_container_cli(name: &str) -> Option<std::path::PathBuf> {
@@ -2906,6 +3132,31 @@ fn ps_quote(s: &str) -> Result<String, String> {
     Ok(format!("'{}'", s.replace('\'', "''")))
 }
 
+/// Vrai pour une adresse IPv4 privée/LAN ou loopback (`127.*`, `10.*`,
+/// `192.168.*`, `172.16–31.*`, `::1`, `localhost`) — permet d'appliquer un
+/// `ConnectTimeout` court (3 s max) au lieu d'attendre 8–15 s si la machine est
+/// éteinte.
+fn is_lan_or_loopback_host(host: &str) -> bool {
+    let h = host.trim();
+    if h.eq_ignore_ascii_case("localhost") || h == "::1" {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private() || ip.is_link_local();
+    }
+    false
+}
+
+// TODO(russh): Point d'intégration principal pour le pool de sessions SSH
+// persistantes (`russh::client::Handle` par `(host, port, user, identity_file)`).
+// Quand `russh` sera intégré :
+//   1. Créer un module `src/ssh_pool.rs` gérant un `HashMap<SshPoolKey, Arc<russh::client::Handle>>`
+//      avec reconnexion automatique + keepalive (`KeepaliveInterval = 15s`).
+//   2. `ssh_exec_stdin` (ci-dessous) ouvrira simplement un canal `handle.channel_open_session().await`
+//      + `channel.exec(true, remote_cmd).await` en quelques millisecondes, SANS spawner `ssh.exe`
+//      ni créer 3 threads OS par appel, et SANS saturer `MaxStartups` côté `sshd`.
+//   3. Garder `build_ssh_args` + `ssh.exe` en fallback uniquement si l'auth requiert un
+//      ProxyJump / agent SSH système non supporté par `russh`.
 pub(crate) fn build_ssh_args(
     target: &SshTarget<'_>,
     remote_cmd: &str,
@@ -2913,13 +3164,18 @@ pub(crate) fn build_ssh_args(
 ) -> Result<Vec<String>, String> {
     let host = ssh_safe(target.host).ok_or_else(|| "hôte invalide".to_string())?;
     let user = ssh_safe(target.user).ok_or_else(|| "utilisateur SSH invalide".to_string())?;
+    let eff_timeout = if is_lan_or_loopback_host(&host) {
+        connect_timeout.clamp(2, 3)
+    } else {
+        connect_timeout.clamp(2, 15)
+    };
     let mut args = vec![
         "-o".to_string(),
         "BatchMode=yes".to_string(),
         "-o".to_string(),
         "StrictHostKeyChecking=accept-new".to_string(),
         "-o".to_string(),
-        format!("ConnectTimeout={}", connect_timeout.clamp(2, 15)),
+        format!("ConnectTimeout={eff_timeout}"),
         "-o".to_string(),
         "ServerAliveInterval=5".to_string(),
         "-o".to_string(),
@@ -2989,6 +3245,11 @@ fn read_bounded_pipe<R: Read>(mut r: R, max_bytes: usize) -> Vec<u8> {
 
 /// Exécute une commande SSH en poussant `stdin_bytes` puis en fermant stdin (EOF),
 /// avec lecture bornée (4 Mio) et échéance globale.
+///
+/// Passe en priorité par le pool de sessions persistantes `russh` (`crate::ssh_pool`)
+/// pour éviter de spawner `ssh.exe` + 3 threads OS à chaque appel, et bascule
+/// automatiquement sur le client `ssh.exe` système si `PoolOutcome::Fallback` est
+/// retourné (ex. clé protégée par passphrase / `ssh-agent` / `ProxyJump`).
 fn ssh_exec_stdin(
     target: &SshTarget<'_>,
     remote_cmd: &str,
@@ -2998,6 +3259,30 @@ fn ssh_exec_stdin(
 ) -> Result<String, String> {
     const MAX_SSH_PIPE: usize = 4 * 1024 * 1024;
     let args = build_ssh_args(target, remote_cmd, connect_timeout)?;
+
+    let eff_connect = if is_lan_or_loopback_host(target.host) {
+        connect_timeout.clamp(2, 3)
+    } else {
+        connect_timeout.clamp(2, 15)
+    };
+    let pool_key = crate::ssh_pool::SshPoolKey::new(
+        target.host,
+        target.port,
+        target.user,
+        target.identity_file,
+    );
+    match crate::ssh_pool::try_exec(
+        pool_key,
+        remote_cmd,
+        stdin_bytes,
+        eff_connect,
+        io_timeout_secs,
+    ) {
+        crate::ssh_pool::PoolOutcome::Ok(out) => return Ok(out),
+        crate::ssh_pool::PoolOutcome::Err(e) => return Err(e),
+        crate::ssh_pool::PoolOutcome::Fallback => {}
+    }
+
     let mut cmd = system_command("ssh");
     cmd.args(&args)
         .stdin(Stdio::piped())
@@ -3201,7 +3486,7 @@ fn mcp_remote_curl_opts(
     let kflag = if tls { " -k" } else { "" };
     let extra = ssh_custom_header_flags(headers);
     format!(
-        "curl -s{kflag} -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
+        "curl -s{kflag} --connect-timeout 1 -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
          -H 'Content-Type: application/json' \
          -H 'Accept: application/json, text/event-stream' \
          -H 'MCP-Protocol-Version: 2024-11-05'{extra} \
@@ -3241,7 +3526,7 @@ fn mcp_remote_stateless_curl(
     let kflag = if tls { " -k" } else { "" };
     let extra = ssh_custom_header_flags(headers);
     format!(
-        "curl -s{kflag} -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
+        "curl -s{kflag} --connect-timeout 1 -m {t} -X POST \"{scheme}://127.0.0.1:{hostport}{path}\" \
          -H 'Content-Type: application/json' \
          -H 'Accept: application/json, text/event-stream' \
          -H 'MCP-Protocol-Version: {proto}' \
@@ -3347,12 +3632,24 @@ pub fn ssh_probe_mcp_batch_target(
             "echo \"{MCC_PORT_MARKER}${{p}}__{idx}__\"; {curl}; echo; "
         ));
     }
-    let remote = format!("for p in {list}; do {inner}done");
+    // Exécution parallèle bornée (8 jobs max) côté distant dans un répertoire
+    // temporaire par port pour éviter tout entrelacement stdout et diviser par ~8
+    // la latence de découverte quand de nombreux ports non-MCP sont ouverts.
+    // TODO(russh): Avec `russh`, on pourra aussi ouvrir des canaux `direct-tcpip`
+    // (port-forwarding en mémoire sans shell ni curl) ou réutiliser la session persistante.
+    let remote = format!(
+        "d=$(mktemp -d /tmp/.mcc_b.XXXXXX 2>/dev/null || {{ mkdir -p /tmp/.mcc_b_$$; echo /tmp/.mcc_b_$$; }}); \
+         n=0; for p in {list}; do \
+           ( {inner} ) > $d/$p & \
+           n=$((n+1)); if [ $n -ge 8 ]; then wait; n=0; fi; \
+         done; wait; cat $d/* 2>/dev/null; rm -rf $d"
+    );
     let out = ssh_exec_target(target, &remote, 8)?;
     let mut results: Vec<(u16, String, Value)> = Vec::new();
     // ports qui ont répondu du JSON sans être validés (ex. LiteMCP 2026-07-28 :
     // `-32020 unsupported protocol version` à un initialize 2024-11-05)
     let mut answered: Vec<u16> = Vec::new();
+    let mut locked_candidates: Vec<(u16, String)> = Vec::new();
     for (port, path, v) in parse_batch_output(&out, &safe_paths) {
         if results.iter().any(|(existing, _, _)| *existing == port) {
             continue;
@@ -3362,8 +3659,13 @@ pub fn ssh_probe_mcp_batch_target(
         // répond `{"result":{}}` n'est PAS un serveur MCP.
         if crate::validate::is_mcp(&v) {
             results.push((port, path, v));
-        } else if !answered.contains(&port) {
-            answered.push(port);
+        } else {
+            if is_locked_jsonrpc_error(&v) && !locked_candidates.iter().any(|(p, _)| *p == port) {
+                locked_candidates.push((port, path.clone()));
+            }
+            if !answered.contains(&port) {
+                answered.push(port);
+            }
         }
     }
     answered.retain(|p| !results.iter().any(|(existing, _, _)| existing == p));
@@ -3391,7 +3693,13 @@ pub fn ssh_probe_mcp_batch_target(
                 "echo \"{MCC_PORT_MARKER}${{p}}__{idx}__\"; {curl}; echo; "
             ));
         }
-        let remote = format!("for p in {list}; do {inner}done");
+        let remote = format!(
+            "d=$(mktemp -d /tmp/.mcc_b2.XXXXXX 2>/dev/null || {{ mkdir -p /tmp/.mcc_b2_$$; echo /tmp/.mcc_b2_$$; }}); \
+             n=0; for p in {list}; do \
+               ( {inner} ) > $d/$p & \
+               n=$((n+1)); if [ $n -ge 8 ]; then wait; n=0; fi; \
+             done; wait; cat $d/* 2>/dev/null; rm -rf $d"
+        );
         if let Ok(out) = ssh_exec_target(target, &remote, 8) {
             for (port, path, v) in parse_batch_output(&out, &safe_paths) {
                 if results.iter().any(|(existing, _, _)| *existing == port) {
@@ -3399,11 +3707,202 @@ pub fn ssh_probe_mcp_batch_target(
                 }
                 if let Some(init) = discover_as_initialize(&v) {
                     results.push((port, path, init));
+                } else if is_locked_jsonrpc_error(&v)
+                    && !locked_candidates.iter().any(|(p, _)| *p == port)
+                {
+                    locked_candidates.push((port, path));
                 }
             }
         }
     }
+    // Serveurs MCP verrouillés (401 Signature ou Bearer : JSON-RPC -32600 auth) :
+    // on les remonte quand même pour que l'utilisateur les voie avec le badge cadenas
+    // et puisse configurer l'appairage ou l'en-tête Authorization.
+    for (port, path) in locked_candidates {
+        if results.iter().any(|(existing, _, _)| *existing == port) {
+            continue;
+        }
+        results.push((
+            port,
+            path,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": crate::LITEMCP_PROTOCOL,
+                    "serverInfo": {},
+                    "capabilities": {},
+                    "_mcc_locked": true
+                }
+            }),
+        ));
+    }
     Ok(results)
+}
+
+/// Description d'un serveur `via_ssh` déjà UP à sonder en lot léger dans une
+/// seule session SSH (`ssh_probe_servers_batch_light`).
+pub struct SshBatchItem {
+    pub id: String,
+    pub port: u16,
+    pub path: String,
+    pub tls: bool,
+    pub headers: Vec<(String, String)>,
+    pub prev_protocol: Option<String>,
+}
+
+/// Sonde légère groupée pour tous les serveurs `via_ssh` déjà UP d'une même
+/// machine : **1 seule session SSH** au lieu de N `ssh.exe` (et aucun `docker ps`,
+/// `ss`, ni lecture de 8 Mio de `/proc/$p/exe`).
+///
+/// Retourne `Ok(map)` avec `id -> McpProbe` (`metadata_reused: true`) pour chaque
+/// serveur ayant répondu sainement. Un serveur absent de la map (ex. DOWN, 401 ou
+/// changement de protocole) retombera sur la sonde complète `ssh_probe_server_target_opts`.
+/// Retourne `Err(e)` uniquement si la connexion SSH vers l'hôte elle-même échoue
+/// (permet au poller d'activer le circuit-breaker / backoff par hôte).
+// TODO(russh): Avec le pool de sessions `russh`, cette fonction réutilisera la
+// session persistante (0 handshake) et pourra même envoyer les sondes HTTP sur
+// des canaux `direct-tcpip` sans invoquer de shell distant.
+pub fn ssh_probe_servers_batch_light(
+    target: &SshTarget<'_>,
+    items: &[SshBatchItem],
+    curl_timeout: u64,
+) -> Result<std::collections::HashMap<String, McpProbe>, String> {
+    let mut out_map = std::collections::HashMap::new();
+    if items.is_empty() {
+        return Ok(out_map);
+    }
+    let t0 = Instant::now();
+    let init = mcp_remote_payload("initialize", 1);
+    const MARKER: &str = "__MCC_LIGHT__";
+    let mut script = String::from(
+        "d=$(mktemp -d /tmp/.mcc_l.XXXXXX 2>/dev/null || { mkdir -p /tmp/.mcc_l_$$; echo /tmp/.mcc_l_$$; }); n=0; ",
+    );
+    for (idx, item) in items.iter().enumerate() {
+        let pstr = item.port.to_string();
+        let curl = if item.prev_protocol.as_deref() == Some(crate::LITEMCP_PROTOCOL) {
+            mcp_remote_stateless_curl(
+                &pstr,
+                &item.path,
+                "server/discover",
+                1,
+                curl_timeout,
+                item.tls,
+                &item.headers,
+            )
+        } else {
+            mcp_remote_curl_opts(
+                &pstr,
+                &item.path,
+                &init,
+                curl_timeout,
+                item.tls,
+                &item.headers,
+            )
+        };
+        script.push_str(&format!(
+            "( echo \"{MARKER}{idx}__\"; {curl}; echo ) > $d/{idx} & n=$((n+1)); if [ $n -ge 8 ]; then wait; n=0; fi; "
+        ));
+    }
+    script.push_str("wait; cat $d/* 2>/dev/null; rm -rf $d");
+
+    let raw = ssh_exec_target(target, &script, 4)?;
+    let latency = t0.elapsed().as_millis() as u64;
+
+    for seg in raw.split(MARKER).skip(1) {
+        let Some((idx_str, body)) = seg.split_once("__") else {
+            continue;
+        };
+        let Ok(idx) = idx_str.trim().parse::<usize>() else {
+            continue;
+        };
+        let Some(item) = items.get(idx) else {
+            continue;
+        };
+        let Some(v_raw) = extract_json(body.as_bytes()) else {
+            continue;
+        };
+        let v = if v_raw
+            .get("result")
+            .and_then(|r| r.get("serverInfo"))
+            .is_some()
+            || v_raw
+                .get("result")
+                .and_then(|r| r.get("protocolVersion"))
+                .is_some()
+        {
+            v_raw
+        } else if let Some(d) = discover_as_initialize(&v_raw) {
+            d
+        } else {
+            continue;
+        };
+        let Some(res) = v.get("result") else {
+            continue;
+        };
+        let si = res.get("serverInfo");
+        let name = si
+            .and_then(|s| s.get("name"))
+            .and_then(|x| x.as_str())
+            .map(String::from);
+        let version = si
+            .and_then(|s| s.get("version"))
+            .and_then(|x| x.as_str())
+            .map(String::from);
+        let protocol = res
+            .get("protocolVersion")
+            .and_then(|x| x.as_str())
+            .map(String::from);
+        out_map.insert(
+            item.id.clone(),
+            McpProbe {
+                mcp_up: true,
+                port_open: true,
+                locked: false,
+                pid: None,
+                host: Some(target.host.to_string()),
+                name,
+                version,
+                protocol,
+                sse: false,
+                sse_endpoint: false,
+                ws: false,
+                lang: None,
+                framework: None,
+                in_container: false,
+                container_name: None,
+                tools: Vec::new(),
+                metadata_reused: true,
+                latency_ms: latency,
+                error: None,
+            },
+        );
+    }
+    Ok(out_map)
+}
+
+/// Reconnaît une erreur JSON-RPC 2.0 de refus d'authentification (code `-32600`
+/// avec message `unauthorized` / `bearer` / `signature` / `token`), typique d'un
+/// serveur MCP/LiteMCP verrouillé.
+pub fn is_locked_jsonrpc_error(v: &Value) -> bool {
+    if v.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return false;
+    }
+    let Some(err) = v.get("error") else {
+        return false;
+    };
+    let code = err.get("code").and_then(Value::as_i64).unwrap_or(0);
+    let msg = err
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    code == -32600
+        && (msg.contains("unauthorized")
+            || msg.contains("bearer")
+            || msg.contains("token")
+            || msg.contains("signature")
+            || msg.contains("auth"))
 }
 
 /// Sonde par lot DEPUIS la machine distante : un seul exec ssh boucle sur les
@@ -3450,23 +3949,53 @@ pub fn ssh_probe_server_target_opts(
     // session sanitisée (uuid) puis rejouée. AUCUNE double-quote dans la
     // commande distante (l'échappement Windows ssh les mutilerait) : l'en-tête
     // est toujours ajouté — vide quand le serveur n'en émet pas (ignoré).
+    let sse_path = if path == "/sse" {
+        path.as_str()
+    } else {
+        "/sse"
+    };
     let build_remote = |init_curl: String, tools_curl: String| {
+        let sse_ws_tail = if tls {
+            String::new()
+        } else {
+            format!(
+                "; echo __MCC_SSE__; curl -s -i -m 1 -H 'Accept: text/event-stream' http://127.0.0.1:{port}{sse_path} 2>/dev/null | head -c 512; \
+                 echo; echo __MCC_WS__; curl -s -i -m 1 -H 'Upgrade: websocket' -H 'Connection: Upgrade' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' http://127.0.0.1:{port}{path} 2>/dev/null | head -n 1",
+                port = port,
+                sse_path = sse_path,
+                path = path,
+            )
+        };
         format!(
         "tmp=$(mktemp /tmp/.mcc_session.XXXXXX 2>/dev/null || echo /tmp/.mcc_session_$$); \
          {init_curl} -D $tmp; sid=$(grep -i mcp-session-id $tmp | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
-         rm -f $tmp; echo __MCC_SEP__; {tools_curl} -H 'Mcp-Session-Id:'$sid; echo; \
+         echo; echo __MCC_HDR__; cat $tmp 2>/dev/null; rm -f $tmp; \
+         echo __MCC_SEP__; {tools_curl} -H 'Mcp-Session-Id:'$sid; echo; \
          echo __MCC_DOCKER__; \
          if command -v docker >/dev/null 2>&1; then \
-           (command -v timeout >/dev/null 2>&1 && timeout 2 docker ps --format '{{{{.Names}}}}|{{{{.Ports}}}}' || docker ps --format '{{{{.Names}}}}|{{{{.Ports}}}}') 2>/dev/null; \
+           (command -v timeout >/dev/null 2>&1 && timeout 2 docker ps --format '{{{{.Names}}}}|{{{{.Ports}}}}|{{{{.Image}}}}' || docker ps --format '{{{{.Names}}}}|{{{{.Ports}}}}|{{{{.Image}}}}') 2>/dev/null; \
          elif command -v podman >/dev/null 2>&1; then \
-           (command -v timeout >/dev/null 2>&1 && timeout 2 podman ps --format '{{{{.Names}}}}|{{{{.Ports}}}}' || podman ps --format '{{{{.Names}}}}|{{{{.Ports}}}}') 2>/dev/null; \
+           (command -v timeout >/dev/null 2>&1 && timeout 2 podman ps --format '{{{{.Names}}}}|{{{{.Ports}}}}|{{{{.Image}}}}' || podman ps --format '{{{{.Names}}}}|{{{{.Ports}}}}|{{{{.Image}}}}') 2>/dev/null; \
          fi; \
          echo __MCC_SS__; \
-         ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)'; \
-         for p in $(ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | grep -o 'pid=[0-9]*' | cut -d= -f2); do cat /proc/$p/cgroup 2>/dev/null; done;          echo __MCC_HEALTH__; curl -sf{kflag} -m 2 {scheme}://127.0.0.1:{port}/health 2>/dev/null",
+         tmp_ss=$(mktemp /tmp/.mcc_ss.XXXXXX 2>/dev/null || echo /tmp/.mcc_ss_$$); \
+         ss -tlnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' > $tmp_ss; cat $tmp_ss; \
+         pids=$(grep -o 'pid=[0-9]*' $tmp_ss | cut -d= -f2 | sort -u); rm -f $tmp_ss; \
+         for p in $pids; do cat /proc/$p/cgroup 2>/dev/null; done; \
+         echo __MCC_PROC__; \
+         for p in $pids; do \
+           tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null; echo; \
+           readlink /proc/$p/exe 2>/dev/null; echo; \
+           if [ -r /proc/$p/exe ]; then \
+             head -c 4194304 /proc/$p/exe 2>/dev/null | grep -aFq 'rustc/' && echo __MCC_ELF_RUST__; \
+             head -c 4194304 /proc/$p/exe 2>/dev/null | grep -aFq 'go.buildid' && echo __MCC_ELF_GO__; \
+           fi; \
+         done; \
+         echo __MCC_HEALTH__; curl -sf{kflag} -m 2 {scheme}://127.0.0.1:{port}/health 2>/dev/null{sse_ws_tail}",
         port = port,
         kflag = if tls { " -k" } else { "" },
         scheme = if tls { "https" } else { "http" },
+        sse_ws_tail = sse_ws_tail,
     )
     };
     let remote = build_remote(
@@ -3517,19 +4046,51 @@ pub fn ssh_probe_server_target_opts(
         }
     }
     let latency = t0.elapsed().as_millis() as u64;
-    let (init_body, rest) = out.split_once("__MCC_SEP__").unwrap_or((out.as_str(), ""));
+    let (init_and_hdr, rest) = out.split_once("__MCC_SEP__").unwrap_or((out.as_str(), ""));
+    let (init_body, hdr_raw) = init_and_hdr
+        .split_once("__MCC_HDR__")
+        .unwrap_or((init_and_hdr, ""));
+    let (status_code, head, www_auth) = parse_http_head_and_status(hdr_raw);
     let (tools_body, container_rest) = rest.split_once("__MCC_DOCKER__").unwrap_or((rest, ""));
     let (docker_out, ss_rest) = container_rest
         .split_once("__MCC_SS__")
         .unwrap_or((container_rest, ""));
-    let (ss_out, health_out) = ss_rest
+    let (ss_out, proc_rest) = ss_rest.split_once("__MCC_PROC__").unwrap_or((ss_rest, ""));
+    let (proc_out, health_rest) = proc_rest
         .split_once("__MCC_HEALTH__")
-        .unwrap_or((ss_rest, ""));
+        .unwrap_or((proc_rest, ""));
+    let (health_out, sse_rest) = health_rest
+        .split_once("__MCC_SSE__")
+        .unwrap_or((health_rest, ""));
+    let (sse_out, ws_out) = sse_rest.split_once("__MCC_WS__").unwrap_or((sse_rest, ""));
     // `/health` « ok » (2xx, curl -f) : 2e signal de la signature LiteMCP,
     // comme la sonde locale — sans lui un serveur LiteMCP distant n'avait ni
     // badge framework ni langage.
     let health = health_ok_body(health_out);
-    let remote_open = !init_body.trim().is_empty();
+    let (in_container, container_name) = parse_ssh_container_probe(docker_out, ss_out, port);
+    let (pid, proc_lang) = parse_ssh_proc_lang_and_pid(ss_out, proc_out, docker_out, port);
+    // Serveur LiteMCP verrouillé (401 + WWW-Authenticate Signature ou Bearer) : même rendu que la sonde locale.
+    if status_code == 401 && crate::auth::net::is_litemcp_auth_challenge(&www_auth) {
+        let mut probe = McpProbe::locked_litemcp(target.host.to_string(), health, latency);
+        probe.in_container = in_container;
+        probe.container_name = container_name;
+        probe.pid = pid;
+        return probe;
+    }
+    if status_code == 401
+        && crate::auth::net::is_bearer_auth_challenge(&www_auth)
+        && (health || v.as_ref().is_some_and(is_locked_jsonrpc_error))
+    {
+        let mut probe = McpProbe::locked_bearer(target.host.to_string(), health, latency);
+        probe.in_container = in_container;
+        probe.container_name = container_name;
+        probe.pid = pid;
+        if probe.lang.is_none() {
+            probe.lang = proc_lang;
+        }
+        return probe;
+    }
+    let remote_open = !init_body.trim().is_empty() || status_code > 0;
     let Some(v) = v else {
         return McpProbe::fail(
             "via ssh : pas de réponse initialize".to_string(),
@@ -3552,13 +4113,16 @@ pub fn ssh_probe_server_target_opts(
         .get("protocolVersion")
         .and_then(|x| x.as_str())
         .map(String::from);
-    let lang_hint = detect_lang_http(&RespHead::default(), name.as_deref());
+    let sse = head.sse();
+    let sse_endpoint = !tls && parse_ssh_sse_endpoint(sse_out);
+    let ws = !tls && parse_ssh_ws_upgrade(ws_out);
+    let lang_hint = detect_lang_http(&head, name.as_deref()).or(proc_lang);
     let fw = crate::frameworks::detect(
         name.as_deref(),
         protocol.as_deref(),
         health,
-        false,
-        false,
+        sse,
+        sse_endpoint,
         lang_hint.as_deref(),
     );
     let framework = fw.map(|f| f.id.to_string());
@@ -3575,19 +4139,18 @@ pub fn ssh_probe_server_target_opts(
             }
         }
     }
-    let (in_container, container_name) = parse_ssh_container_probe(docker_out, ss_out, port);
     McpProbe {
         mcp_up: true,
         port_open: true,
         locked: false,
-        pid: None,
+        pid,
         host: Some(target.host.to_string()),
         name,
         version,
         protocol,
-        sse: false,
-        sse_endpoint: false,
-        ws: false,
+        sse,
+        sse_endpoint,
+        ws,
         lang,
         framework,
         in_container,
@@ -5752,22 +6315,30 @@ fn http_request_with_tls(
         if status_code == 401 && crate::auth::net::is_litemcp_auth_challenge(&www_auth) {
             return Err(format!("{}: {}", host, crate::auth::net::LOCKED_SERVER_MSG));
         }
-        let body_msg = (sep > 0 && sep + 4 <= data.len())
+        let parsed_err_body = (sep > 0 && sep + 4 <= data.len())
             .then(|| serde_json::from_slice::<Value>(&data[sep + 4..]).ok())
-            .flatten()
-            .and_then(|v| {
-                v.pointer("/error/message")
-                    .or_else(|| v.get("message"))
-                    .and_then(Value::as_str)
-                    .map(|s| {
-                        s.trim()
-                            .chars()
-                            .map(|c| if c.is_control() { ' ' } else { c })
-                            .take(160)
-                            .collect::<String>()
-                    })
-                    .filter(|s| !s.is_empty())
-            });
+            .flatten();
+        if status_code == 401
+            && crate::auth::net::is_bearer_auth_challenge(&www_auth)
+            && parsed_err_body
+                .as_ref()
+                .is_some_and(is_locked_jsonrpc_error)
+        {
+            return Err(format!("{}: {}", host, crate::auth::net::BEARER_LOCKED_MSG));
+        }
+        let body_msg = parsed_err_body.and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("message"))
+                .and_then(Value::as_str)
+                .map(|s| {
+                    s.trim()
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .take(160)
+                        .collect::<String>()
+                })
+                .filter(|s| !s.is_empty())
+        });
         return match body_msg {
             Some(msg) => Err(format!(
                 "{}: réponse HTTP non-2xx ({} — {})",
@@ -6068,7 +6639,9 @@ pub fn probe_http_with_opts(
                     break 'probe;
                 }
                 Err(e) => {
-                    if e.contains(crate::auth::net::LOCKED_SERVER_MSG) {
+                    if e.contains(crate::auth::net::LOCKED_SERVER_MSG)
+                        || e.contains(crate::auth::net::BEARER_LOCKED_MSG)
+                    {
                         err_hote = Some(e);
                         muet = true;
                         break 'probe;
@@ -6168,6 +6741,21 @@ pub fn probe_http_with_opts(
                 let (in_container, container_name) = port_owner_container(port);
                 probe.in_container = in_container;
                 probe.container_name = container_name;
+                return probe;
+            }
+            if motif.contains(crate::auth::net::BEARER_LOCKED_MSG) {
+                let health = health_ok_host(open_host, port, timeout_ms.clamp(400, 1200));
+                let mut probe = McpProbe::locked_bearer(
+                    open_host.to_string(),
+                    health,
+                    t0.elapsed().as_millis() as u64,
+                );
+                let (in_container, container_name) = port_owner_container(port);
+                probe.in_container = in_container;
+                probe.container_name = container_name;
+                if probe.lang.is_none() {
+                    probe.lang = port_owner_lang(port);
+                }
                 return probe;
             }
             return McpProbe::fail(motif, true);
@@ -7226,7 +7814,8 @@ pub fn probe_http_host_with_opts(
                 break;
             }
             Err(e) => {
-                let is_locked = e.contains(crate::auth::net::LOCKED_SERVER_MSG);
+                let is_locked = e.contains(crate::auth::net::LOCKED_SERVER_MSG)
+                    || e.contains(crate::auth::net::BEARER_LOCKED_MSG);
                 let muet_forme = zero_octets(&e, host);
                 err_hote = Some(e);
                 if is_locked || muet_forme {
@@ -7292,6 +7881,23 @@ pub fn probe_http_host_with_opts(
                     let (in_container, container_name) = port_owner_container(port);
                     probe.in_container = in_container;
                     probe.container_name = container_name;
+                }
+                return probe;
+            }
+            if motif.contains(crate::auth::net::BEARER_LOCKED_MSG) {
+                let health = health_ok_host(host, port, timeout_ms.clamp(400, 1200));
+                let mut probe = McpProbe::locked_bearer(
+                    host.to_string(),
+                    health,
+                    t0.elapsed().as_millis() as u64,
+                );
+                if crate::is_loopback_bind(host) {
+                    let (in_container, container_name) = port_owner_container(port);
+                    probe.in_container = in_container;
+                    probe.container_name = container_name;
+                    if probe.lang.is_none() {
+                        probe.lang = port_owner_lang(port);
+                    }
                 }
                 return probe;
             }
@@ -9353,6 +9959,95 @@ mcp-range|0.0.0.0:9000-9002->9000-9002/tcp, 0.0.0.0:5353->5353/udp\n";
         assert_eq!(parse_ssh_container_probe("", ss_host, 3100), (false, None));
     }
 
+    #[test]
+    fn parse_http_head_and_status_extrait_headers_sse_et_401() {
+        let raw = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nServer: uvicorn\r\nContent-Type: text/event-stream; charset=utf-8\r\nMcp-Session-Id: sess-42\r\n\r\n";
+        let (code, head, www_auth) = parse_http_head_and_status(raw);
+        assert_eq!(code, 200);
+        assert_eq!(head.server, "uvicorn");
+        assert!(head.sse());
+        assert_eq!(head.session_id, "sess-42");
+        assert!(www_auth.is_empty());
+        assert_eq!(detect_lang_http(&head, None).as_deref(), Some("python"));
+
+        let locked =
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Signature realm=\"litemcp\"\r\n\r\n";
+        let (code401, _, auth) = parse_http_head_and_status(locked);
+        assert_eq!(code401, 401);
+        assert!(auth.contains("Signature"));
+    }
+
+    #[test]
+    fn parse_ssh_proc_lang_and_pid_toutes_sources() {
+        let ss_py = "LISTEN 0 128 127.0.0.1:3129 0.0.0.0:* users:((\"python3\",pid=4242,fd=7))\n";
+        assert_eq!(
+            parse_ssh_proc_lang_and_pid(ss_py, "", "", 3129),
+            (Some(4242), Some("python".to_string()))
+        );
+
+        let ss_custom =
+            "LISTEN 0 128 127.0.0.1:23080 0.0.0.0:* users:((\"arena\",pid=1001,fd=9))\n";
+        assert_eq!(
+            parse_ssh_proc_lang_and_pid(
+                ss_custom,
+                "/usr/local/bin/arena\n__MCC_ELF_RUST__\n",
+                "",
+                23080
+            ),
+            (Some(1001), Some("rust".to_string()))
+        );
+
+        assert_eq!(
+            parse_ssh_proc_lang_and_pid("", "/opt/app/.venv/bin/uvicorn app:mcp\n", "", 8000),
+            (None, Some("python".to_string()))
+        );
+
+        let docker_3col = "mcp-py|0.0.0.0:8080->8080/tcp|python:3.12-slim\n";
+        assert_eq!(
+            parse_ssh_container_probe(docker_3col, "", 8080),
+            (true, Some("mcp-py".to_string()))
+        );
+        assert_eq!(
+            parse_ssh_proc_lang_and_pid("", "", docker_3col, 8080),
+            (None, Some("python".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_ssh_sse_et_ws_detection() {
+        assert!(parse_ssh_sse_endpoint(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: endpoint\n"
+        ));
+        assert!(!parse_ssh_sse_endpoint("HTTP/1.1 404 Not Found\r\n\r\n"));
+        assert!(parse_ssh_ws_upgrade("HTTP/1.1 101 Switching Protocols\r\n"));
+        assert!(!parse_ssh_ws_upgrade("HTTP/1.1 400 Bad Request\r\n"));
+    }
+
+    #[test]
+    fn bearer_locked_challenge_et_jsonrpc_error() {
+        assert!(crate::auth::net::is_bearer_auth_challenge("Bearer"));
+        assert!(crate::auth::net::is_bearer_auth_challenge(
+            "bearer realm=\"mcp\""
+        ));
+        assert!(!crate::auth::net::is_bearer_auth_challenge(
+            "Basic realm=\"x\""
+        ));
+        assert!(!crate::auth::net::is_bearer_auth_challenge("BearerX"));
+
+        let err = json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": { "code": -32600, "message": "missing or invalid bearer token" }
+        });
+        assert!(is_locked_jsonrpc_error(&err));
+        let other = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": { "code": -32602, "message": "invalid params" }
+        });
+        assert!(!is_locked_jsonrpc_error(&other));
+    }
+
     fn read_one_http_req(conn: &mut std::net::TcpStream) -> (String, Value) {
         use std::io::Read;
         let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(3)));
@@ -9724,5 +10419,38 @@ mcp-range|0.0.0.0:9000-9002->9000-9002/tcp, 0.0.0.0:5353->5353/udp\n";
 
         let _ = srv.join();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lan_host_detection_et_timeout_ssh_borne() {
+        assert!(is_lan_or_loopback_host("127.0.0.1"));
+        assert!(is_lan_or_loopback_host("localhost"));
+        assert!(is_lan_or_loopback_host("192.168.40.9"));
+        assert!(is_lan_or_loopback_host("10.0.0.5"));
+        assert!(is_lan_or_loopback_host("172.16.1.2"));
+        assert!(!is_lan_or_loopback_host("8.8.8.8"));
+        assert!(!is_lan_or_loopback_host("example.com"));
+
+        let lan_args = build_ssh_args(&SshTarget::simple("192.168.40.9", "deamon"), "echo ok", 8)
+            .expect("args LAN valides");
+        assert!(
+            lan_args.iter().any(|a| a == "ConnectTimeout=3"),
+            "le LAN doit plafonner ConnectTimeout à 3 s : {lan_args:?}"
+        );
+
+        let wan_args = build_ssh_args(&SshTarget::simple("8.8.8.8", "deamon"), "echo ok", 8)
+            .expect("args WAN valides");
+        assert!(
+            wan_args.iter().any(|a| a == "ConnectTimeout=8"),
+            "un hôte public doit conserver ConnectTimeout=8 : {wan_args:?}"
+        );
+    }
+
+    #[test]
+    fn mcp_remote_curl_contient_connect_timeout() {
+        let c1 = mcp_remote_curl("23080", "/mcp", "{}", 4);
+        assert!(c1.contains("--connect-timeout 1"), "curl init : {c1}");
+        let c2 = mcp_remote_stateless_curl("23080", "/mcp", "server/discover", 1, 4, false, &[]);
+        assert!(c2.contains("--connect-timeout 1"), "curl stateless : {c2}");
     }
 }

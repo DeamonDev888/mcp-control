@@ -2485,10 +2485,19 @@ mod tests {
         let ws = fn_body(SWARM_JS, "renderSwarmAgentWorkspace");
         assert!(
             ws.contains(r#"data-act="swarm-agent-back""#)
+                && det.contains(r#"class="sw-back-btn crumb-back" data-act="swarm-agent-back""#)
+                && APP_CSS.contains(".crumb-back")
                 && SWARM_JS.contains("async function swarmAgentBack()")
                 && APP_JS.contains("'swarm-agent-back'")
                 && SWARM_CSS.contains(".sw-back-btn"),
-            "la gestion des agents doit proposer un bouton Précédent (swarm-agent-back) avec historique"
+            "la gestion des agents doit proposer un bouton Précédent (swarm-agent-back) dans le fil d'Ariane avec historique"
+        );
+
+        assert!(
+            SWARM_JS.contains("addEventListener('dblclick'")
+                && SWARM_JS.contains(".sw-node.is-inst[data-inst]")
+                && SWARM_JS.contains(".sw-node.is-res[data-resid]"),
+            "la topologie Swarm doit ouvrir Configurer / Fiche au double-clic sur une carte"
         );
 
         assert!(

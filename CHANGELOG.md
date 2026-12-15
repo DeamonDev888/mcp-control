@@ -1,3 +1,11 @@
+## [0.8.68] — 2026-12-14
+
+### Performance SSH (`russh`), ergonomie Swarm & nettoyage Boutique
+- **Pool de sessions SSH persistantes (`src/ssh_pool.rs`, `src/probe.rs`, `Cargo.toml`)** : intégration de `russh` (`feature ssh-pool`, activée par défaut) avec sessions multiplexées persistantes (`keepalive 15 s`, `known_hosts` `accept-new`, reconnexion auto et repli transparent sur `ssh.exe` pour les clés chiffrées / `ssh-agent`).
+- **Polling et découverte SSH anti-lag (`src/probe.rs`, `src/manage/scans.rs`, `src/manage/peers.rs`, `src/manage/litemcp.rs`)** : regroupement des sondes légères `via_ssh` en **1 seule session SSH par machine**, parallélisation des `curl` distants par lots de 8 (`--connect-timeout 1`), `ConnectTimeout` plafonné à 3 s sur le LAN, cache TTL 60 s de `ssh_inspect_remote` et circuit-breaker / backoff progressif (15 s → 30 s → 60 s) par hôte injoignable.
+- **Ergonomie Essaim Swarm (`src/ui/app.js`, `src/ui/swarm.js`, `src/ui/app.css`, `src/ui/swarm.css`)** : déplacement du bouton `← Précédent` dans le fil d'Ariane (`Tableau de bord / <serveur>` et `Agents / <agent>`) au lieu de devant l'avatar, et ouverture directe de **Configurer** / **Fiche** par double-clic sur les cartes de la « Topologie de l'essaim ».
+- **Dépendances, Auth Bearer & Boutique (`Cargo.toml`, `src/auth/net.rs`, `src/store_github.rs`, `src/store_aitmpl.rs`)** : mise à jour de `litemcp` (`0.12.7`), prise en charge des défis `401 Bearer`, retrait de `gh-hermes-control`, `gh-codex-mcp` et `at-alpaca-trading`.
+
 ## [0.8.67] — 2026-12-14
 
 ### Réglages — mise à jour globale des harnais Swarm Control

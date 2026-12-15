@@ -24,6 +24,7 @@ pub fn set_ssh_status(state: &Arc<AppState>, ip: &str, status: crate::types::Ssh
 pub fn clear_ssh_status_one(state: &Arc<AppState>, ip: &str) {
     let key = (Arc::as_ptr(state) as usize, ip.to_string());
     lockv(ssh_status_slot()).remove(&key);
+    crate::ssh_pool::invalidate_host(ip);
 }
 
 pub fn clear_ssh_status_all(state: &Arc<AppState>) {
@@ -553,15 +554,39 @@ fn ssh_bootstrap_opts_locked(
     let ip = host_cfg.ip.as_str();
     let user = host_cfg.user.as_str();
     let target = probe::SshTarget::from_host(host_cfg);
+
+    // Cache TTL 60 s : si la machine a déjà été inspectée récemment avec succès
+    // (CLI actif, sans erreur) et qu'aucune install/MAJ forcée n'est demandée,
+    // on évite une session SSH redondante avant `netstat` + `probe`.
+    const INSPECT_CACHE_TTL_SECS: u64 = 60;
+    if !force_install && !force_update {
+        if let Some(cached) = get_ssh_status(state, ip) {
+            let fresh = cached.last_check_ts.is_some_and(|ts| {
+                crate::types::now_ts().saturating_sub(ts) < INSPECT_CACHE_TTL_SECS
+            });
+            if fresh && cached.last_error.is_none() && cached.cli_running {
+                super::scans::ssh_host_record_ok(ip);
+                return status_json(&cached, true, true);
+            }
+        }
+    }
+
     add_log(
         state,
         "info",
         &format!("[ssh] connexion à {user}@{ip} — inspection de la machine et du CLI…"),
     );
     let started = std::time::Instant::now();
+    // TODO(russh): Quand le pool `russh` sera actif, cet appel passera sur un
+    // canal multiplexé sans handshake, et si le CLI distant répond déjà en HTTP
+    // sur le tunnel `russh` (`direct-tcpip`), on pourra lire son statut directement.
     let env = match probe::ssh_inspect_remote(&target, 8) {
-        Ok(e) => e,
+        Ok(e) => {
+            super::scans::ssh_host_record_ok(ip);
+            e
+        }
         Err(e) => {
+            super::scans::ssh_host_record_fail(ip);
             let st = crate::types::SshHostStatus {
                 last_check_ts: Some(crate::types::now_ts()),
                 last_error: Some(e.clone()),
@@ -768,6 +793,10 @@ fn ssh_bootstrap_opts_locked(
 }
 
 /// Découverte SSH complète d'une machine distante enregistrée (`SshHost`).
+// TODO(russh): Avec `russh`, `ssh_bootstrap_opts_locked` + `ssh_netstat_target` +
+// `ssh_probe_mcp_batch_target` partageront la même connexion SSH persistante
+// (0 handshake supplémentaire) — voire seront remplacés par un appel direct au
+// CLI `mcp-control` distant via un canal `direct-tcpip` quand il est UP.
 pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost) -> Value {
     let host_lock = ssh_host_mutex(&host_cfg.ip);
     let _host_guard = lockv(&host_lock);
@@ -842,7 +871,7 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             ports.len()
         ),
     );
-    let found = match probe::ssh_probe_mcp_batch_target(&target, &ports, &path_refs, 4) {
+    let found = match probe::ssh_probe_mcp_batch_target(&target, &ports, &path_refs, 2) {
         Ok(f) => f,
         Err(e) => {
             add_log(state, "warn", &e);
@@ -879,6 +908,30 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             .and_then(|ps| ps.get("container_name"))
             .and_then(Value::as_str)
             .map(String::from);
+        let peer_lang = peer_match
+            .and_then(|ps| ps.get("lang"))
+            .and_then(Value::as_str)
+            .map(String::from);
+        let peer_framework = peer_match
+            .and_then(|ps| ps.get("framework"))
+            .and_then(Value::as_str)
+            .map(String::from);
+        let peer_sse = peer_match
+            .and_then(|ps| ps.get("sse"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let peer_sse_endpoint = peer_match
+            .and_then(|ps| ps.get("sse_endpoint"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let peer_ws = peer_match
+            .and_then(|ps| ps.get("ws"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let peer_pid = peer_match
+            .and_then(|ps| ps.get("pid"))
+            .and_then(Value::as_u64)
+            .and_then(|p| u32::try_from(p).ok());
         let res = v.get("result").cloned().unwrap_or(json!({}));
         let si = res.get("serverInfo").cloned().unwrap_or(json!({}));
         let raw_name = si.get("name").and_then(|x| x.as_str());
@@ -893,16 +946,25 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             .get("protocolVersion")
             .and_then(|x| x.as_str())
             .map(String::from);
-        let lang = probe::detect_lang_http(&probe::RespHead::default(), raw_name);
-        let framework = crate::frameworks::detect(
-            raw_name,
-            protocol.as_deref(),
-            false,
-            false,
-            false,
-            lang.as_deref(),
-        )
-        .map(|f| f.id.to_string());
+        let lang_hint =
+            probe::detect_lang_http(&probe::RespHead::default(), raw_name).or(peer_lang);
+        let framework = peer_framework.or_else(|| {
+            crate::frameworks::detect(
+                raw_name,
+                protocol.as_deref(),
+                false,
+                peer_sse,
+                peer_sse_endpoint,
+                lang_hint.as_deref(),
+            )
+            .map(|f| f.id.to_string())
+        });
+        let lang = lang_hint.or_else(|| {
+            framework
+                .as_deref()
+                .and_then(|fid| crate::frameworks::by_id(fid))
+                .map(|f| f.lang.to_string())
+        });
         let id = format!("net-{ip}.{port}");
         let mut servers = lockv(&state.servers);
         // DÉ-DUPLICATION SSH : un même serveur (même nom + même machine)
@@ -994,6 +1056,18 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             if framework.is_some() {
                 existing.framework = framework.clone();
             }
+            if peer_sse {
+                existing.sse = true;
+            }
+            if peer_sse_endpoint {
+                existing.sse_endpoint = true;
+            }
+            if peer_ws {
+                existing.ws = true;
+            }
+            if existing.pid.is_none() && peer_pid.is_some() {
+                existing.pid = peer_pid;
+            }
             if existing.start_cmd.is_none() && peer_start_cmd.is_some() {
                 existing.start_cmd = peer_start_cmd.clone();
             }
@@ -1004,7 +1078,8 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
                 }
             }
             existing.last_seen_ts = Some(crate::types::now_ts());
-            let should_poll = existing.via_ssh && existing.tools.is_empty();
+            let should_poll =
+                existing.via_ssh && (existing.tools.is_empty() || existing.lang.is_none());
             drop(servers);
             if should_poll && !to_poll.contains(&existing_id) {
                 to_poll.push(existing_id);
@@ -1027,14 +1102,14 @@ pub fn ssh_discover_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost
             state: SState::Up,
             auto_restart: true,
             favorite: false,
-            pid: None,
+            pid: peer_pid,
             bound_host: Some(ip.to_string()),
             server_name: raw_name.map(String::from),
             version: version.clone(),
             protocol,
-            sse: false,
-            sse_endpoint: false,
-            ws: false,
+            sse: peer_sse,
+            sse_endpoint: peer_sse_endpoint,
+            ws: peer_ws,
             lang,
             framework,
             in_container: peer_in_container,

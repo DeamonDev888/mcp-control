@@ -9,6 +9,7 @@ pub mod manage;
 pub mod notify;
 pub mod probe;
 pub mod runtime;
+pub mod ssh_pool;
 pub mod store_aitmpl;
 pub mod store_github;
 pub mod store_glama;

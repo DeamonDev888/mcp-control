@@ -3037,7 +3037,7 @@ function renderDetail() {
   const showErrBanner = !!(s.last_error && !(needsPair && /401|server_pair|signature|verrouill/i.test(s.last_error)));
   contentEl.dataset.srvId = s.id;
   contentEl.innerHTML = `
-    <nav class="crumb" aria-label="Fil d'Ariane"><button type="button" class="crumb-link" data-act="go-home">Tableau de bord</button><span class="crumb-sep" aria-hidden="true">/</span><b>${esc(s.label)}</b></nav>
+    <nav class="crumb" aria-label="Fil d'Ariane"><button type="button" class="crumb-link" data-act="go-home">Tableau de bord</button><span class="crumb-sep" aria-hidden="true">/</span><b>${esc(s.label)}</b>${isSwarmServer(s) ? `<button type="button" class="sw-back-btn crumb-back" data-act="swarm-agent-back" title="${esc(typeof swarmBackHintLabel === 'function' ? swarmBackHintLabel() : 'Revenir \u00e0 la vue pr\u00e9c\u00e9dente')}">&larr; Pr&eacute;c&eacute;dent</button>` : ''}</nav>
     <div class="d-head st-${esc(dispState)}">
       <div class="d-head-top">
         <span class="dot dot-lg ${esc(dispState)}"></span>${srvStoreLogo(s, true)}
@@ -3164,7 +3164,7 @@ function goHome() {
 function select(id, opts) {
   if (!id) { goHome(); return; }
   const s = byId(id);
-  if (!(opts && opts.fromHistory) && s && s.swarm_kind === 'resident' && typeof swarmPushNav === 'function') {
+  if (!(opts && opts.fromHistory) && s && isSwarmServer(s) && typeof swarmPushNav === 'function') {
     swarmPushNav();
   }
   if (s) {
@@ -3199,7 +3199,7 @@ function select(id, opts) {
   const contentEl = document.getElementById('content');
   if (contentEl && s) {
     delete contentEl.dataset.srvId;
-    contentEl.innerHTML = `<nav class="crumb" aria-label="Fil d'Ariane"><button type="button" class="crumb-link" data-act="go-home">Tableau de bord</button><span class="crumb-sep" aria-hidden="true">/</span><b>${esc(s.label)}</b></nav>
+    contentEl.innerHTML = `<nav class="crumb" aria-label="Fil d'Ariane"><button type="button" class="crumb-link" data-act="go-home">Tableau de bord</button><span class="crumb-sep" aria-hidden="true">/</span><b>${esc(s.label)}</b>${isSwarmServer(s) ? `<button type="button" class="sw-back-btn crumb-back" data-act="swarm-agent-back" title="${esc(typeof swarmBackHintLabel === 'function' ? swarmBackHintLabel() : 'Revenir \u00e0 la vue pr\u00e9c\u00e9dente')}">&larr; Pr&eacute;c&eacute;dent</button>` : ''}</nav>
       <div class="loading-card" role="status" aria-live="polite"><span class="spin">${ic('refresh')}</span><span>Chargement des d&eacute;tails de <b>${esc(s.label)}</b>&hellip;</span></div>`;
   }
   load();

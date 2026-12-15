@@ -160,17 +160,6 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         version: "3.45.4",
     },
     StoreItem {
-        id: "at-alpaca-trading",
-        name: "Alpaca Trading",
-        desc: "Trading platform MCP server enabling stock, ETF, crypto, and options trading via Alpaca's API. Supports market data, portfolio management, and order execution. — env :...",
-        cat: "Intégrations",
-        kind: "python",
-        program: "uvx",
-        args: &["alpaca-mcp-server"],
-        env_vars: &["ALPACA_API_KEY", "ALPACA_SECRET_KEY"],
-        version: "2.4.1",
-    },
-    StoreItem {
         id: "at-livetennisapi",
         name: "Livetennisapi",
         desc: "Real-time and historical tennis data for LLM agents — live scores, match state (server, break point, retirement/walkover), players, rankings, fixtures, head-to-head an...",

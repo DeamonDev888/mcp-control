@@ -1763,7 +1763,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
     const runCount = (inst.runs || []).length;
     const stateCls = up ? 'sw-idle' : (effState === 'DISABLED' ? 'sw-disabled' : 'sw-off');
     const stateTxt = up ? 'EN LIGNE' : (effState === 'DISABLED' ? 'D\u00c9SACTIV\u00c9' : esc(effState));
-    return `<div class="sw-node is-inst" data-inst="${esc(inst.id)}" title="Clic droit pour configurer cet orchestrateur ou ouvrir ses onglets">
+    return `<div class="sw-node is-inst" data-inst="${esc(inst.id)}" title="Double-clic pour configurer &middot; Clic droit pour les actions rapides">
       <div class="sw-node-top">
         <div class="sw-node-l"><span class="dot ${esc(effState)}"></span>${swarmIconSvg('ic-hornet', inst.label, 'instance')}<span>${esc(inst.label)}</span></div>
         <div class="sw-toolbar">
@@ -1814,7 +1814,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
               ? 'sw-disabled'
               : ((effState === 'STARTING' || effState === 'PROBING') ? 'sw-busy' : 'sw-off')));
     const ep = swarmResidentEndpoint(r);
-    return `<div class="sw-node is-res ${busy ? 'is-busy' : ''}" data-resid="${esc(r.id)}" title="Clic droit pour les actions rapides de cet agent r&eacute;sident">
+    return `<div class="sw-node is-res ${busy ? 'is-busy' : ''}" data-resid="${esc(r.id)}" title="Double-clic pour ouvrir la fiche &middot; Clic droit pour les actions rapides">
       <div class="sw-node-top">
         <div class="sw-node-l"><span class="dot ${esc(effState)}"></span>${swarmIconSvg('ic-hornet', agName, 'resident', agCls)}<span>${esc(agName)}</span></div>
         <div class="sw-toolbar">
@@ -1826,7 +1826,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
         ${agCls ? `<span class="tag swarm-res">${esc(agCls)}</span>` : '<span class="tag swarm-res">r&eacute;sident</span>'}
         ${ep ? `<span class="srow-pill" title="${esc(r.url || ep)}">${esc(ep)}</span>` : ''}
         ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-        ${swarmBuildBadges(agName, '', st, r.version)}
+        ${swarmBuildBadges(agName, '', st, r.version, r.url)}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
         ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">sess ${esc(String(st.session).slice(0, 8))}</span>` : ''}
@@ -1857,7 +1857,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
     const kindTag = (a.compiled === true || Boolean(a.executable))
       ? '<span class="tag swarm" title="Agent Swarm compil\u00e9 (ex\u00e9cutable autonome)">COMPIL\u00c9</span>'
       : '<span class="tag swarm-res">r&eacute;sident</span>';
-    return `<div class="sw-node is-res" title="Agent Swarm hors-ligne">
+    return `<div class="sw-node is-res" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}" title="Double-clic pour ouvrir la fiche de cet agent">
       <div class="sw-node-top">
         <div class="sw-node-l"><span class="dot DISABLED"></span>${swarmIconSvg('ic-hornet', a.name, 'resident', a.class || '')}<span>${esc(a.name)}</span></div>
         <div class="sw-toolbar">
@@ -1920,7 +1920,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
 
   return `<div class="sw-topo">
       <div class="sw-topo-col">
-        <div class="sw-topo-head"><span>Topologie de l'essaim</span><span class="sw-ctx-hint">Clic droit sur une carte pour configurer</span></div>
+        <div class="sw-topo-head"><span>Topologie de l'essaim</span><span class="sw-ctx-hint">Double-clic : fiche / configurer &middot; Clic droit : menu</span></div>
         ${instNodes ? `${orchHead}${instNodes}` : ''}
         ${(allResNodes || emptyResHint) ? `<div class="sw-topo-sub" title="Agents d&eacute;marr&eacute;s en continu qui gardent leur session et leur m&eacute;moire">Agents actifs &middot; r&eacute;sidents (${esc(String(totalResCount))})</div>${allResNodes}${emptyResHint}` : ''}
       </div>
@@ -4230,11 +4230,10 @@ function renderSwarmAgentWorkspace(opts) {
     : '';
 
   return `<div class="sw-agent-ws">
+    ${o.inAgentsTab ? `<nav class="crumb sw-agent-crumb" aria-label="Fil d'Ariane"><button type="button" class="crumb-link" data-act="swarm-inspect-close" title="Retourner directement &agrave; la liste des agents">Agents</button><span class="crumb-sep" aria-hidden="true">/</span><b>${esc(agName || 'Agent')}</b><button type="button" class="sw-back-btn crumb-back" data-act="swarm-agent-back" title="${esc(swarmBackHintLabel())}">&larr; Pr&eacute;c&eacute;dent</button></nav>` : ''}
     <div class="sw-agent-hero">
       <div class="sw-agent-hero-top">
         <div class="sw-agent-hero-id">
-          <button type="button" class="sw-back-btn" data-act="swarm-agent-back" title="${esc(swarmBackHintLabel())}">&larr; Pr&eacute;c&eacute;dent</button>
-          ${o.inAgentsTab ? `<button type="button" data-act="swarm-inspect-close" title="Retourner directement &agrave; la liste des agents">Agents</button>` : ''}
           <div class="sw-agent-avatar">${swarmIconSvg('ic-hornet', agName, 'resident', agCls)}${(isResUp || isBusy) ? `<span class="sw-avatar-dot${isBusy ? ' is-busy' : ''}" aria-hidden="true"></span>` : ''}</div>
           <div class="sw-card-id">
             <div class="sw-toolbar">
@@ -4390,7 +4389,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       <div class="sw-status-meta">
         <span class="tag ${stName === 'busy' ? 'sw-busy' : (selectedRes.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
         ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-        ${swarmBuildBadges(selectedRes.agent || selectedRes.label, '', st, selectedRes.version)}
+        ${swarmBuildBadges(selectedRes.agent || selectedRes.label, '', st, selectedRes.version, selectedRes.url)}
         <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
         <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
         ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
@@ -4625,12 +4624,33 @@ function renderSwarmRunsTab(insts, agents, jobs) {
 /* ===== Binaire compilé d'un agent : version, date de compilation, rebuild ===== */
 const swarmRebuilding = {};
 
-/* Entrée list_agents (et son instance) d'un agent, l'instance donnée en priorité. */
-function swarmAgentEntry(agentName, instId) {
+/* Extrait l'hôte d'une URL ou adresse (« http://192.168.40.9:23090/mcp » -> « 192.168.40.9 »). */
+function swarmHostOf(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s.includes('://') ? s : 'http://' + s);
+    return (u.hostname || '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/* Entrée list_agents (et son instance) d'un agent, l'instance donnée ou le même hôte en priorité. */
+function swarmAgentEntry(agentName, instId, resUrl) {
   const insts = (swarmData && swarmData.instances) || [];
   const low = String(agentName || '').toLowerCase();
   if (!low) return {inst: null, agent: null};
-  const ordered = instId ? [...insts.filter(i => i.id === instId), ...insts.filter(i => i.id !== instId)] : insts;
+  const resHost = swarmHostOf(resUrl);
+  const score = (i) => {
+    if (instId && i.id === instId) return 0;
+    if (resHost) {
+      const ih = swarmHostOf(i.url || i.host);
+      if (ih && ih === resHost) return 1;
+    }
+    return 2;
+  };
+  const ordered = [...insts].sort((a, b) => score(a) - score(b));
   for (const inst of ordered) {
     const agent = (inst.agents || []).find(a => String(a.name || '').toLowerCase() === low);
     if (agent) return {inst, agent};
@@ -4651,29 +4671,44 @@ function swarmFmtBuildDate(secs) {
   return d.toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'});
 }
 
-/* Pastilles version + date de compilation, tag REBUILD REQUIS et bouton Rebuild.
+/* Pastilles version + date de compilation, tag REBUILD REQUIS / REDÉMARRAGE REQUIS et bouton Rebuild.
    `st` : document status du résident (rebuildNeeded : null = jamais compilé). */
-function swarmBuildBadges(agentName, instId, st, fallbackVersion) {
+function swarmBuildBadges(agentName, instId, st, fallbackVersion, resUrl) {
   st = st || {};
-  const {inst, agent} = swarmAgentEntry(agentName, instId);
+  const {inst, agent} = swarmAgentEntry(agentName, instId, resUrl);
   const compiled = Boolean(agent && agent.executable) || typeof st.rebuildNeeded === 'boolean';
   if (!compiled) return '';
-  const rawVer = (agent && agent.binary_version) || fallbackVersion || '';
+  const diskRawVer = (agent && agent.binary_version) || '';
+  const rawVer = diskRawVer || fallbackVersion || '';
   const ver = rawVer ? swarmVersionOf(rawVer) : '';
+  const runningVer = fallbackVersion ? swarmVersionOf(fallbackVersion) : '';
   const instVer = inst && inst.version ? swarmVersionOf(inst.version) : '';
   const builtAt = agent && agent.binary_built_at;
   const when = builtAt ? swarmFmtBuildDate(builtAt) : '';
+  const diskStale = Boolean(ver && instVer && ver !== instVer);
+  const diskUpToDate = Boolean(diskRawVer && instVer && swarmVersionOf(diskRawVer) === instVer);
+  const restartNeeded = diskUpToDate && Boolean(runningVer && runningVer !== instVer);
+  const needsRebuild = !restartNeeded && (st.rebuildNeeded === true || (agent && agent.rebuildNeeded === true) || diskStale);
   let html = '';
   if (ver) {
     const tip = `Version du binaire compilé : ${rawVer}${instVer ? ` — instance Swarm-control v${instVer}` : ''}`;
-    html += `<span class="d-meta-pill sw-build-pill${instVer && ver !== instVer ? ' is-stale' : ''}" title="${esc(tip)}">v${esc(ver)}</span>`;
+    html += `<span class="d-meta-pill sw-build-pill${diskStale ? ' is-stale' : ''}" title="${esc(tip)}">v${esc(ver)}</span>`;
   }
   if (when) {
     const tip = `Binaire compilé le ${when}${agent && agent.executable ? ` — ${agent.executable}` : ''}`;
     html += `<span class="d-meta-pill sw-build-pill" title="${esc(tip)}">compilé le ${esc(when)}</span>`;
   }
-  if (st.rebuildNeeded === true) {
-    const why = `Le binaire compilé de cet agent n'est pas à la version de l'instance Swarm-control${instVer ? ` (v${instVer})` : ''}`;
+  if (restartNeeded) {
+    const why = `Le binaire sur disque est déjà en v${instVer}, mais le résident tourne encore en v${runningVer} — redémarrez le résident`;
+    html += `<span class="tag sw-busy" title="${esc(why)}">REDÉMARRAGE REQUIS</span>`;
+    if (inst) {
+      const key = inst.id + ':' + String(agentName || '').toLowerCase();
+      if (swarmRebuilding[key]) delete swarmRebuilding[key];
+    }
+  } else if (needsRebuild) {
+    const why = ver && instVer && ver !== instVer
+      ? `Le binaire compilé de cet agent est en v${ver}, alors que l'instance Swarm-control est en v${instVer}`
+      : `Le binaire compilé de cet agent n'est pas à la version de l'instance Swarm-control${instVer ? ` (v${instVer})` : ''}`;
     html += `<span class="tag sw-busy" title="${esc(why)}">REBUILD REQUIS</span>`;
     const key = (inst ? inst.id : '') + ':' + String(agentName || '').toLowerCase();
     const rec = swarmRebuilding[key];
@@ -4812,7 +4847,7 @@ function renderSwarmDetailChat(s) {
     <div class="sw-status-meta">
       <span class="tag ${stName === 'busy' ? 'sw-busy' : (s.state === 'UP' ? 'sw-idle' : 'sw-off')}">${esc(stName.toUpperCase())}</span>
       ${st.runner ? swarmRunnerBadge(st.runner) : ''}
-      ${swarmBuildBadges(s.swarm_agent || (resEntry && resEntry.agent) || s.label, '', st, resEntry && resEntry.version)}
+      ${swarmBuildBadges(s.swarm_agent || (resEntry && resEntry.agent) || s.label, '', st, resEntry && resEntry.version, s.url || (resEntry && resEntry.url))}
       <span>file : <b>${esc(String(st.queueLength || 0))}</b></span>
       <span>tours : <b>${esc(String(st.turnsDone || 0))}</b></span>
       ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">session ${esc(String(st.session).slice(0, 12))}</span>` : '<span class="d-meta-pill">sans session</span>'}
@@ -8062,6 +8097,32 @@ document.addEventListener('contextmenu', (ev) => {
   const agCard = t.closest('.sw-card[data-name][data-inst]');
   if (agCard) {
     swarmAgentCtx(ev, agCard.dataset.inst, agCard.dataset.name, agCard.dataset.runner || '');
+  }
+});
+
+document.addEventListener('dblclick', (ev) => {
+  const t = ev.target && ev.target.closest ? ev.target : null;
+  if (!t || activeView !== 'swarm') return;
+  if (t.closest('button, a, input, select, textarea, summary, [data-act], .sw-res-drawer, .sw-logs-box, pre, code')) return;
+  const instNode = t.closest('.sw-node.is-inst[data-inst]');
+  if (instNode && typeof select === 'function') {
+    ev.preventDefault();
+    if (window.getSelection) window.getSelection().removeAllRanges();
+    select(instNode.dataset.inst);
+    return;
+  }
+  const resNode = t.closest('.sw-node.is-res[data-resid]');
+  if (resNode && typeof select === 'function') {
+    ev.preventDefault();
+    if (window.getSelection) window.getSelection().removeAllRanges();
+    select(resNode.dataset.resid);
+    return;
+  }
+  const compNode = t.closest('.sw-node.is-res[data-name][data-inst]');
+  if (compNode) {
+    ev.preventDefault();
+    if (window.getSelection) window.getSelection().removeAllRanges();
+    swarmInspectAgent(compNode.dataset.inst, compNode.dataset.name, compNode.dataset.runner || '');
   }
 });
 
