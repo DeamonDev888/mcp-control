@@ -1,3 +1,8 @@
+## [0.8.69] — 2026-12-14
+
+### Sécurité & dépendances — `russh 0.66.1` (`ring`)
+- **Pool SSH (`Cargo.toml`, `Cargo.lock`, `src/ssh_pool.rs`)** : mise à jour de `russh` (`0.52.1` → `0.66.1`) avec le backend `ring` (`default-features = false`, sans `aws-lc-sys`/CMake) corrigeant l'ensemble des avis `cargo-deny` / `cargo-audit`, et adaptation de `check_server_key` à `keys::PublicKeyOrCertificate`.
+
 ## [0.8.68] — 2026-12-14
 
 ### Performance SSH (`russh`), ergonomie Swarm & nettoyage Boutique
