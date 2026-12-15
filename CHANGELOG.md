@@ -1,3 +1,9 @@
+## [0.8.67] — 2026-12-14
+
+### Réglages — mise à jour globale des harnais Swarm Control
+- **Mises à jour (`src/ui.rs`, `src/ui/app.js`)** : ajout sous « Boutique MCP » d'une section **Harnais Swarm Control** avec compteur d'état, barre de progression et bouton **Mettre à jour les harnais** (`swarm-harnesses-update-all`) vérifiant et mettant à jour les moteurs IA installés en local et sur les machines SSH.
+- **Correctif cache MAJ (`src/swarm/harnesses.rs`)** : `invalidate_cache()` purge désormais aussi `update_cache()` après la mise à jour d'un harnais afin que l'état `update_available` ne reste plus figé à `true`.
+
 ## [0.8.66] — 2026-12-14
 
 ### Réglages — mise à jour globale de la Boutique MCP
