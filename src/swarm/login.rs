@@ -203,12 +203,22 @@ fn find_binary(
 
 #[cfg(not(test))]
 fn find_autoclaw_runtime(state: &Arc<AppState>) -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let env_bin = std::env::var("AUTOCLAW_BIN")
+    let env_bin = std::env::var("ZCODE_BIN")
         .ok()
-        .filter(|s| !s.trim().is_empty());
-    let env_eng = std::env::var("AUTOCLAW_ENGINE")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("AUTOCLAW_BIN")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+    let env_eng = std::env::var("ZCODE_ENGINE")
         .ok()
-        .filter(|s| !s.trim().is_empty());
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("AUTOCLAW_ENGINE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
     let workspace: Option<PathBuf> = {
         let servers = lockv(&state.servers);
         servers
@@ -224,13 +234,25 @@ fn find_autoclaw_runtime(state: &Arc<AppState>) -> Option<(PathBuf, PathBuf, Pat
         .filter(|p| p.is_file())
         .or_else(|| {
             find_binary(
-                &["AUTOCLAW_BIN"],
+                &["ZCODE_BIN", "AUTOCLAW_BIN"],
                 Some(".local/bin/node"),
+                Some(&["Programs", "ZCode", "ZCode.exe"]),
+                if cfg!(windows) {
+                    &["ZCode.exe", "zcode.exe", "AutoClaw2.exe", "node.exe"]
+                } else {
+                    &["ZCode", "zcode", "AutoClaw2", "node"]
+                },
+            )
+        })
+        .or_else(|| {
+            find_binary(
+                &["AUTOCLAW_BIN"],
+                None,
                 Some(&["Programs", "AutoClaw2", "AutoClaw2.exe"]),
                 if cfg!(windows) {
-                    &["AutoClaw2.exe", "node.exe"]
+                    &["AutoClaw2.exe"]
                 } else {
-                    &["AutoClaw2", "node"]
+                    &["AutoClaw2"]
                 },
             )
         })?;
@@ -238,8 +260,12 @@ fn find_autoclaw_runtime(state: &Arc<AppState>) -> Option<(PathBuf, PathBuf, Pat
         .map(PathBuf::from)
         .filter(|p| p.is_file())
         .or_else(|| {
-            let sibling = bin
-                .parent()?
+            let parent = bin.parent()?;
+            let glm_sibling = parent.join("resources").join("glm").join("zcode.cjs");
+            if glm_sibling.is_file() {
+                return Some(glm_sibling);
+            }
+            let sibling = parent
                 .join("resources")
                 .join("vendor")
                 .join("zcode")
@@ -343,9 +369,9 @@ fn build_login_command(
             let display = bin.display().to_string();
             Ok((cmd, display))
         }
-        "autoclaw" => {
+        "autoclaw" | "zcode" => {
             let (bin, engine, ws) = find_autoclaw_runtime(state).ok_or_else(|| {
-                "Moteur AutoClaw (`zcode.cjs`) introuvable — définis AUTOCLAW_BIN et AUTOCLAW_ENGINE."
+                "Moteur Zcode (`zcode.cjs`) introuvable — définis ZCODE_BIN et ZCODE_ENGINE."
                     .to_string()
             })?;
             let agent = req_str("agent").unwrap_or("autoclaw");
@@ -412,7 +438,7 @@ pub fn start_harness_login(_state: &Arc<AppState>, harness: &str, _req: &Value) 
     let url = match harness {
         "claude" => "https://claude.ai/oauth/authorize?client_id=test",
         "antigravity" => "https://accounts.google.com/o/oauth2/v2/auth?client_id=test",
-        "autoclaw" => "https://z.ai/oauth/authorize?client_id=test",
+        "autoclaw" | "zcode" => "https://z.ai/oauth/authorize?client_id=test",
         other => {
             return json!({"ok": false, "error": format!("harnais non supporté : {other}")});
         }
@@ -620,9 +646,9 @@ pub fn logout_harness(state: &Arc<AppState>, harness: &str, req: &Value) -> Valu
                 }
             }
         }
-        "autoclaw" => {
+        "autoclaw" | "zcode" => {
             let Some((bin, engine, ws)) = find_autoclaw_runtime(state) else {
-                return json!({"ok": false, "error": "Moteur AutoClaw (`zcode.cjs`) introuvable."});
+                return json!({"ok": false, "error": "Moteur Zcode (`zcode.cjs`) introuvable."});
             };
             let agent = req_str("agent").unwrap_or("autoclaw");
             let base = ws.join("agents").join(agent).join(".autoclaw");

@@ -130,7 +130,7 @@ const SWARM_RUNNER_META = {
   hermes: 'Hermes (Nous Research)',
   claude: 'Claude Code (Anthropic)',
   antigravity: 'Google Antigravity',
-  autoclaw: 'AutoClaw (Z.AI · zcode)',
+  autoclaw: 'Zcode (Z.AI)',
   opencode: 'OpenCode CLI',
   grokbot: 'Grokbot (xAI)',
   gemini: 'Gemini CLI',
@@ -139,7 +139,7 @@ const SWARM_RUNNER_META = {
 
 /* Liste lisible des moteurs natifs (source unique : SWARM_NATIVE_RUNNERS). */
 function swarmNativeRunnerList() {
-  const short = {claude: 'Claude Code', antigravity: 'Antigravity', autoclaw: 'AutoClaw', opencode: 'OpenCode', grokbot: 'Grokbot', hermes: 'Hermes'};
+  const short = {claude: 'Claude Code', antigravity: 'Antigravity', autoclaw: 'Zcode', opencode: 'OpenCode', grokbot: 'Grokbot', hermes: 'Hermes'};
   return SWARM_NATIVE_RUNNERS.map(r => short[r] || (SWARM_RUNNER_META[r] || r).replace(/\s*\(.*\)$/, '')).join(', ');
 }
 
@@ -199,7 +199,8 @@ function swarmRunnerBadge(runner) {
   const raw = String(runner || '').trim();
   const slug = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '');
   const tip = SWARM_RUNNER_META[slug] || (raw ? 'Harnais : ' + raw : 'Harnais inconnu');
-  return `<span class="tag sw-runner${slug ? ' sw-runner-' + esc(slug) : ''}" title="${esc(tip)}">${swarmRunnerIcon(slug)}<span>${esc(raw || '?')}</span></span>`;
+  const disp = slug === 'autoclaw' ? 'zcode' : (raw || '?');
+  return `<span class="tag sw-runner${slug ? ' sw-runner-' + esc(slug) : ''}" title="${esc(tip)}">${swarmRunnerIcon(slug)}<span>${esc(disp)}</span></span>`;
 }
 
 function swarmStopPoll() {
@@ -2226,7 +2227,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     ? `<datalist id="swHermesProviders">${SWARM_HERMES_PROVIDERS.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>`
     : '';
   const acProfileDatalist = defNewRunner === 'autoclaw'
-    ? `<datalist id="swAcProfilePresets">${acProfiles.map(p => `<option value="${esc(p.name)}">${esc(swarmAutoclawAccountLabel(p) || 'profil AutoClaw')}</option>`).join('')}</datalist>`
+    ? `<datalist id="swAcProfilePresets">${acProfiles.map(p => `<option value="${esc(p.name)}">${esc(swarmAutoclawAccountLabel(p) || 'profil Zcode')}</option>`).join('')}</datalist>`
     : '';
 
   const tplCards = [`<button type="button" class="sw-tpl-card ${!swarmNewTemplate ? 'is-sel' : ''}" data-act="swarm-pick-tpl" data-tpl="" aria-pressed="${!swarmNewTemplate ? 'true' : 'false'}">
@@ -2284,7 +2285,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     },
     {
       id: 'autoclaw',
-      title: 'AutoClaw',
+      title: 'Zcode',
       badge: `${runnerVerBadge(acMeta, 'App absente')}${runnerCounts.autoclaw ? `<span class="tag sw-idle">${esc(String(runnerCounts.autoclaw))} configur&eacute;${runnerCounts.autoclaw > 1 ? 's' : ''}</span>` : (acProfiles.length ? `<span class="tag swarm-res">${esc(String(acProfiles.length))} profils</span>` : '')}`,
       sub: 'Harnais multi-profils Z.AI (1 profil = 1 compte, tours headless zcode, fen\u00eatre d\u00e9di\u00e9e)',
     },
@@ -2410,7 +2411,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
 
   const acBannerHtml = defNewRunner === 'autoclaw' ? `<div class="sw-ac-banner">
     <div class="sw-ac-banner-l">
-      <span title="${esc(acMeta.installHint || '')}" class="tag ${acMeta.installed === false ? 'sw-off' : 'sw-idle'}">${acMeta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (acMeta.version ? ' v' + esc(acMeta.version) : ' d\u00e9tect\u00e9'))}</span>
+      <span title="${esc(acMeta.installHint || '')}" class="tag ${acMeta.installed === false ? 'sw-off' : 'sw-idle'}">${acMeta.installed === false ? 'Zcode absent' : ('Zcode' + (acMeta.version ? ' v' + esc(acMeta.version) : ' d\u00e9tect\u00e9'))}</span>
       <span class="tag ${acMeta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${acMeta.engineInstalled === false ? 'zcode absent' : 'zcode headless pr\u00eat'}</span>
       <span class="d-meta-pill">${esc(String(acProfiles.length))} profil(s)</span>
       <span class="d-meta-pill">${esc(String(acMeta.connected || 0))} connect&eacute;(s)</span>
@@ -2446,7 +2447,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
         </div>` : '';
 
   const deployOptionsHtml = defNewRunner === 'autoclaw'
-    ? `<div class="sw-tpl-hint"><span>Un agent <b>AutoClaw</b> vit dans sa fen\u00eatre AutoClaw et s'ex\u00e9cute en tours headless via <code>run_agent</code> : les modes r\u00e9sident MCP, binaire autonome et unit systemd ne s'appliquent pas.</span></div>`
+    ? `<div class="sw-tpl-hint"><span>Un agent <b>Zcode</b> vit dans sa fen\u00eatre Zcode et s'ex\u00e9cute en tours headless via <code>run_agent</code> : les modes r\u00e9sident MCP, binaire autonome et unit systemd ne s'appliquent pas.</span></div>`
     : `<div class="sw-opt-grid">
           <label class="sw-opt-card" for="swNewResident">
             <input type="checkbox" id="swNewResident" checked>
@@ -2520,7 +2521,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
             </select>
           </div>` : ''}
           <div class="sw-field">
-            <label for="swNewName"><span>${defNewRunner === 'autoclaw' ? 'Profil / Agent AutoClaw' : 'Identifiant de l\'agent'}</span><span class="sw-lbl-hint">${defNewRunner === 'hermes' ? '[a-z0-9_-]' : (defNewRunner === 'autoclaw' ? '2-40 car.' : '[A-Za-z0-9_-]')}</span></label>
+            <label for="swNewName"><span>${defNewRunner === 'autoclaw' ? 'Profil / Agent Zcode' : 'Identifiant de l\'agent'}</span><span class="sw-lbl-hint">${defNewRunner === 'hermes' ? '[a-z0-9_-]' : (defNewRunner === 'autoclaw' ? '2-40 car.' : '[A-Za-z0-9_-]')}</span></label>
             <input id="swNewName"${defNewRunner === 'autoclaw' ? ' list="swAcProfilePresets"' : ''} placeholder="${defNewRunner === 'hermes' ? 'ex. analyste_ia, ops_bot' : (defNewRunner === 'autoclaw' ? (acProfiles[0] ? 'ex. ' + esc(acProfiles[0].name) + ' (existant ou neuf)' : 'ex. compte1, ops_zai') : 'ex. reviewer, architecte, ops')}" autocomplete="off">
           </div>
           <div class="sw-field">
@@ -2662,8 +2663,8 @@ function renderSwarmAgentsTab(insts, agents) {
         <div class="sw-card-meta">
           ${swarmRunnerBadge(a.runner)}
           ${a.model ? `<span class="sw-model-pill" title="${esc(a.model)}">${esc(a.model)}</span>` : ''}
-          ${acAcc ? `<span class="d-meta-pill" title="Compte AutoClaw : ${esc(acAcc)}">${esc(acAcc)}</span>` : ''}
-          ${acRun ? '<span class="tag sw-idle" title="Fen&ecirc;tre AutoClaw ouverte">fen&ecirc;tre ON</span>' : ''}
+          ${acAcc ? `<span class="d-meta-pill" title="Compte Zcode : ${esc(acAcc)}">${esc(acAcc)}</span>` : ''}
+          ${acRun ? '<span class="tag sw-idle" title="Fen&ecirc;tre Zcode ouverte">fen&ecirc;tre ON</span>' : ''}
           ${promptKb ? `<span class="d-meta-pill" title="Taille du prompt (~${esc(swarmFmtTokens(promptTok))} tokens)">${esc(promptKb)}${promptTok ? ' · ~' + esc(swarmFmtTokens(promptTok)) + ' tok' : ''}</span>` : ''}
           ${mcpCount ? `<span class="d-meta-pill" title="${esc(a.mcpServers.join(', '))}">${esc(String(mcpCount))} MCP</span>` : ''}
           ${a.hasSession ? `<span class="tag sw-idle" title="${esc(a.sessionId || 'session active')}">session</span>` : ''}
@@ -2676,7 +2677,7 @@ function renderSwarmAgentsTab(insts, agents) {
           ${a.runner === 'autoclaw'
             ? (acRun
                 ? `<button type="button" class="danger" data-act="swarm-ac-stop" data-profile="${esc(a.name)}">${ic('stop')} Fermer fen&ecirc;tre</button>`
-                : `<button type="button" class="primary" data-act="swarm-ac-launch" data-profile="${esc(a.name)}">${ic('external')} Fen&ecirc;tre AutoClaw</button>`)
+                : `<button type="button" class="primary" data-act="swarm-ac-launch" data-profile="${esc(a.name)}">${ic('external')} Fen&ecirc;tre Zcode</button>`)
             : (isRes
                 ? `<button type="button" class="danger" data-act="swarm-agent-stop" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${ic('stop')} Stopper</button>`
                 : `<button type="button" class="primary" data-act="swarm-agent-start" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${ic('play')} D&eacute;marrer</button>`)}
@@ -3530,7 +3531,7 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     : '';
   const acQuickRow = activeRunner === 'autoclaw'
     ? `<div class="sw-quick-ac">
-        <select id="swQuickAcMode" aria-label="Mode de permission AutoClaw">
+        <select id="swQuickAcMode" aria-label="Mode de permission Zcode">
           ${SWARM_AUTOCLAW_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${curAcMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
         </select>
         <button type="button" data-act="swarm-cfg-set-ac-mode">Appliquer mode</button>
@@ -3576,7 +3577,7 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
   }
   if (activeRunner === 'autoclaw') {
     return `<div class="sw-mcp-mgr">
-      <div class="sw-empty">Le harnais <b>AutoClaw (zcode)</b> repose sur les fichiers <code>prompt.md</code> et <code>settings.json</code> de <code>.autoclaw/</code> ; les outils MCP s'ex&eacute;cutent via le profil AutoClaw et l'instance Swarm-control.</div>
+      <div class="sw-empty">Le harnais <b>Zcode</b> repose sur les fichiers <code>prompt.md</code> et <code>settings.json</code> de <code>.autoclaw/</code> ; les outils MCP s'ex&eacute;cutent via le profil Zcode et l'instance Swarm-control.</div>
     </div>`;
   }
 
@@ -3862,7 +3863,7 @@ function renderSwarmAgentWorkspace(opts) {
     : (activeRunner === 'antigravity'
         ? 'Harnais agy CLI (prompt.md, settings.json, skill.md)'
         : (activeRunner === 'autoclaw'
-            ? 'Harnais AutoClaw Z.AI (prompt.md, settings.json, moteur headless zcode + fen\u00eatre profil)'
+            ? 'Harnais Zcode Z.AI (prompt.md, settings.json, moteur headless zcode + fen\u00eatre profil)'
             : (activeRunner === 'opencode'
                 ? 'Harnais OpenCode CLI (prompt.md, settings.json, .mcp.json, skill.md, fallback anti-429)'
                 : 'Harnais Claude Code (prompt.md, settings.json, .mcp.json, skill.md)')));
@@ -3935,7 +3936,7 @@ function renderSwarmAgentWorkspace(opts) {
   const acCurMode = model.acMode || 'yolo';
   const acQuickRow = activeRunner === 'autoclaw'
     ? `<div class="sw-quick-ac">
-        <select id="swQuickAcMode" aria-label="Mode de permission AutoClaw">
+        <select id="swQuickAcMode" aria-label="Mode de permission Zcode">
           ${SWARM_AUTOCLAW_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${acCurMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
         </select>
         <button type="button" data-act="swarm-cfg-set-ac-mode" ${isGlobalRo ? 'disabled' : ''}>Appliquer mode</button>
@@ -4257,7 +4258,7 @@ function renderSwarmAgentWorkspace(opts) {
             : `<button type="button" class="primary" data-act="swarm-agent-start" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}">${ic('play')} D&eacute;marrer</button>`) : ''}
           ${activeRunner === 'autoclaw' && agName ? (acRun
             ? `<button type="button" class="danger" data-act="swarm-ac-stop" data-profile="${esc(agName)}">${ic('stop')} Fermer fen&ecirc;tre</button>`
-            : `<button type="button" class="primary" data-act="swarm-ac-launch" data-profile="${esc(agName)}">${ic('external')} Fen&ecirc;tre AutoClaw</button>`) : ''}
+            : `<button type="button" class="primary" data-act="swarm-ac-launch" data-profile="${esc(agName)}">${ic('external')} Fen&ecirc;tre Zcode</button>`) : ''}
           ${consoleTgt ? `<button type="button" data-act="swarm-open-console" data-target="${esc(consoleTgt)}" data-agent="${esc(agName)}" data-inst="${esc(instId)}">${ic('terminal')} Dialoguer</button>` : ''}
           ${resServerId && isResUp && swarmResHasCap(resServerId, 'has_reload', 'reload') ? `<button type="button" data-act="swarm-res-reload" data-id="${esc(resServerId)}">Reload .env</button>` : ''}
           ${resServerId && isResUp ? `<button type="button" data-act="swarm-res-sess-reset" data-id="${esc(resServerId)}">Nouvelle session</button>` : ''}
@@ -4270,7 +4271,7 @@ function renderSwarmAgentWorkspace(opts) {
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Harnais</span>
           <span class="sw-akpi-val">${esc(activeRunner)}</span>
-          <span class="sw-akpi-sub">${activeRunner === 'autoclaw' ? esc(acAcc || (acRun ? 'fen\u00eatre ouverte' : 'profil AutoClaw')) : esc(model.provider || (activeRunner === 'hermes' ? 'config.yaml' : 'settings.json'))}</span>
+          <span class="sw-akpi-sub">${activeRunner === 'autoclaw' ? esc(acAcc || (acRun ? 'fen\u00eatre ouverte' : 'profil Zcode')) : esc(model.provider || (activeRunner === 'hermes' ? 'config.yaml' : 'settings.json'))}</span>
         </div>
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Mod&egrave;le IA</span>
@@ -5067,7 +5068,7 @@ async function swarmCreateSubmit() {
     return;
   }
   if (isAutoclaw && !/^[A-Za-z0-9_-]{2,40}$/.test(name)) {
-    toast('AutoClaw exige un identifiant de 2 \u00e0 40 caract\u00e8res [A-Za-z0-9_-]', 'err', 3500);
+    toast('Zcode exige un identifiant de 2 \u00e0 40 caract\u00e8res [A-Za-z0-9_-]', 'err', 3500);
     return;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
@@ -5583,10 +5584,10 @@ async function swarmCfgSetAcMode() {
   if (!swarmCfgAgent || !swarmSelectedInst) return;
   const runner = swarmActiveCfgRunner();
   const mode = (document.getElementById('swQuickAcMode')?.value || '').trim();
-  if (!mode) { toast('Mode AutoClaw requis', 'err', 2200); return; }
+  if (!mode) { toast('Mode Zcode requis', 'err', 2200); return; }
   const j = await postAction({action: 'swarm_update_config', instance_id: swarmSelectedInst, name: swarmCfgAgent, runner, mode});
   if (j && j.ok) {
-    toast(`Mode AutoClaw mis \u00e0 jour : ${mode}`, 'ok', 2400);
+    toast(`Mode Zcode mis \u00e0 jour : ${mode}`, 'ok', 2400);
     await swarmLoadConfig(swarmSelectedInst, swarmCfgAgent, runner, activeView !== 'swarm' || Boolean(swarmInspectedAgent));
   }
 }
@@ -6260,7 +6261,7 @@ async function swarmAgentCloneHarness(instId, name, curRunner) {
     return;
   }
   if (rTarget === 'autoclaw' && !/^[A-Za-z0-9_-]{2,40}$/.test(newName)) {
-    toast('AutoClaw exige un identifiant de 2 \u00e0 40 caract\u00e8res [A-Za-z0-9_-]', 'err', 3200);
+    toast('Zcode exige un identifiant de 2 \u00e0 40 caract\u00e8res [A-Za-z0-9_-]', 'err', 3200);
     return;
   }
   const filesMap = (swarmCfgData && swarmCfgData.files) || {};
@@ -6518,7 +6519,7 @@ function renderSwarmAutoclawTab(insts, agents) {
 
   const doctorHtml = swarmAutoclawDoctor ? `<div class="sw-panel sw-ac-detail">
     <div class="sw-panel-head">
-      <span>Diagnostic AutoClaw (doctor)</span>
+      <span>Diagnostic Zcode (doctor)</span>
       <button type="button" data-act="swarm-ac-doctor-close">Fermer</button>
     </div>
     <div class="sw-panel-body">
@@ -6571,12 +6572,12 @@ function renderSwarmAutoclawTab(insts, agents) {
           </div>
         </div>`;
       }).join('')}</div>`
-    : `<div class="sw-empty">${profiles.length ? 'Aucun profil AutoClaw ne correspond aux filtres courants.' : 'Aucun profil AutoClaw d\u00e9tect\u00e9 dans le dossier des profils.'}</div>`;
+    : `<div class="sw-empty">${profiles.length ? 'Aucun profil Zcode ne correspond aux filtres courants.' : 'Aucun profil Zcode d\u00e9tect\u00e9 dans le dossier des profils.'}</div>`;
 
   return `<div class="sw-ac-wrap">
     <div class="sw-ac-banner">
       <div class="sw-ac-banner-l">
-        <span title="${esc(meta.installHint || '')}" class="tag ${meta.installed === false ? 'sw-off' : 'sw-idle'}">${meta.installed === false ? 'AutoClaw absent' : ('AutoClaw' + (meta.version ? ' v' + esc(meta.version) : ' install\u00e9'))}</span>
+        <span title="${esc(meta.installHint || '')}" class="tag ${meta.installed === false ? 'sw-off' : 'sw-idle'}">${meta.installed === false ? 'Zcode absent' : ('Zcode' + (meta.version ? ' v' + esc(meta.version) : ' install\u00e9'))}</span>
         <span class="tag ${meta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${meta.engineInstalled === false ? 'zcode.cjs absent' : 'moteur zcode.cjs pr\u00eat'}</span>
         <span class="d-meta-pill">${esc(String(profiles.length))} profil(s)</span>
         <span class="d-meta-pill">${esc(String(connectedCount))} connect&eacute;(s)</span>
@@ -6599,7 +6600,7 @@ function renderSwarmAutoclawTab(insts, agents) {
       <div class="sw-toolbar">
         <div class="sw-search-wrap">
           ${ic('search')}
-          <input id="swAcSearch" placeholder="Rechercher un profil ou un compte\u2026" value="${esc(swarmAutoclawSearch)}" data-act="swarm-ac-search" aria-label="Rechercher un profil AutoClaw">
+          <input id="swAcSearch" placeholder="Rechercher un profil ou un compte\u2026" value="${esc(swarmAutoclawSearch)}" data-act="swarm-ac-search" aria-label="Rechercher un profil Zcode">
         </div>
         <button type="button" class="exp-pill ${swarmAutoclawFilter === 'all' ? 'sel' : ''}" data-act="swarm-ac-filter" data-mode="all">Tous (${esc(String(profiles.length))})</button>
         <button type="button" class="exp-pill ${swarmAutoclawFilter === 'running' ? 'sel' : ''}" data-act="swarm-ac-filter" data-mode="running">Ouvertes (${esc(String(runningCount))})</button>
@@ -6640,7 +6641,7 @@ async function swarmAcRefresh() {
   const j = await postAction(payload);
   if (j && j.ok && j.data) {
     swarmAutoclawLive = j.data;
-    toast('Profils AutoClaw actualis\u00e9s', 'ok', 2000);
+    toast('Profils Zcode actualis\u00e9s', 'ok', 2000);
     renderSwarmView(false);
   }
 }
@@ -6686,9 +6687,9 @@ async function swarmAcAction(op, profile) {
     const j = await postAction(payload);
     if (j && j.ok) {
       const msg = op === 'launch'
-        ? `Fen\u00eatre AutoClaw ouverte pour \u00ab ${profile} \u00bb`
+        ? `Fen\u00eatre Zcode ouverte pour \u00ab ${profile} \u00bb`
         : (op === 'stop'
-            ? `Fen\u00eatre AutoClaw ferm\u00e9e pour \u00ab ${profile} \u00bb`
+            ? `Fen\u00eatre Zcode ferm\u00e9e pour \u00ab ${profile} \u00bb`
             : `Profil \u00ab ${profile} \u00bb adopt\u00e9 comme agent autoclaw`);
       toast(msg, 'ok', 2600);
       swarmAutoclawLive = null;
@@ -6704,8 +6705,8 @@ async function swarmAcPurge(profile) {
   const instId = swarmAutoclawActiveInstId();
   if (!instId || !profile) { toast('Instance Swarm UP ou profil manquant', 'err', 2600); return; }
   const ok = await askConfirm({
-    title: `Purger le profil AutoClaw \u00ab ${profile} \u00bb ?`,
-    msg: 'Supprime d\u00e9finitivement le dossier du profil (compte et donn\u00e9es locales AutoClaw). Action irr\u00e9versible.',
+    title: `Purger le profil Zcode \u00ab ${profile} \u00bb ?`,
+    msg: 'Supprime d\u00e9finitivement le dossier du profil (compte et donn\u00e9es locales Zcode). Action irr\u00e9versible.',
     okLabel: 'Purger d\u00e9finitivement',
     danger: true,
   });
@@ -6715,7 +6716,7 @@ async function swarmAcPurge(profile) {
   try {
     const j = await postAction({action: 'swarm_autoclaw', instance_id: instId, op: 'purge', profile});
     if (j && j.ok) {
-      toast(`Profil AutoClaw \u00ab ${profile} \u00bb purg\u00e9`, 'ok', 2600);
+      toast(`Profil Zcode \u00ab ${profile} \u00bb purg\u00e9`, 'ok', 2600);
       swarmAutoclawLive = null;
       if (swarmAutoclawInspect && swarmAutoclawInspect.name === profile) swarmAutoclawInspect = null;
       await swarmRefresh(false);
@@ -6894,7 +6895,7 @@ function renderSwarmHarnessesTab(insts, agents) {
     },
     {
       id: 'autoclaw',
-      title: 'AutoClaw',
+      title: 'Zcode',
       meta: acMeta,
       sub: `${acProfiles.length} profil(s) \u00b7 ${acMeta.connected || 0} connect\u00e9(s) \u00b7 ${acMeta.running || 0} fen\u00eatre(s)`,
     },
@@ -6951,7 +6952,7 @@ function renderSwarmHarnessesTab(insts, agents) {
     </div>
     <div class="sw-toolbar">
       <button type="button" data-act="swarm-harness-check-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>${ic('refresh')} V&eacute;rifier MAJ</button>
-      <button type="button" class="${(m.installed === false || m.update_available) ? 'primary' : 'sw-btn-quiet'}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''} title="${m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger l\u2019installeur desktop AutoClaw' : 'T\u00e9l\u00e9charger et installer ' + esc(activeCard.title)) : (m.update_available ? 'Installer la derni\u00e8re version' : 'D\u00e9j\u00e0 \u00e0 jour : r\u00e9installe la version courante (confirmation demand\u00e9e)')}">${ic('download')} ${busyCur ? (m.installed === false ? 'Installation\u2026' : 'Mise \u00e0 jour\u2026') : (m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger' : 'Installer') : (m.update_available ? 'Mettre \u00e0 jour' : 'R\u00e9installer'))}</button>
+      <button type="button" class="${(m.installed === false || m.update_available) ? 'primary' : 'sw-btn-quiet'}" data-act="swarm-harness-update" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''} title="${m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger l\u2019installeur desktop Zcode' : 'T\u00e9l\u00e9charger et installer ' + esc(activeCard.title)) : (m.update_available ? 'Installer la derni\u00e8re version' : 'D\u00e9j\u00e0 \u00e0 jour : r\u00e9installe la version courante (confirmation demand\u00e9e)')}">${ic('download')} ${busyCur ? (m.installed === false ? 'Installation\u2026' : 'Mise \u00e0 jour\u2026') : (m.installed === false ? (activeId === 'autoclaw' ? 'T\u00e9l\u00e9charger' : 'Installer') : (m.update_available ? 'Mettre \u00e0 jour' : 'R\u00e9installer'))}</button>
       <button type="button" data-act="swarm-harness-refresh" data-harness="${esc(activeId)}" ${busyCur ? 'disabled' : ''}>Actualiser</button>
     </div>
   </div>`;
@@ -6973,7 +6974,7 @@ function renderSwarmHarnessesTab(insts, agents) {
     const acLoginBusy = Boolean(swarmHarnessBusy.autoclaw || busyAll);
     const acAuthPanel = `<div class="sw-panel sw-mb10">
       <div class="sw-panel-head">
-        <span>Connexion compte AutoClaw / zcode (OAuth)</span>
+        <span>Connexion compte Zcode (OAuth)</span>
         <div class="sw-toolbar">
           <button type="button" class="primary" data-act="swarm-harness-login" data-harness="autoclaw" ${acLoginBusy ? 'disabled' : ''}>${ic('lock')} Connexion zcode (URL)</button>
           <button type="button" data-act="swarm-harness-logout" data-harness="autoclaw" ${acLoginBusy ? 'disabled' : ''}>D&eacute;connecter</button>
@@ -7415,7 +7416,7 @@ async function swarmHarnessUpdate(harness) {
   const isInstall = meta.installed === false;
   if (isInstall && harness === 'autoclaw') {
     window.open('https://autoclaw.z.ai', '_blank', 'noopener,noreferrer');
-    toast('Page de t\u00e9l\u00e9chargement AutoClaw ouverte (https://autoclaw.z.ai)', 'info', 4000);
+    toast('Page de t\u00e9l\u00e9chargement Zcode ouverte (https://zcode.z.ai)', 'info', 4000);
     return;
   }
   if (isInstall && typeof askConfirm === 'function') {
@@ -7773,7 +7774,7 @@ function renderSwarmQuickGuide(insts, ress, agents) {
         <div class="sw-guide-num">${step1Done ? ic('check') : '1'}</div>
         <div class="sw-guide-body">
           <b>1. V&eacute;rifier un moteur IA (Harnais)</b>
-          <p>Hermes, Claude Code, Antigravity ou AutoClaw : v&eacute;rifiez la version et vos comptes connect&eacute;s.</p>
+          <p>Hermes, Claude Code, Antigravity ou Zcode : v&eacute;rifiez la version et vos comptes connect&eacute;s.</p>
           <button type="button" data-act="swarm-tab" data-tab="harnesses">Ouvrir Harnais &amp; Comptes</button>
         </div>
       </div>

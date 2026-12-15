@@ -1,3 +1,9 @@
+## [0.8.70] — 2026-12-14
+
+### Harnais Zcode (anciennement AutoClaw)
+- **Détection & runtime Zcode (`src/swarm/autoclaw.rs`, `src/swarm/login.rs`, `src/swarm/harnesses.rs`)** : recherche prioritaire de `ZCode.exe` / `ZCode` (`%LOCALAPPDATA%/Programs/ZCode`, `ZCODE_BIN`, `ZCODE_ENGINE`, `ZCODE_PROFILES_ROOT`), détection du moteur `resources/glm/zcode.cjs`, lecture automatique de la version via `zcode.cjs --version` et suivi des processus `ZCode.exe` (avec repli legacy `AutoClaw2` et alias `"zcode"`).
+- **Renommage UI (`src/ui/swarm.js`, `src/ui/app.js`, `src/ui.rs`)** : remplacement des libellés visibles « AutoClaw » par **Zcode** (`zcode`) dans l'onglet Moteurs IA, le studio d'agents, les badges de harnais et les réglages de mises à jour.
+
 ## [0.8.69] — 2026-12-14
 
 ### Sécurité & dépendances — `russh 0.66.1` (`ring`)

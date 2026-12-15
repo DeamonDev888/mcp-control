@@ -114,7 +114,7 @@ pub fn invalidate_cache(harness: &str) {
                 *c = None;
             }
         }
-        if harness == "all" || harness == "autoclaw" {
+        if harness == "all" || harness == "autoclaw" || harness == "zcode" {
             super::autoclaw::invalidate_cache();
         }
         if harness == "all" || harness == "opencode" {
@@ -274,7 +274,7 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
         "claude" => Some("2.1.15".to_string()),
         "hermes" => Some("0.9.2".to_string()),
         "antigravity" => Some("1.5.24".to_string()),
-        "autoclaw" => current_version.map(String::from),
+        "autoclaw" | "zcode" => current_version.map(String::from),
         "opencode" => Some("1.1.5".to_string()),
         "grokbot" => current_version.map(String::from),
         _ => None,
@@ -305,7 +305,7 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
 pub fn run_harness_update(harness: &str) -> Result<Value, String> {
     if !matches!(
         harness,
-        "claude" | "hermes" | "antigravity" | "autoclaw" | "opencode" | "grokbot"
+        "claude" | "hermes" | "antigravity" | "autoclaw" | "zcode" | "opencode" | "grokbot"
     ) {
         return Err(format!("harnais inconnu : {harness}"));
     }
@@ -1615,13 +1615,13 @@ pub fn check_harness_update(harness: &str, current_version: Option<&str>) -> Val
                 Some("V\u{00e9}rification via agy CLI".to_string()),
             )
         }
-        "autoclaw" => (
+        "autoclaw" | "zcode" => (
             current_version.map(String::from),
             Some(
                 if cfg!(any(windows, target_os = "macos")) {
-                    "Mise \u{00e0} jour g\u{00e9}r\u{00e9}e par l'application desktop AutoClaw"
+                    "Mise \u{00e0} jour g\u{00e9}r\u{00e9}e par l'application desktop Zcode"
                 } else {
-                    "Linux : mise \u{00e0} jour par r\u{00e9}installation du paquet AutoClaw"
+                    "Linux : mise \u{00e0} jour par r\u{00e9}installation du paquet Zcode"
                 }
                 .to_string(),
             ),
@@ -1710,15 +1710,15 @@ fn install_command_for(harness: &str) -> Option<(PathBuf, Vec<String>)> {
 
 #[cfg(not(test))]
 pub fn run_harness_update(harness: &str) -> Result<Value, String> {
-    if harness == "autoclaw" {
+    if harness == "autoclaw" || harness == "zcode" {
         return Ok(json!({
-            "harness": "autoclaw",
+            "harness": harness,
             "updated": false,
-            "docs_url": "https://autoclaw.z.ai",
+            "docs_url": "https://zcode.z.ai",
             "output": if cfg!(any(windows, target_os = "macos")) {
-                "AutoClaw est une application desktop : t\u{00e9}l\u{00e9}chargez ou mettez \u{00e0} jour AutoClaw depuis https://autoclaw.z.ai puis actualisez la sonde."
+                "Zcode est une application desktop : t\u{00e9}l\u{00e9}chargez ou mettez \u{00e0} jour Zcode depuis https://zcode.z.ai puis actualisez la sonde."
             } else {
-                "Linux : t\u{00e9}l\u{00e9}chargez le paquet AutoClaw officiel (https://autoclaw.z.ai) puis actualisez la sonde."
+                "Linux : t\u{00e9}l\u{00e9}chargez le paquet Zcode officiel (https://zcode.z.ai) puis actualisez la sonde."
             },
         }));
     }

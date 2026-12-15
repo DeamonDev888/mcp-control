@@ -5764,7 +5764,7 @@ function refreshHarnessesUpdSummary() {
   } else {
     cntEl.textContent = known > 0 ? '\u00c0 jour' : '\u2014';
     if (msgEl && !_harnessesUpdatingAll) {
-      msgEl.textContent = 'V\u00e9rifie et met \u00e0 jour tous les moteurs IA install\u00e9s (Hermes, Claude, Antigravity, AutoClaw, OpenCode, Grokbot) en local et sur vos machines SSH.';
+      msgEl.textContent = 'V\u00e9rifie et met \u00e0 jour tous les moteurs IA install\u00e9s (Hermes, Claude, Antigravity, Zcode, OpenCode, Grokbot) en local et sur vos machines SSH.';
       msgEl.classList.remove('tone-warn', 'tone-ok');
     }
   }

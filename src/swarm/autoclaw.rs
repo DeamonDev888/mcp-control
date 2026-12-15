@@ -98,14 +98,22 @@ pub fn probe_meta() -> Value {
 fn build_meta() -> Value {
     let bin = find_binary();
     let installed = bin.as_deref().is_some_and(|b| b.is_file());
+    let engine = bin.as_deref().map(engine_path);
+    let engine_installed = engine.as_deref().is_some_and(|e| e.is_file());
     let version = bin
         .as_deref()
         .and_then(|b| b.parent())
         .and_then(|dir| std::fs::read_to_string(dir.join("version")).ok())
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let engine = bin.as_deref().map(engine_path);
-    let engine_installed = engine.as_deref().is_some_and(|e| e.is_file());
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if let (Some(b), Some(e)) = (bin.as_deref(), engine.as_deref()) {
+                if b.is_file() && e.is_file() {
+                    return probe_engine_version(b, e);
+                }
+            }
+            None
+        });
     let root = profiles_root();
     let running = scan_running_dirs();
     let profiles = list_profiles(&root, &running);
@@ -146,13 +154,36 @@ fn os_label(os: Os) -> &'static str {
     }
 }
 
-/// Que faire quand AutoClaw est absent : où le chercher et comment le déclarer.
+/// Que faire quand Zcode est absent : où le chercher et comment le déclarer.
 pub(crate) fn install_hint(os: Os) -> &'static str {
     match os {
-        Os::Windows => "Installer AutoClaw (installeur Windows de Z.AI) : %LOCALAPPDATA%/Programs/AutoClaw2, ou définir AUTOCLAW_BIN.",
-        Os::Macos => "Installer AutoClaw2.app dans /Applications, ou définir AUTOCLAW_BIN.",
-        Os::Linux => "Installer le paquet Linux d'AutoClaw (site officiel Z.AI) sous /opt/AutoClaw2, ~/.local/share/AutoClaw2 ou /usr/local/bin ; ailleurs, définir AUTOCLAW_BIN (et AUTOCLAW_ENGINE si le moteur zcode.cjs est séparé).",
+        Os::Windows => "Installer Zcode (installeur Windows de Z.AI) : %LOCALAPPDATA%/Programs/ZCode, ou définir ZCODE_BIN.",
+        Os::Macos => "Installer ZCode.app dans /Applications, ou définir ZCODE_BIN.",
+        Os::Linux => "Installer le paquet Linux de Zcode (site officiel Z.AI) sous /opt/ZCode, ~/.local/share/ZCode ou /usr/local/bin ; ailleurs, définir ZCODE_BIN (et ZCODE_ENGINE si le moteur zcode.cjs est séparé).",
     }
+}
+
+#[cfg(not(test))]
+fn probe_engine_version(bin: &Path, engine: &Path) -> Option<String> {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg(engine)
+        .arg("--version")
+        .env("ELECTRON_RUN_AS_NODE", "1")
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    s.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(String::from)
 }
 
 /// Fiche minimale par profil : nom, compte public, nombre de modèles, fenêtre ouverte.
@@ -324,16 +355,23 @@ impl Os {
     }
 }
 
-/// Noms de l'exécutable à chercher dans le `PATH`.
+/// Noms de l'exécutable à chercher dans le `PATH` (ZCode prioritaire, repli AutoClaw2).
 pub(crate) fn binary_names(os: Os) -> &'static [&'static str] {
     match os {
-        Os::Windows => &["AutoClaw2.exe", "autoclaw2.exe"],
-        Os::Macos | Os::Linux => &["AutoClaw2", "autoclaw2", "AutoClaw", "autoclaw"],
+        Os::Windows => &["ZCode.exe", "zcode.exe", "AutoClaw2.exe", "autoclaw2.exe"],
+        Os::Macos | Os::Linux => &[
+            "ZCode",
+            "zcode",
+            "AutoClaw2",
+            "autoclaw2",
+            "AutoClaw",
+            "autoclaw",
+        ],
     }
 }
 
 /// Emplacements d'installation usuels, par ordre de priorité (purs : testables sans disque).
-/// Linux : paquet `.deb`/`.rpm` (`/opt`), AppImage extraite ou rangée dans le home, `/usr/local`.
+/// ZCode prioritaire, avec repli sur les anciens emplacements AutoClaw2.
 pub(crate) fn binary_candidates(
     os: Os,
     home: &Path,
@@ -346,6 +384,12 @@ pub(crate) fn binary_candidates(
             let local = local
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| home.join("AppData").join("Local"));
+            v.push(local.join("Programs").join("ZCode").join("ZCode.exe"));
+            v.extend(
+                program_files
+                    .iter()
+                    .map(|p| p.join("ZCode").join("ZCode.exe")),
+            );
             v.push(
                 local
                     .join("Programs")
@@ -359,24 +403,38 @@ pub(crate) fn binary_candidates(
             );
             v
         }
-        Os::Macos => ["/Applications", "~"]
-            .iter()
-            .map(|base| {
-                let root = if *base == "~" {
-                    home.join("Applications")
-                } else {
-                    PathBuf::from(base)
-                };
-                root.join("AutoClaw2.app")
-                    .join("Contents")
-                    .join("MacOS")
-                    .join("AutoClaw2")
-            })
-            .collect(),
+        Os::Macos => {
+            let mut v = Vec::new();
+            for (app, exe) in [("ZCode.app", "ZCode"), ("AutoClaw2.app", "AutoClaw2")] {
+                for base in ["/Applications", "~"] {
+                    let root = if base == "~" {
+                        home.join("Applications")
+                    } else {
+                        PathBuf::from(base)
+                    };
+                    v.push(root.join(app).join("Contents").join("MacOS").join(exe));
+                }
+            }
+            v
+        }
         Os::Linux => {
             let mut v: Vec<PathBuf> = Vec::new();
-            for dir in ["AutoClaw2", "AutoClaw", "autoclaw2", "autoclaw"] {
-                for exe in ["AutoClaw2", "autoclaw2", "AutoClaw", "autoclaw"] {
+            for dir in [
+                "ZCode",
+                "zcode",
+                "AutoClaw2",
+                "AutoClaw",
+                "autoclaw2",
+                "autoclaw",
+            ] {
+                for exe in [
+                    "ZCode",
+                    "zcode",
+                    "AutoClaw2",
+                    "autoclaw2",
+                    "AutoClaw",
+                    "autoclaw",
+                ] {
                     v.push(PathBuf::from("/opt").join(dir).join(exe));
                 }
             }
@@ -385,16 +443,24 @@ pub(crate) fn binary_candidates(
                 home.join("Applications"),
                 home.to_path_buf(),
             ] {
-                for dir in ["AutoClaw2", "AutoClaw", "autoclaw2", "autoclaw"] {
-                    for exe in ["AutoClaw2", "autoclaw2"] {
+                for dir in [
+                    "ZCode",
+                    "zcode",
+                    "AutoClaw2",
+                    "AutoClaw",
+                    "autoclaw2",
+                    "autoclaw",
+                ] {
+                    for exe in ["ZCode", "zcode", "AutoClaw2", "autoclaw2"] {
                         v.push(base.join(dir).join(exe));
                     }
                     // AppImage extraite (`--appimage-extract`).
+                    v.push(base.join(dir).join("squashfs-root").join("ZCode"));
                     v.push(base.join(dir).join("squashfs-root").join("AutoClaw2"));
                 }
             }
             for dir in ["/usr/local/bin", "/usr/bin"] {
-                for exe in ["AutoClaw2", "autoclaw2"] {
+                for exe in ["zcode", "ZCode", "AutoClaw2", "autoclaw2"] {
                     v.push(PathBuf::from(dir).join(exe));
                 }
             }
@@ -403,21 +469,26 @@ pub(crate) fn binary_candidates(
     }
 }
 
-/// Moteur `zcode.cjs` embarqué : à côté du binaire (`resources/vendor/zcode/`), ou dans le
-/// `.app` sous macOS (`Contents/Resources/app/vendor/zcode/`).
+/// Moteur `zcode.cjs` embarqué : `resources/glm/zcode.cjs` (ZCode) ou
+/// `resources/vendor/zcode/zcode.cjs` (AutoClaw2), et variantes macOS/AppImage.
 pub(crate) fn engine_candidates(os: Os, binary: &Path) -> Vec<PathBuf> {
-    let bundled = |resources: PathBuf| resources.join("vendor").join("zcode").join("zcode.cjs");
+    let glm = |resources: PathBuf| resources.join("glm").join("zcode.cjs");
+    let vendor = |resources: PathBuf| resources.join("vendor").join("zcode").join("zcode.cjs");
     let mut v = Vec::new();
     if os == Os::Macos {
         if let Some(contents) = binary.ancestors().nth(2) {
-            v.push(bundled(contents.join("Resources").join("app")));
-            v.push(bundled(contents.join("Resources")));
+            v.push(glm(contents.join("Resources")));
+            v.push(glm(contents.join("Resources").join("app")));
+            v.push(vendor(contents.join("Resources").join("app")));
+            v.push(vendor(contents.join("Resources")));
         }
     }
     if let Some(dir) = binary.parent() {
-        v.push(bundled(dir.join("resources")));
+        v.push(glm(dir.join("resources")));
+        v.push(glm(dir.join("resources").join("app")));
+        v.push(vendor(dir.join("resources")));
         // AppImage extraite / paquets qui rangent l'application sous `resources/app`.
-        v.push(bundled(dir.join("resources").join("app")));
+        v.push(vendor(dir.join("resources").join("app")));
     }
     v
 }
@@ -432,7 +503,7 @@ fn find_on_path(names: &[&str]) -> Option<PathBuf> {
 
 #[cfg(not(test))]
 fn find_binary() -> Option<PathBuf> {
-    if let Some(p) = env_path("AUTOCLAW_BIN") {
+    if let Some(p) = env_path("ZCODE_BIN").or_else(|| env_path("AUTOCLAW_BIN")) {
         return Some(p);
     }
     let os = Os::current();
@@ -452,7 +523,7 @@ fn find_binary() -> Option<PathBuf> {
 
 #[cfg(not(test))]
 fn engine_path(binary: &Path) -> PathBuf {
-    if let Some(p) = env_path("AUTOCLAW_ENGINE") {
+    if let Some(p) = env_path("ZCODE_ENGINE").or_else(|| env_path("AUTOCLAW_ENGINE")) {
         return p;
     }
     let candidates = engine_candidates(Os::current(), binary);
@@ -466,21 +537,26 @@ fn engine_path(binary: &Path) -> PathBuf {
 
 #[cfg(not(test))]
 fn profiles_root() -> PathBuf {
-    if let Some(p) = env_path("AUTOCLAW_PROFILES_ROOT") {
+    if let Some(p) = env_path("ZCODE_PROFILES_ROOT").or_else(|| env_path("AUTOCLAW_PROFILES_ROOT"))
+    {
         return p;
     }
     let home = env_path("USERPROFILE")
         .or_else(|| env_path("HOME"))
         .unwrap_or_default();
+    let zcode_root = home.join("ZCode-profils");
+    if zcode_root.is_dir() {
+        return zcode_root;
+    }
     home.join("AutoClaw-profils")
 }
 
-/// Dossiers de données des fenêtres AutoClaw ouvertes : relevé du gestionnaire de
+/// Dossiers de données des fenêtres Zcode / AutoClaw ouvertes : relevé du gestionnaire de
 /// tâches (JSON `Get-CimInstance` sous Windows, `ps -axo` ailleurs), dédupliqué.
 #[cfg(not(test))]
 fn scan_running_dirs() -> Vec<String> {
     let text = if cfg!(windows) {
-        let script = "Get-CimInstance Win32_Process -Filter \"Name='AutoClaw2.exe'\" | \
+        let script = "Get-CimInstance Win32_Process -Filter \"Name='ZCode.exe' OR Name='AutoClaw2.exe'\" | \
                       Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress";
         crate::probe::system_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -558,9 +634,11 @@ mod linux_tests {
     fn linux_cherche_opt_home_appimage_puis_usr() {
         let home = Path::new("/home/demon");
         let c = binary_candidates(Os::Linux, home, None, &[]);
-        assert_eq!(c[0], Path::new("/opt/AutoClaw2/AutoClaw2"));
-        assert!(c.contains(&home.join(".local/share/AutoClaw2/AutoClaw2")));
-        assert!(c.contains(&home.join("Applications/AutoClaw2/squashfs-root/AutoClaw2")));
+        assert_eq!(c[0], Path::new("/opt/ZCode/ZCode"));
+        assert!(c.contains(&PathBuf::from("/opt/AutoClaw2/AutoClaw2")));
+        assert!(c.contains(&home.join(".local/share/ZCode/ZCode")));
+        assert!(c.contains(&home.join("Applications/ZCode/squashfs-root/ZCode")));
+        assert!(c.contains(&PathBuf::from("/usr/local/bin/zcode")));
         assert!(c.contains(&PathBuf::from("/usr/local/bin/autoclaw2")));
         assert!(c.iter().all(|p| !p.to_string_lossy().contains(".exe")));
     }
@@ -569,35 +647,44 @@ mod linux_tests {
     fn windows_et_macos_gardent_leurs_emplacements() {
         let home = Path::new("C:/Users/u");
         let w = binary_candidates(Os::Windows, home, None, &[PathBuf::from("C:/PF")]);
-        assert!(w[0].ends_with("AppData/Local/Programs/AutoClaw2/AutoClaw2.exe"));
-        assert!(w[1].ends_with("AutoClaw2/AutoClaw2.exe"));
+        assert!(w[0].ends_with("AppData/Local/Programs/ZCode/ZCode.exe"));
+        assert!(w[1].ends_with("ZCode/ZCode.exe"));
+        assert!(w
+            .iter()
+            .any(|p| p.ends_with("AppData/Local/Programs/AutoClaw2/AutoClaw2.exe")));
         let m = binary_candidates(Os::Macos, Path::new("/Users/u"), None, &[]);
         assert_eq!(
             m[0],
-            Path::new("/Applications/AutoClaw2.app/Contents/MacOS/AutoClaw2")
+            Path::new("/Applications/ZCode.app/Contents/MacOS/ZCode")
         );
+        assert!(m.contains(&PathBuf::from(
+            "/Applications/AutoClaw2.app/Contents/MacOS/AutoClaw2"
+        )));
     }
 
     #[test]
     fn moteur_a_cote_du_binaire_et_dans_le_app_macos() {
-        let l = engine_candidates(Os::Linux, Path::new("/opt/AutoClaw2/AutoClaw2"));
-        assert_eq!(
-            l[0],
-            Path::new("/opt/AutoClaw2/resources/vendor/zcode/zcode.cjs")
-        );
+        let l = engine_candidates(Os::Linux, Path::new("/opt/ZCode/ZCode"));
+        assert_eq!(l[0], Path::new("/opt/ZCode/resources/glm/zcode.cjs"));
+        assert!(l.contains(&PathBuf::from(
+            "/opt/ZCode/resources/vendor/zcode/zcode.cjs"
+        )));
         let m = engine_candidates(
             Os::Macos,
-            Path::new("/Applications/AutoClaw2.app/Contents/MacOS/AutoClaw2"),
+            Path::new("/Applications/ZCode.app/Contents/MacOS/ZCode"),
         );
         assert_eq!(
             m[0],
-            Path::new("/Applications/AutoClaw2.app/Contents/Resources/app/vendor/zcode/zcode.cjs")
+            Path::new("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs")
         );
+        assert!(m.contains(&PathBuf::from(
+            "/Applications/ZCode.app/Contents/Resources/app/vendor/zcode/zcode.cjs"
+        )));
     }
 
     #[test]
     fn le_conseil_d_installation_depend_du_systeme() {
-        assert!(install_hint(Os::Linux).contains("/opt/AutoClaw2"));
+        assert!(install_hint(Os::Linux).contains("/opt/ZCode"));
         assert!(install_hint(Os::Windows).contains("LOCALAPPDATA"));
     }
 
@@ -606,6 +693,8 @@ mod linux_tests {
         assert!(binary_names(Os::Windows)
             .iter()
             .all(|n| n.ends_with(".exe")));
+        assert_eq!(binary_names(Os::Windows)[0], "ZCode.exe");
+        assert!(binary_names(Os::Linux).contains(&"zcode"));
         assert!(binary_names(Os::Linux).contains(&"autoclaw2"));
     }
 }
