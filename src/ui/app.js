@@ -4459,6 +4459,7 @@ function openSettingsDlg() {
     setHidden(document.getElementById('updProgRow'), true);
   }
   refreshStoreUpdSummary();
+  refreshHarnessesUpdSummary();
   const row = document.getElementById('resetMsgRow');
   if (row) row.hidden = true;
   document.getElementById('resetMsg').textContent = '';
@@ -5731,6 +5732,167 @@ async function updateAllStoreServers(btn) {
     if (progRow) setHidden(progRow, true);
   }
 }
+let _harnessesUpdatingAll = false;
+function refreshHarnessesUpdSummary() {
+  const cntEl = document.getElementById('sHarnessesUpdCount');
+  const msgEl = document.getElementById('harnessesUpdMsg');
+  const progRow = document.getElementById('harnessesUpdProgRow');
+  if (progRow && !_harnessesUpdatingAll) setHidden(progRow, true);
+  if (!cntEl) return;
+  const ids = ['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode', 'grokbot'];
+  const hosts = (typeof swarmHarnessHosts === 'function')
+    ? swarmHarnessHosts()
+    : [{ id: 'local', label: 'Cette machine', isRemote: false }];
+  let avail = 0;
+  let known = 0;
+  if (typeof swarmHarnessMetaFor === 'function') {
+    for (const h of hosts) {
+      for (const id of ids) {
+        const m = swarmHarnessMetaFor(id, h.id) || {};
+        if (m.installed !== undefined) known++;
+        if (m.installed !== false && m.update_available) avail++;
+      }
+    }
+  }
+  if (avail > 0) {
+    cntEl.textContent = avail + ' MAJ';
+    if (msgEl && !_harnessesUpdatingAll) {
+      msgEl.textContent = avail + ' harnais Swarm Control ' + (avail > 1 ? 'ont' : 'a') + ' une mise \u00e0 jour disponible.';
+      msgEl.classList.remove('tone-ok');
+      msgEl.classList.add('tone-warn');
+    }
+  } else {
+    cntEl.textContent = known > 0 ? '\u00c0 jour' : '\u2014';
+    if (msgEl && !_harnessesUpdatingAll) {
+      msgEl.textContent = 'V\u00e9rifie et met \u00e0 jour tous les moteurs IA install\u00e9s (Hermes, Claude, Antigravity, AutoClaw, OpenCode, Grokbot) en local et sur vos machines SSH.';
+      msgEl.classList.remove('tone-warn', 'tone-ok');
+    }
+  }
+}
+async function updateAllSwarmHarnesses(btn) {
+  if (_harnessesUpdatingAll) return;
+  _harnessesUpdatingAll = true;
+  const b = btn || document.getElementById('btnHarnessesUpdAll');
+  const origHtml = b ? b.innerHTML : '';
+  const cntEl = document.getElementById('sHarnessesUpdCount');
+  const msgEl = document.getElementById('harnessesUpdMsg');
+  const progRow = document.getElementById('harnessesUpdProgRow');
+  const progPhase = document.getElementById('harnessesUpdProgPhase');
+  const progMeta = document.getElementById('harnessesUpdProgMeta');
+  const progBar = document.getElementById('harnessesUpdProgBar');
+  if (b) {
+    b.disabled = true;
+    b.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Mise \u00e0 jour\u2026';
+  }
+  if (progRow) setHidden(progRow, false);
+  if (progBar) { progBar.removeAttribute('value'); progBar.max = 100; }
+  const hosts = (typeof swarmHarnessHosts === 'function')
+    ? swarmHarnessHosts()
+    : [{ id: 'local', label: 'Cette machine', isRemote: false }];
+  const targets = [];
+  const checkErrors = [];
+  try {
+    for (let hi = 0; hi < hosts.length; hi++) {
+      const h = hosts[hi];
+      if (progPhase) {
+        progPhase.textContent = 'V\u00e9rification des harnais sur ' + (h.label || h.id) + '\u2026';
+      }
+      if (progMeta) progMeta.textContent = hosts.length > 1 ? ((hi + 1) + '/' + hosts.length) : '';
+      const payload = { action: 'swarm_harness_action', op: 'check_update', harness: 'all' };
+      if (h.id !== 'local') payload.host = h.id;
+      const j = await postAction(payload, { quiet: true });
+      if (j && j.ok) {
+        if (typeof swarmApplyHarnessPayload === 'function') swarmApplyHarnessPayload(j, h.id);
+        const res = j.results || {};
+        for (const [harness, info] of Object.entries(res)) {
+          if (harness === 'autoclaw') continue;
+          const meta = (j[harness] && typeof j[harness] === 'object') ? j[harness] : {};
+          if (meta.installed === false) continue;
+          if (info && info.update_available) {
+            targets.push({
+              host: h.id,
+              hostLabel: h.label || h.id,
+              harness,
+              currentVer: info.current_version || meta.version || '',
+              latestVer: info.latest_version || meta.latest_version || '',
+            });
+          }
+        }
+      } else {
+        checkErrors.push((h.label || h.id) + (j && j.error ? ' (' + j.error + ')' : ''));
+      }
+    }
+    if (!targets.length) {
+      if (cntEl) cntEl.textContent = checkErrors.length ? (checkErrors.length + ' erreur') : '\u00c0 jour';
+      if (msgEl) {
+        msgEl.textContent = checkErrors.length
+          ? 'Tous les harnais joignables sont \u00e0 jour (injoignables : ' + checkErrors.join(', ') + ').'
+          : 'Tous les harnais Swarm Control install\u00e9s (' + hosts.length + ' machine' + (hosts.length > 1 ? 's' : '') + ') sont d\u00e9j\u00e0 \u00e0 jour.';
+        msgEl.classList.remove(checkErrors.length ? 'tone-ok' : 'tone-warn');
+        msgEl.classList.add(checkErrors.length ? 'tone-warn' : 'tone-ok');
+      }
+      if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(false);
+      toast(checkErrors.length ? 'Harnais v\u00e9rifi\u00e9s (h\u00f4tes injoignables)' : 'Tous les harnais sont d\u00e9j\u00e0 \u00e0 jour', checkErrors.length ? 'err' : 'ok', 3200);
+      return;
+    }
+    if (cntEl) cntEl.textContent = targets.length + ' MAJ';
+    if (progBar) { progBar.max = targets.length; progBar.value = 0; }
+    let okCount = 0;
+    const failed = [];
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      const verTxt = (t.currentVer && t.latestVer)
+        ? (' (' + fmtStoreVer(t.currentVer) + ' \u2192 ' + fmtStoreVer(t.latestVer) + ')')
+        : (t.latestVer ? (' (' + fmtStoreVer(t.latestVer) + ')') : '');
+      if (progPhase) {
+        progPhase.textContent = 'Mise \u00e0 jour de ' + t.harness + verTxt + (t.host !== 'local' ? ' sur ' + t.hostLabel : '') + '\u2026';
+      }
+      if (progMeta) progMeta.textContent = (i + 1) + '/' + targets.length;
+      const payload = { action: 'swarm_harness_action', op: 'update', harness: t.harness };
+      if (t.host !== 'local') payload.host = t.host;
+      const j = await postAction(payload, { quiet: true });
+      if (j && j.ok) {
+        if (typeof swarmApplyHarnessPayload === 'function') swarmApplyHarnessPayload(j, t.host);
+        okCount++;
+      } else {
+        failed.push(t.harness + (t.host !== 'local' ? '@' + t.hostLabel : '') + (j && j.error ? ' (' + j.error + ')' : ''));
+      }
+      if (progBar) progBar.value = i + 1;
+    }
+    if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(false);
+    if (failed.length === 0) {
+      if (cntEl) cntEl.textContent = '\u00c0 jour';
+      if (msgEl) {
+        msgEl.textContent = 'Harnais mis \u00e0 jour : ' + okCount + ' moteur' + (okCount > 1 ? 's' : '') + ' IA actualis\u00e9' + (okCount > 1 ? 's' : '') + '.';
+        msgEl.classList.remove('tone-warn');
+        msgEl.classList.add('tone-ok');
+      }
+      toast('Harnais Swarm mis \u00e0 jour (' + okCount + ')', 'ok', 3500);
+    } else {
+      if (cntEl) cntEl.textContent = failed.length + ' \u00e9chec' + (failed.length > 1 ? 's' : '');
+      if (msgEl) {
+        msgEl.textContent = okCount + ' mis \u00e0 jour, ' + failed.length + ' \u00e9chec' + (failed.length > 1 ? 's' : '') + ' : ' + failed.slice(0, 3).join(', ') + (failed.length > 3 ? '\u2026' : '');
+        msgEl.classList.remove('tone-ok');
+        msgEl.classList.add('tone-warn');
+      }
+      toast(okCount + ' harnais mis \u00e0 jour, ' + failed.length + ' \u00e9chec(s)', 'err', 4500);
+    }
+  } catch (e) {
+    if (msgEl) {
+      msgEl.textContent = 'Impossible de mettre \u00e0 jour les harnais : ' + (e && e.message ? e.message : 'erreur');
+      msgEl.classList.remove('tone-ok');
+      msgEl.classList.add('tone-warn');
+    }
+    toast('Mise \u00e0 jour des harnais impossible', 'err', 3500);
+  } finally {
+    _harnessesUpdatingAll = false;
+    if (b) {
+      b.disabled = false;
+      b.innerHTML = origHtml || (ic('download') + ' Mettre \u00e0 jour les harnais');
+    }
+    if (progRow) setHidden(progRow, true);
+  }
+}
 async function checkStoreVersions(btn) {
   if (btn) {
     btn.disabled = true;
@@ -5748,6 +5910,7 @@ async function checkStoreVersions(btn) {
       if (selectedId && detailCache) renderDetail();
       const n = Object.keys(storeVersions).length;
       refreshStoreUpdSummary();
+  refreshHarnessesUpdSummary();
       toast('Versions v\u00e9rifi\u00e9es (' + n + ' serveurs)', 'ok', 2800);
     }
   } catch (e) {
@@ -7714,6 +7877,7 @@ const ACT = {
   'store-machine': () => setStoreTargetHost(),
   'store-check-versions': el => checkStoreVersions(el),
   'store-update-all': el => updateAllStoreServers(el),
+  'swarm-harnesses-update-all': el => updateAllSwarmHarnesses(el),
   'open-store-update': (el, ev) => { if (ev) ev.stopPropagation(); openStoreToUpdate(el.dataset.storeId, el.dataset.host); },
   'update-server': (el, ev) => { if (ev) ev.stopPropagation(); updateServerDirect(el.dataset.storeId, el.dataset.host, el.dataset.id, el); },
   'update-store': el => updateStore(el.dataset.id, el),

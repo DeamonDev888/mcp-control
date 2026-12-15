@@ -128,8 +128,13 @@ pub fn invalidate_cache(harness: &str) {
             }
         }
     }
-    #[cfg(test)]
-    let _ = harness;
+    if let Ok(mut u) = update_cache().lock() {
+        if harness == "all" {
+            u.clear();
+        } else {
+            u.remove(harness);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

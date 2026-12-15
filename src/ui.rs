@@ -554,6 +554,21 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
             </div>
             <progress id="storeUpdProgBar" class="upd-prog upd-prog-lg" max="100"></progress>
           </div>
+          <div class="set-row">
+            <div class="set-label"><span>Harnais Swarm Control</span>
+              <em id="harnessesUpdMsg">V&eacute;rifie et met &agrave; jour tous les moteurs IA install&eacute;s (Hermes, Claude, Antigravity, AutoClaw, OpenCode, Grokbot) en local et sur vos machines SSH.</em></div>
+            <div class="set-ctrl">
+              <span class="set-static" id="sHarnessesUpdCount">&ndash;</span>
+              <button type="button" id="btnHarnessesUpdAll" class="primary" data-act="swarm-harnesses-update-all" title="V&eacute;rifie les mises &agrave; jour de tous les harnais Swarm Control (local &amp; SSH) et met &agrave; jour ceux qui sont obsol&egrave;tes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 15.5V4m0 0L7.5 8.5M12 4l4.5 4.5'/><path d='M4 16.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-2.5'/></svg> Mettre &agrave; jour les harnais</button>
+            </div>
+          </div>
+          <div class="set-row col" id="harnessesUpdProgRow" hidden>
+            <div class="upd-set-head">
+              <span id="harnessesUpdProgPhase" class="upd-set-phase">Mise &agrave; jour des harnais&hellip;</span>
+              <span id="harnessesUpdProgMeta" class="upd-set-meta"></span>
+            </div>
+            <progress id="harnessesUpdProgBar" class="upd-prog upd-prog-lg" max="100"></progress>
+          </div>
         </div>
       </section>
 
@@ -2482,6 +2497,14 @@ mod tests {
                 && APP_JS.contains("async function updateAllStoreServers(")
                 && APP_JS.contains("'store-update-all'"),
             "Réglages > Mises à jour doit exposer le bouton « Mettre à jour la boutique » (store-update-all)"
+        );
+
+        assert!(
+            INDEX_HTML.contains(r#"id="btnHarnessesUpdAll""#)
+                && INDEX_HTML.contains(r#"data-act="swarm-harnesses-update-all""#)
+                && APP_JS.contains("async function updateAllSwarmHarnesses(")
+                && APP_JS.contains("'swarm-harnesses-update-all'"),
+            "Réglages > Mises à jour doit exposer le bouton « Mettre à jour les harnais » (swarm-harnesses-update-all)"
         );
     }
 
