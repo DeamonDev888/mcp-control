@@ -4458,6 +4458,7 @@ function openSettingsDlg() {
   } else {
     setHidden(document.getElementById('updProgRow'), true);
   }
+  refreshStoreUpdSummary();
   const row = document.getElementById('resetMsgRow');
   if (row) row.hidden = true;
   document.getElementById('resetMsg').textContent = '';
@@ -5595,6 +5596,141 @@ function fmtStoreVer(v) {
   if (!s) return '';
   return /^v/i.test(s) ? s : 'v' + s;
 }
+let _storeUpdatingAll = false;
+function refreshStoreUpdSummary() {
+  const cntEl = document.getElementById('sStoreUpdCount');
+  const msgEl = document.getElementById('storeUpdMsg');
+  const progRow = document.getElementById('storeUpdProgRow');
+  if (progRow && !_storeUpdatingAll) setHidden(progRow, true);
+  if (!cntEl || !state) return;
+  const srvs = (state.servers || []).filter(s => resolveStoreId(s));
+  const outdated = srvs.filter(s => srvUpdateInfo(s).hasUpdate);
+  if (outdated.length > 0) {
+    cntEl.textContent = outdated.length + ' MAJ';
+    if (msgEl && !_storeUpdatingAll) {
+      msgEl.textContent = outdated.length + ' serveur' + (outdated.length > 1 ? 's' : '') + ' de la boutique ' + (outdated.length > 1 ? 'ont' : 'a') + ' une mise \u00e0 jour disponible.';
+      msgEl.classList.remove('tone-ok');
+      msgEl.classList.add('tone-warn');
+    }
+  } else {
+    cntEl.textContent = srvs.length ? '\u00c0 jour' : '\u2014';
+    if (msgEl && !_storeUpdatingAll) {
+      msgEl.textContent = 'Actualise les versions en ligne (npm, PyPI, GitHub) et met \u00e0 jour tous les serveurs de la boutique install\u00e9s.';
+      msgEl.classList.remove('tone-warn', 'tone-ok');
+    }
+  }
+}
+async function updateAllStoreServers(btn) {
+  if (_storeUpdatingAll) return;
+  _storeUpdatingAll = true;
+  const b = btn || document.getElementById('btnStoreUpdAll');
+  const origHtml = b ? b.innerHTML : '';
+  const cntEl = document.getElementById('sStoreUpdCount');
+  const msgEl = document.getElementById('storeUpdMsg');
+  const progRow = document.getElementById('storeUpdProgRow');
+  const progPhase = document.getElementById('storeUpdProgPhase');
+  const progMeta = document.getElementById('storeUpdProgMeta');
+  const progBar = document.getElementById('storeUpdProgBar');
+  if (b) {
+    b.disabled = true;
+    b.innerHTML = '<span class="spin">' + ic('refresh') + '</span> Mise \u00e0 jour\u2026';
+  }
+  if (progRow) setHidden(progRow, false);
+  if (progPhase) progPhase.textContent = 'V\u00e9rification des derni\u00e8res versions (npm, PyPI, GitHub)\u2026';
+  if (progMeta) progMeta.textContent = '';
+  if (progBar) { progBar.removeAttribute('value'); progBar.max = 100; }
+  try {
+    const r = await fetch('/api/store-versions?refresh=1');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const v = await r.json();
+    if (v && typeof v === 'object') {
+      storeVersions = Object.assign(storeVersions || {}, v);
+    }
+    const catCount = storeVersions ? Object.keys(storeVersions).length : 0;
+    const targets = ((state && state.servers) || [])
+      .map(s => ({ srv: s, u: srvUpdateInfo(s) }))
+      .filter(x => x.u.storeId && x.u.hasUpdate);
+    if (!targets.length) {
+      if (cntEl) cntEl.textContent = '\u00c0 jour';
+      if (msgEl) {
+        msgEl.textContent = 'Catalogue actualis\u00e9 (' + catCount + ' serveurs) \u2014 tous les serveurs de la boutique install\u00e9s sont d\u00e9j\u00e0 \u00e0 jour.';
+        msgEl.classList.remove('tone-warn');
+        msgEl.classList.add('tone-ok');
+      }
+      if (progRow) setHidden(progRow, true);
+      renderStoreItems();
+      renderServers();
+      if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
+      toast('Boutique actualis\u00e9e \u2014 tout est d\u00e9j\u00e0 \u00e0 jour', 'ok', 3200);
+      return;
+    }
+    if (cntEl) cntEl.textContent = targets.length + ' MAJ';
+    if (progBar) { progBar.max = targets.length; progBar.value = 0; }
+    let okCount = 0;
+    const failed = [];
+    for (let i = 0; i < targets.length; i++) {
+      const { srv, u } = targets[i];
+      const nm = srv.label || u.storeId;
+      if (progPhase) {
+        progPhase.textContent = 'Mise \u00e0 jour de ' + nm + ' (' + fmtStoreVer(u.currentVer) + ' \u2192 ' + fmtStoreVer(u.latestVer) + ')' + (u.host !== 'local' ? ' sur ' + u.host : '') + '\u2026';
+      }
+      if (progMeta) progMeta.textContent = (i + 1) + '/' + targets.length;
+      const body = { action: 'update_store', id: u.storeId };
+      if (u.host !== 'local') body.host = u.host;
+      if (srv.id) body.server_id = srv.id;
+      const j = await postAction(body, { quiet: true });
+      if (j && j.ok) {
+        okCount++;
+        if (j.version) {
+          if (!storeVersions) storeVersions = {};
+          storeVersions[u.storeId] = j.version;
+        }
+      } else {
+        failed.push(nm + (j && j.error ? ' (' + j.error + ')' : ''));
+      }
+      if (progBar) progBar.value = i + 1;
+    }
+    _sigServers = '';
+    _sigDetail = '';
+    _detailEtag = null;
+    await load();
+    renderStoreItems();
+    renderServers();
+    if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
+    if (selectedId && detailCache) renderDetail();
+    if (failed.length === 0) {
+      if (cntEl) cntEl.textContent = '\u00c0 jour';
+      if (msgEl) {
+        msgEl.textContent = 'Boutique mise \u00e0 jour : ' + okCount + ' serveur' + (okCount > 1 ? 's' : '') + ' actualis\u00e9' + (okCount > 1 ? 's' : '') + ' (' + catCount + ' v\u00e9rifi\u00e9s).';
+        msgEl.classList.remove('tone-warn');
+        msgEl.classList.add('tone-ok');
+      }
+      toast('Boutique mise \u00e0 jour (' + okCount + ' serveur' + (okCount > 1 ? 's' : '') + ')', 'ok', 3500);
+    } else {
+      if (cntEl) cntEl.textContent = failed.length + ' \u00e9chec' + (failed.length > 1 ? 's' : '');
+      if (msgEl) {
+        msgEl.textContent = okCount + ' mis \u00e0 jour, ' + failed.length + ' \u00e9chec' + (failed.length > 1 ? 's' : '') + ' : ' + failed.slice(0, 3).join(', ') + (failed.length > 3 ? '\u2026' : '');
+        msgEl.classList.remove('tone-ok');
+        msgEl.classList.add('tone-warn');
+      }
+      toast(okCount + ' mis \u00e0 jour, ' + failed.length + ' \u00e9chec(s)', 'err', 4500);
+    }
+  } catch (e) {
+    if (msgEl) {
+      msgEl.textContent = 'Impossible de mettre \u00e0 jour la boutique : ' + (e && e.message ? e.message : 'erreur r\u00e9seau');
+      msgEl.classList.remove('tone-ok');
+      msgEl.classList.add('tone-warn');
+    }
+    toast('Mise \u00e0 jour de la boutique impossible', 'err', 3500);
+  } finally {
+    _storeUpdatingAll = false;
+    if (b) {
+      b.disabled = false;
+      b.innerHTML = origHtml || (ic('download') + ' Mettre \u00e0 jour la boutique');
+    }
+    if (progRow) setHidden(progRow, true);
+  }
+}
 async function checkStoreVersions(btn) {
   if (btn) {
     btn.disabled = true;
@@ -5611,6 +5747,7 @@ async function checkStoreVersions(btn) {
       if (activeView === 'swarm' && typeof renderSwarmView === 'function') renderSwarmView(true);
       if (selectedId && detailCache) renderDetail();
       const n = Object.keys(storeVersions).length;
+      refreshStoreUpdSummary();
       toast('Versions v\u00e9rifi\u00e9es (' + n + ' serveurs)', 'ok', 2800);
     }
   } catch (e) {
@@ -7576,6 +7713,7 @@ const ACT = {
   'store-hide-inst': () => toggleHideInst(),
   'store-machine': () => setStoreTargetHost(),
   'store-check-versions': el => checkStoreVersions(el),
+  'store-update-all': el => updateAllStoreServers(el),
   'open-store-update': (el, ev) => { if (ev) ev.stopPropagation(); openStoreToUpdate(el.dataset.storeId, el.dataset.host); },
   'update-server': (el, ev) => { if (ev) ev.stopPropagation(); updateServerDirect(el.dataset.storeId, el.dataset.host, el.dataset.id, el); },
   'update-store': el => updateStore(el.dataset.id, el),

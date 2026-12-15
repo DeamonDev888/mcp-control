@@ -539,6 +539,21 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
               <button type="button" id="sSha256Copy" data-act="copy-sha256" hidden title="Copier l'empreinte SHA-256">Copier SHA-256</button>
             </div>
           </div>
+          <div class="set-row">
+            <div class="set-label"><span>Boutique MCP</span>
+              <em id="storeUpdMsg">Actualise les versions en ligne (npm, PyPI, GitHub) et met &agrave; jour tous les serveurs de la boutique install&eacute;s.</em></div>
+            <div class="set-ctrl">
+              <span class="set-static" id="sStoreUpdCount">&ndash;</span>
+              <button type="button" id="btnStoreUpdAll" class="primary" data-act="store-update-all" title="V&eacute;rifie les derni&egrave;res versions de la boutique et met &agrave; jour tous les serveurs install&eacute;s obsol&egrave;tes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d='M12 15.5V4m0 0L7.5 8.5M12 4l4.5 4.5'/><path d='M4 16.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-2.5'/></svg> Mettre &agrave; jour la boutique</button>
+            </div>
+          </div>
+          <div class="set-row col" id="storeUpdProgRow" hidden>
+            <div class="upd-set-head">
+              <span id="storeUpdProgPhase" class="upd-set-phase">Mise &agrave; jour de la boutique&hellip;</span>
+              <span id="storeUpdProgMeta" class="upd-set-meta"></span>
+            </div>
+            <progress id="storeUpdProgBar" class="upd-prog upd-prog-lg" max="100"></progress>
+          </div>
         </div>
       </section>
 
@@ -2459,6 +2474,14 @@ mod tests {
                 && APP_JS.contains("'swarm-agent-back'")
                 && SWARM_CSS.contains(".sw-back-btn"),
             "la gestion des agents doit proposer un bouton Précédent (swarm-agent-back) avec historique"
+        );
+
+        assert!(
+            INDEX_HTML.contains(r#"id="btnStoreUpdAll""#)
+                && INDEX_HTML.contains(r#"data-act="store-update-all""#)
+                && APP_JS.contains("async function updateAllStoreServers(")
+                && APP_JS.contains("'store-update-all'"),
+            "Réglages > Mises à jour doit exposer le bouton « Mettre à jour la boutique » (store-update-all)"
         );
     }
 
