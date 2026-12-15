@@ -1,3 +1,8 @@
+## [0.8.71] — 2026-12-15
+
+### Correctif CI / Release (`clippy -D warnings`)
+- **Clippy & `--no-default-features` (`src/ssh_pool.rs`, `src/manage/scans.rs`)** : correction des 3 warnings `clippy` bloquants (`type_complexity`, `redundant_guards`, `if_same_then_else`) et des helpers `dead_code` sans la feature `ssh-pool`.
+
 ## [0.8.70] — 2026-12-14
 
 ### Harnais Zcode (anciennement AutoClaw)

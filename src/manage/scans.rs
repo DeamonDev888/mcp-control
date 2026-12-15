@@ -174,10 +174,7 @@ pub(crate) fn begin_ssh_poll_cycle(state: &Arc<AppState>) {
         return;
     }
 
-    let results: Vec<(
-        String,
-        Result<std::collections::HashMap<String, probe::McpProbe>, String>,
-    )> = if jobs.len() == 1 {
+    let results = if jobs.len() == 1 {
         let (sh, items) = &jobs[0];
         let res = probe::ssh_probe_servers_batch_light(&probe::SshTarget::from_host(sh), items, 2);
         vec![(sh.ip.clone(), res)]

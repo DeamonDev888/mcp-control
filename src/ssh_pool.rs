@@ -10,6 +10,7 @@
 //! - aucune clé privée non chiffrée n'est lisible directement (clé avec
 //!   passphrase gérée par `ssh-agent`, ProxyJump dans `~/.ssh/config`, etc.).
 
+#[cfg(any(feature = "ssh-pool", test))]
 use std::path::PathBuf;
 
 /// Résultat d'une tentative d'exécution via le pool `russh`.
@@ -48,6 +49,7 @@ impl SshPoolKey {
 }
 
 /// Résout le répertoire personnel de l'utilisateur (`USERPROFILE` / `HOME`).
+#[cfg(any(feature = "ssh-pool", test))]
 fn user_home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -56,6 +58,7 @@ fn user_home_dir() -> Option<PathBuf> {
 }
 
 /// Développe `~/...` en chemin absolu sous le répertoire personnel.
+#[cfg(any(feature = "ssh-pool", test))]
 pub(crate) fn expand_tilde_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed
@@ -70,6 +73,7 @@ pub(crate) fn expand_tilde_path(raw: &str) -> PathBuf {
 }
 
 /// Liste ordonnée des fichiers de clé privée à tenter pour cette cible.
+#[cfg(any(feature = "ssh-pool", test))]
 pub(crate) fn resolve_key_candidates(identity_file: Option<&str>) -> Vec<PathBuf> {
     if let Some(raw) = identity_file.map(str::trim).filter(|s| !s.is_empty()) {
         return vec![expand_tilde_path(raw)];
@@ -289,7 +293,7 @@ mod imp {
                         stdout.extend_from_slice(&data[..take]);
                     }
                 }
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                ChannelMsg::ExtendedData { data, ext: 1 } => {
                     if stderr.len() < MAX_SSH_PIPE {
                         let take = data.len().min(MAX_SSH_PIPE - stderr.len());
                         stderr.extend_from_slice(&data[..take]);
@@ -326,9 +330,9 @@ mod imp {
                 Ok(Ok((out, err, code))) => {
                     let stdout = String::from_utf8_lossy(&out).to_string();
                     let stderr = String::from_utf8_lossy(&err).to_string();
-                    if code.unwrap_or(0) == 0 {
-                        PoolOutcome::Ok(stdout)
-                    } else if !stdout.trim().is_empty() && stderr.trim().is_empty() {
+                    if code.unwrap_or(0) == 0
+                        || (!stdout.trim().is_empty() && stderr.trim().is_empty())
+                    {
                         PoolOutcome::Ok(stdout)
                     } else {
                         let msg = stderr.trim();
