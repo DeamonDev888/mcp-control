@@ -14,7 +14,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "codebase-memory-mcp"],
         env_vars: &[],
-        version: "0.12.1",
+        version: "0.13.0",
     },
     StoreItem {
         id: "gh-context-mode",
@@ -25,7 +25,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "context-mode", "server"],
         env_vars: &[],
-        version: "2.2.4",
+        version: "2.2.20",
     },
     StoreItem {
         id: "gh-serena",
@@ -54,7 +54,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "ffmpeg-skill", "mcp"],
         env_vars: &[],
-        version: "4.22.1",
+        version: "4.40.16",
     },
     StoreItem {
         id: "gh-stealth-browser",
@@ -80,7 +80,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "rea-agents@latest", "mcp"],
         env_vars: &[],
-        version: "7.0.0",
+        version: "7.1.0",
     },
     StoreItem {
         id: "gh-world-intel",
@@ -117,7 +117,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "uvx",
         args: &["freecad-mcp"],
         env_vars: &[],
-        version: "0.1.32",
+        version: "0.1.34",
     },
     StoreItem {
         id: "gh-opennews",
@@ -160,7 +160,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "github:TabularisDB/tabularis"],
         env_vars: &[],
-        version: "0.34.0",
+        version: "0.36.0",
     },
     StoreItem {
         id: "gh-markdownify",
@@ -171,7 +171,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "mcp-markdownify-server"],
         env_vars: &[],
-        version: "1.1.0",
+        version: "2.0.0",
     },
     StoreItem {
         id: "gh-gortex",
@@ -182,7 +182,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "github:zzet/gortex"],
         env_vars: &[],
-        version: "0.64.11",
+        version: "0.64.13",
     },
     StoreItem {
         id: "gh-proxmox-plus",
@@ -202,7 +202,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
             "PROXMOX_TOKEN_NAME",
             "PROXMOX_TOKEN_VALUE",
         ],
-        version: "0.7.4",
+        version: "0.8.0",
     },
     StoreItem {
         id: "gh-hermes-control",
@@ -235,7 +235,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "github:IvanMurzak/Unity-MCP"],
         env_vars: &[],
-        version: "1.14.3",
+        version: "2.0.1",
     },
     StoreItem {
         id: "gh-ssh-manager",
@@ -246,7 +246,7 @@ pub const STORE_GITHUB: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "mcp-ssh-manager"],
         env_vars: &[],
-        version: "4.4.1",
+        version: "4.4.11",
     },
     StoreItem {
         id: "gh-twenty-crm",

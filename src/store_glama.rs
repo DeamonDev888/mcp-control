@@ -25,7 +25,7 @@ pub const STORE_GLAMA: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@sentry/mcp-server"],
         env_vars: &["SENTRY_ACCESS_TOKEN"],
-        version: "0.51.0",
+        version: "4.8.0",
     },
     StoreItem {
         id: "gl-googlemaps",
@@ -64,7 +64,7 @@ pub const STORE_GLAMA: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@colbymchenry/codegraph", "serve", "--mcp"],
         env_vars: &[],
-        version: "1.6.4",
+        version: "1.6.7",
     },
     StoreItem {
         id: "gl-worldmonitor",

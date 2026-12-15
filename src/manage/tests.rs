@@ -508,9 +508,9 @@ fn npx_store_force_latest_install_et_update_rea() {
     let mut uv = vec!["mcp-server-git".into()];
     assert!(!ensure_npx_latest_args("uvx", &mut uv));
 
-    // Installation neuve de gh-rea : version 7.0.0 et rea-agents@latest
+    // Installation neuve de gh-rea : version 7.1.0 et rea-agents@latest
     let rea = find_store_item("gh-rea").expect("gh-rea doit exister");
-    assert_eq!(rea.version, "7.0.0");
+    assert_eq!(rea.version, "7.1.0");
     assert_eq!(rea.args, &["-y", "rea-agents@latest", "mcp"]);
 
     let path = tmp_config("cfg_store_rea_latest.json", Some("{\"servers\":[]}"));
@@ -537,7 +537,7 @@ fn npx_store_force_latest_install_et_update_rea() {
             .iter()
             .find(|s| s.id == "store-gh-rea")
             .expect("store-gh-rea installé");
-        assert_eq!(srv.version.as_deref(), Some("7.0.0"));
+        assert_eq!(srv.version.as_deref(), Some("7.1.0"));
         match &srv.transport {
             Transport::Stdio { args, .. } => {
                 assert_eq!(args, &vec!["-y", "rea-agents@latest", "mcp"]);
@@ -571,11 +571,11 @@ fn npx_store_force_latest_install_et_update_rea() {
     }
     let upd = handle_action(&state, r#"{"action":"update_store","id":"gh-rea"}"#);
     assert_eq!(upd["ok"], json!(true), "{upd}");
-    assert_eq!(upd["version"], json!("7.0.0"));
+    assert_eq!(upd["version"], json!("7.1.0"));
     {
         let servers = lockv(&state.servers);
         let srv = servers.iter().find(|s| s.id == "store-gh-rea").unwrap();
-        assert_eq!(srv.version.as_deref(), Some("7.0.0"));
+        assert_eq!(srv.version.as_deref(), Some("7.1.0"));
         match &srv.transport {
             Transport::Stdio { args, .. } => {
                 assert_eq!(args, &vec!["-y", "rea-agents@latest", "mcp"]);

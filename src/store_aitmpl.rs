@@ -25,7 +25,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "uvx",
         args: &["--with", "mcp>=1,<2", "mcp-server-mysql"],
         env_vars: &["MYSQL_HOST", "MYSQL_PORT", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_DATABASE"],
-        version: "0.1.4",
+        version: "0.4.5",
     },
     StoreItem {
         id: "at-neon",
@@ -80,7 +80,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "chrome-devtools-mcp@latest"],
         env_vars: &[],
-        version: "1.14.0",
+        version: "1.16.0",
     },
     StoreItem {
         id: "at-ios-simulator",
@@ -157,7 +157,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "trace-mcp@latest"],
         env_vars: &[],
-        version: "3.44.14",
+        version: "3.45.4",
     },
     StoreItem {
         id: "at-alpaca-trading",
@@ -179,7 +179,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "livetennisapi-mcp"],
         env_vars: &["LIVETENNISAPI_KEY"],
-        version: "1.6.5",
+        version: "1.7.0",
     },
     StoreItem {
         id: "at-memex",
@@ -201,7 +201,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "uvx",
         args: &["workspace-mcp"],
         env_vars: &["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
-        version: "2.7.1",
+        version: "2.10.2",
     },
     StoreItem {
         id: "at-humanpen",
@@ -212,7 +212,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "humanpen-mcp"],
         env_vars: &["HUMANPEN_API_KEY"],
-        version: "1.8.0",
+        version: "1.9.1",
     },
     StoreItem {
         id: "at-local-mcp",
@@ -223,7 +223,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "local-mcp@latest"],
         env_vars: &[],
-        version: "3.0.452",
+        version: "3.0.456",
     },
     StoreItem {
         id: "at-arxiv-mcp-server",
@@ -245,7 +245,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "mcp-searxng"],
         env_vars: &["SEARXNG_URL"],
-        version: "2.12.0",
+        version: "2.13.0",
     },
     StoreItem {
         id: "at-browseract",

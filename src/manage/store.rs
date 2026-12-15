@@ -38,7 +38,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["mcp-server-git"],
         env_vars: &[],
-        version: "2026.11.27",
+        version: "2026.12.11",
     },
     StoreItem {
         id: "github",
@@ -60,7 +60,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@modelcontextprotocol/server-memory"],
         env_vars: &[],
-        version: "2.2.2",
+        version: "2.2.3",
     },
     StoreItem {
         id: "seqthink",
@@ -71,7 +71,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@modelcontextprotocol/server-sequential-thinking"],
         env_vars: &[],
-        version: "2.2.0",
+        version: "2.2.1",
     },
     StoreItem {
         id: "everything",
@@ -82,7 +82,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@modelcontextprotocol/server-everything"],
         env_vars: &[],
-        version: "2.4.0",
+        version: "2.4.1",
     },
     StoreItem {
         id: "time",
@@ -93,7 +93,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["mcp-server-time"],
         env_vars: &[],
-        version: "2026.11.27",
+        version: "2026.12.5",
     },
     StoreItem {
         id: "fetch",
@@ -104,7 +104,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["mcp-server-fetch"],
         env_vars: &[],
-        version: "2026.11.27",
+        version: "2026.12.11",
     },
     StoreItem {
         id: "puppeteer",
@@ -181,7 +181,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@playwright/mcp@latest"],
         env_vars: &[],
-        version: "0.0.86",
+        version: "0.0.87",
     },
     StoreItem {
         id: "context7",
@@ -192,7 +192,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@upstash/context7-mcp"],
         env_vars: &[],
-        version: "4.9.1",
+        version: "4.9.9",
     },
     StoreItem {
         id: "duckduckgo",
@@ -214,7 +214,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "mcp-server-kubernetes"],
         env_vars: &[],
-        version: "4.2.3",
+        version: "4.2.5",
     },
     StoreItem {
         id: "supabase",
@@ -236,7 +236,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "mongodb-mcp-server"],
         env_vars: &["MDB_MCP_CONNECTION_STRING"],
-        version: "3.4.0",
+        version: "3.5.0",
     },
     StoreItem {
         id: "stripe",
@@ -258,7 +258,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@notionhq/notion-mcp-server"],
         env_vars: &["NOTION_TOKEN"],
-        version: "2.6.1",
+        version: "2.6.2",
     },
     StoreItem {
         id: "firecrawl",
@@ -269,7 +269,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "firecrawl-mcp"],
         env_vars: &["FIRECRAWL_API_KEY"],
-        version: "3.42.0",
+        version: "3.43.1",
     },
     StoreItem {
         id: "exa",
@@ -280,7 +280,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "exa-mcp-server"],
         env_vars: &["EXA_API_KEY"],
-        version: "3.5.1",
+        version: "3.5.2",
     },
     StoreItem {
         id: "blender",
@@ -291,7 +291,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["--with", "mcp>=1,<2", "blender-mcp==1.6.4"],
         env_vars: &[],
-        version: "1.6.4",
+        version: "2.0.0",
     },
     StoreItem {
         id: "figma",
@@ -313,7 +313,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "n8n-mcp"],
         env_vars: &["N8N_API_URL", "N8N_API_KEY"],
-        version: "2.104.2",
+        version: "2.107.0",
     },
     StoreItem {
         id: "todoist",
@@ -324,7 +324,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "-p", "@todoist/mcp", "todoist-mcp"],
         env_vars: &["TODOIST_API_KEY"],
-        version: "19.1.1",
+        version: "24.2.3",
     },
     StoreItem {
         id: "taskmaster",
@@ -346,7 +346,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@drawio/mcp"],
         env_vars: &[],
-        version: "1.13.1",
+        version: "1.14.0",
     },
     // ---- lot 2026-11-24 : 11 serveurs vérifiés sur npm / PyPI + README officiels ----
     StoreItem {
@@ -365,7 +365,7 @@ pub const STORE: &[StoreItem] = &[
             "CONFLUENCE_USERNAME",
             "CONFLUENCE_API_TOKEN",
         ],
-        version: "0.24.8",
+        version: "0.24.10",
     },
     StoreItem {
         id: "obsidian",
@@ -387,7 +387,7 @@ pub const STORE: &[StoreItem] = &[
         program: "npx",
         args: &["-y", "@wonderwhy-er/desktop-commander"],
         env_vars: &[],
-        version: "0.3.4",
+        version: "0.3.6",
     },
     StoreItem {
         id: "windows-mcp",
@@ -398,7 +398,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["--python", "3.14", "windows-mcp", "serve"],
         env_vars: &[],
-        version: "0.9.0",
+        version: "0.9.1",
     },
     StoreItem {
         id: "youtube-transcript",
@@ -431,7 +431,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["--from", "semgrep", "semgrep", "mcp"],
         env_vars: &["SEMGREP_APP_TOKEN"],
-        version: "1.187.0",
+        version: "1.189.0",
     },
     StoreItem {
         id: "grafana",
@@ -442,7 +442,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["mcp-grafana"],
         env_vars: &["GRAFANA_URL", "GRAFANA_SERVICE_ACCOUNT_TOKEN"],
-        version: "2.2.0",
+        version: "2.7.0",
     },
     StoreItem {
         id: "clickhouse",
@@ -453,7 +453,7 @@ pub const STORE: &[StoreItem] = &[
         program: "uvx",
         args: &["mcp-clickhouse"],
         env_vars: &["CLICKHOUSE_HOST", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD"],
-        version: "0.7.0",
+        version: "0.10.0",
     },
     StoreItem {
         id: "qdrant",
@@ -486,7 +486,7 @@ pub const STORE: &[StoreItem] = &[
         program: "swarm-control",
         args: &["--port", "23080"],
         env_vars: &[],
-        version: "0.7.5",
+        version: "0.7.16",
     },
     StoreItem {
         id: "tradingview-mcp",
@@ -502,7 +502,7 @@ pub const STORE: &[StoreItem] = &[
             "TV_DATABASE_URL",
             "OBSCURA_BIN",
         ],
-        version: "0.5.1",
+        version: "0.6.1",
     },
 ];
 
