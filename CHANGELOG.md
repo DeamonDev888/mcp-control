@@ -1,3 +1,9 @@
+## [0.8.65] — 2026-12-14
+
+### Dépendances & Boutique MCP
+- **Dépendances Rust (`Cargo.toml`, `Cargo.lock`)** : mise à jour de `litemcp` (`0.12.3` → `0.12.5`), `tauri` (`2.12.4` → `2.13.1`), `tauri-build` (`2.8.1`), `tauri-plugin-single-instance` (`2.5.5`), `wry` (`0.58.2`), `tokio` (`1.54.2`) et `keyring-core` (`1.1.0`).
+- **Boutique MCP (`src/manage/store.rs`, `src/store_aitmpl.rs`, `src/store_glama.rs`, `src/store_github.rs`)** : actualisation de **46 serveurs MCP** aux dernières versions publiées (npm, PyPI, GitHub Releases), dont `swarm-control` (`0.7.5` → `0.7.16`) et `tradingview-mcp` (`0.5.1` → `0.6.1`).
+
 ## [0.8.64] — 2026-12-14
 
 ### Correctif build desktop
