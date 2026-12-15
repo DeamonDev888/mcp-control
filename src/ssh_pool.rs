@@ -108,20 +108,20 @@ mod imp {
 
         async fn check_server_key(
             &mut self,
-            server_public_key: &keys::PublicKey,
+            server_public_key: &keys::PublicKeyOrCertificate,
         ) -> Result<bool, Self::Error> {
             // Parité `StrictHostKeyChecking=accept-new` :
             // - hôte déjà connu avec la même clé -> accepté ;
             // - hôte inconnu -> appris dans `known_hosts` et accepté ;
             // - clé modifiée (KeyChanged) -> refusé.
-            match keys::known_hosts::check_known_hosts(&self.host, self.port, server_public_key) {
+            let pub_key: keys::PublicKey = match server_public_key {
+                keys::PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
+                keys::PublicKeyOrCertificate::Certificate(cert) => cert.public_key().clone().into(),
+            };
+            match keys::known_hosts::check_known_hosts(&self.host, self.port, &pub_key) {
                 Ok(true) => Ok(true),
                 Ok(false) => {
-                    let _ = keys::known_hosts::learn_known_hosts(
-                        &self.host,
-                        self.port,
-                        server_public_key,
-                    );
+                    let _ = keys::known_hosts::learn_known_hosts(&self.host, self.port, &pub_key);
                     Ok(true)
                 }
                 Err(keys::Error::KeyChanged { .. }) => Ok(false),

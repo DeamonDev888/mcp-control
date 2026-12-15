@@ -28,9 +28,10 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 rcgen = { version = "=0.14.7", default-features = false, features = ["ring"], optional = true }
 # Pool de sessions SSH persistantes en Rust pur (`src/ssh_pool.rs`) : évite de
 # spawner `ssh.exe` + 3 threads OS à chaque sonde/action distante (et évite
-# `MaxStartups` côté `sshd`). Crypto Rust pur par défaut (zéro CMake/NASM),
-# repli automatique sur `ssh.exe` si la clé est chiffrée / agent-only.
-russh = { version = "0.52", optional = true }
+# `MaxStartups` côté `sshd`). Backend `ring` (déjà présent via rustls/litemcp,
+# zéro `aws-lc-sys`/CMake), repli automatique sur `ssh.exe` si la clé est
+# chiffrée / agent-only.
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync"], optional = true }
 
 [features]
