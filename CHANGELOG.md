@@ -1,3 +1,8 @@
+## [0.8.66] — 2026-12-14
+
+### Réglages — mise à jour globale de la Boutique MCP
+- **Mises à jour (`src/ui.rs`, `src/ui/app.js`)** : ajout sous « Dernière release » d'une ligne **Boutique MCP** avec compteur d'état, barre de progression et bouton **Mettre à jour la boutique** (`store-update-all`) qui actualise toutes les versions en ligne (npm, PyPI, GitHub Releases) et met à jour l'ensemble des serveurs de la boutique installés (locaux et SSH distants).
+
 ## [0.8.65] — 2026-12-14
 
 ### Dépendances & Boutique MCP
