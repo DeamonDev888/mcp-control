@@ -1120,6 +1120,7 @@ pub fn probe_claude_meta() -> Value {
             }
         }
     }
+    repair_npm_native_stub("claude");
     let bin = find_claude_binary();
     let installed = bin.as_deref().is_some_and(|b| b.is_file());
     let version = bin
@@ -1432,6 +1433,60 @@ fn run_cmd_with_timeout(
     })
 }
 
+/// Détecte un faux exécutable Windows `.exe` laissé par npm 12+ quand les scripts
+/// `postinstall` sont ignorés par défaut (ex. fichier texte `echo "Error: ..."`
+/// de quelques centaines d'octets sans en-tête PE `MZ`).
+fn is_broken_windows_exe_stub(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() >= 4096 {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    !bytes.starts_with(b"MZ")
+}
+
+/// Sous Windows, si npm 12+ a sauté le script `postinstall` d'`opencode-ai` ou
+/// `@anthropic-ai/claude-code`, exécute automatiquement le script d'installation
+/// du binaire natif (`postinstall.mjs` / `install.cjs`) pour éviter la popup
+/// « Application 16 bits non prise en charge ».
+#[cfg(not(test))]
+fn repair_npm_native_stub(harness: &str) {
+    if !cfg!(windows) {
+        return;
+    }
+    let Some((pkg_rel, bin_rel, script_rel)) = (match harness {
+        "opencode" => Some(("opencode-ai", "bin\\opencode.exe", "postinstall.mjs")),
+        "claude" => Some((
+            "@anthropic-ai\\claude-code",
+            "bin\\claude.exe",
+            "install.cjs",
+        )),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let pkg_dir = PathBuf::from(appdata)
+        .join("npm")
+        .join("node_modules")
+        .join(pkg_rel);
+    let exe_path = pkg_dir.join(bin_rel);
+    let script_path = pkg_dir.join(script_rel);
+    if !is_broken_windows_exe_stub(&exe_path) || !script_path.is_file() {
+        return;
+    }
+    let mut cmd = std::process::Command::new("node");
+    crate::probe::probe_hidden_cmd(&mut cmd);
+    cmd.current_dir(&pkg_dir).arg(&script_path);
+    let _ = run_cmd_with_timeout(&mut cmd, Duration::from_secs(60));
+}
+
 #[cfg(not(test))]
 pub fn probe_opencode_meta() -> Value {
     if let Ok(cache) = opencode_cache().lock() {
@@ -1441,6 +1496,7 @@ pub fn probe_opencode_meta() -> Value {
             }
         }
     }
+    repair_npm_native_stub("opencode");
     let bin = find_opencode_binary();
     let installed = bin.is_some();
     let version = bin
@@ -1735,6 +1791,7 @@ fn install_command_for(harness: &str) -> Option<(PathBuf, Vec<String>)> {
             vec![
                 "install".into(),
                 "-g".into(),
+                "--ignore-scripts=false".into(),
                 "--no-audit".into(),
                 "--no-fund".into(),
                 pkg.into(),
@@ -1801,8 +1858,13 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
         "grokbot" => install_command_for("grokbot").unwrap(),
         other => return Err(format!("harnais inconnu : {other}")),
     };
+    repair_npm_native_stub(harness);
     let mut cmd = std::process::Command::new(&bin);
     crate::probe::probe_hidden_cmd(&mut cmd);
+    // npm 12+ ignore les scripts `postinstall` par défaut : on force leur
+    // exécution pour que `claude update` / `opencode upgrade` / `npm install -g`
+    // téléchargent bien le vrai binaire natif Windows 64 bits.
+    cmd.env("npm_config_ignore_scripts", "false");
     if harness == "hermes" {
         cmd.env("HERMES_HOME", hermes_home_dir())
             .env("PYTHONIOENCODING", "utf-8");
@@ -1810,6 +1872,7 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
     cmd.args(&args);
     let out = run_cmd_with_timeout(&mut cmd, Duration::from_secs(120))
         .map_err(|e| format!("{} : {e}", bin.display()))?;
+    repair_npm_native_stub(harness);
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -1877,5 +1940,20 @@ Update available: v0.24.0
         assert_eq!(latest2.as_deref(), Some("0.24.0"));
         assert_eq!(ok2, Some(false));
         assert!(note2.as_deref().unwrap_or("").contains("stable"));
+    }
+
+    #[test]
+    fn detecte_stub_exe_npm12_non_pe() {
+        let dir = std::env::temp_dir().join(format!("mcc_stub_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let stub = dir.join("opencode.exe");
+        std::fs::write(&stub, b"echo \"Error: postinstall not run\"\nexit 1\n").unwrap();
+        assert!(super::is_broken_windows_exe_stub(&stub));
+
+        let pe = dir.join("real.exe");
+        std::fs::write(&pe, b"MZ\x90\x00\x03\x00\x00\x00").unwrap();
+        assert!(!super::is_broken_windows_exe_stub(&pe));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

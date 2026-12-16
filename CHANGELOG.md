@@ -1,3 +1,8 @@
+## [0.8.73] — 2026-12-15
+
+### Harnais Windows — compatibilité npm 12+ (`postinstall` natif)
+- **Auto-réparation et `npm_config_ignore_scripts=false` (`src/swarm/harnesses.rs`)** : force l'exécution des scripts `postinstall` (`--ignore-scripts=false` + `npm_config_ignore_scripts=false`) lors des installations/mises à jour de harnais (`opencode`, `claude`, `grokbot`) et détecte/répare automatiquement les faux `.exe` non-PE laissés par npm 12+ (`postinstall.mjs` / `install.cjs`) pour éliminer définitivement la popup Windows « Application 16 bits non prise en charge ».
+
 ## [0.8.72] — 2026-12-15
 
 ### Correctifs Boutique (ports), Auth `401 Bearer` & Timeouts harnais
