@@ -5004,21 +5004,44 @@ pub fn ssh_replace_binary_verified(
         }
     }
     let os_norm = normalize_remote_os(os);
+    let url_low = url.to_ascii_lowercase();
+    let is_zip = url_low.ends_with(".zip");
+    let is_targz = url_low.ends_with(".tar.gz") || url_low.ends_with(".tgz");
     if os_norm == "windows" {
         let sha_check = match expected_sha256 {
             Some(sha) => format!(
-                "$got = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); \
-                 if ($got -ne {sha_q}) {{ Remove-Item -Force $tmp -ErrorAction SilentlyContinue; throw ('SHA-256 invalide : ' + $got) }}; ",
+                "$got = (Get-FileHash $dl -Algorithm SHA256).Hash.ToLowerInvariant(); \
+                 if ($got -ne {sha_q}) {{ Remove-Item -Force $dl -ErrorAction SilentlyContinue; throw ('SHA-256 invalide : ' + $got) }}; ",
                 sha_q = ps_quote(&sha.to_ascii_lowercase())?
             ),
             None => String::new(),
+        };
+        let extract_block = if is_zip {
+            "$ext = $bin + '.ext.' + $PID; \
+             Remove-Item -Recurse -Force $ext -ErrorAction SilentlyContinue; \
+             Expand-Archive -LiteralPath $dl -DestinationPath $ext -Force; \
+             $base = Split-Path -Leaf $bin; \
+             $found = Get-ChildItem -Path $ext -Recurse -File | Where-Object { $_.Name -ieq $base } | Select-Object -First 1; \
+             if (-not $found) { Remove-Item -Recurse -Force $ext -ErrorAction SilentlyContinue; Remove-Item -Force $dl -ErrorAction SilentlyContinue; throw ('binaire introuvable dans archive : ' + $base) }; \
+             Move-Item -Force $found.FullName $tmp; \
+             Remove-Item -Recurse -Force $ext -ErrorAction SilentlyContinue; \
+             Remove-Item -Force $dl -ErrorAction SilentlyContinue; "
+        } else {
+            ""
+        };
+        let dl_init = if is_zip {
+            "$dl = $bin + '.tmp.' + $PID + '.zip'; "
+        } else {
+            "$dl = $tmp; "
         };
         let ps_script = format!(
             "$ErrorActionPreference = 'Stop'; \
              $bin = {dest_q}; \
              $tmp = $bin + '.tmp.' + $PID; \
-             Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri {url_q} -OutFile $tmp; \
+             {dl_init}\
+             Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri {url_q} -OutFile $dl; \
              {sha_check}\
+             {extract_block}\
              if (Test-Path $bin) {{ $old = $bin + '.old'; Remove-Item -Force $old -ErrorAction SilentlyContinue; Move-Item -Force $bin $old -ErrorAction SilentlyContinue }}; \
              Move-Item -Force $tmp $bin; \
              Write-Output ('__MCC_REPLACED__' + $bin)",
@@ -5052,6 +5075,17 @@ pub fn ssh_replace_binary_verified(
         ),
         None => String::new(),
     };
+    let unix_extract_block = if is_targz {
+        "EXT=\"/tmp/.mcc-ext-${BASE}.$$\"; \
+         rm -rf \"$EXT\"; mkdir -p \"$EXT\"; \
+         tar -xzf \"$TMP\" -C \"$EXT\"; \
+         FOUND=$(find \"$EXT\" -maxdepth 4 -type f -name \"$BASE\" | head -n 1); \
+         if [ -z \"$FOUND\" ]; then rm -rf \"$EXT\" \"$TMP\"; echo \"binaire introuvable dans archive : $BASE\" >&2; exit 1; fi; \
+         mv -f \"$FOUND\" \"$TMP\"; \
+         rm -rf \"$EXT\"; "
+    } else {
+        ""
+    };
     let cmd = format!(
         "set -e; \
          BIN={dest_q}; \
@@ -5063,6 +5097,7 @@ pub fn ssh_replace_binary_verified(
          elif command -v wget >/dev/null 2>&1; then wget -q -T 120 -O \"$TMP\" {url_q}; \
          else echo 'curl ou wget requis' >&2; exit 1; fi; \
          {sha_block}\
+         {unix_extract_block}\
          chmod 755 \"$TMP\"; \
          EFF=\"$BIN\"; \
          if [ -w \"$DIR\" ]; then \

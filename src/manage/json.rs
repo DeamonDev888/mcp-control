@@ -522,6 +522,7 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
         "announcements_count": announcements_count,
         "sessions_active": sessions_active,
         "server_identity": server_identity,
+        "local_client": crate::auth::net::local_client_status(state),
         "bridge_command": current_bridge_command(),
     })
 }

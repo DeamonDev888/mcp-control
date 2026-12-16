@@ -208,6 +208,7 @@ fn actions_auth_locales_repondent_et_refusent_le_reste() {
         r#"{"action":"pair_reject","pair_id":"00000000000000000000000000000000"}"#,
         r#"{"action":"client_revoke","keyid":"mcc-a-0000000000000001"}"#,
         r#"{"action":"client_set_scopes","keyid":"mcc-a-0000000000000001","rights":["lecture"]}"#,
+        r#"{"action":"local_client_pair","rights":["admin"]}"#,
     ] {
         let j = handle_action(&state, corps);
         assert_eq!(j["ok"], serde_json::json!(false), "{corps} → {j}");
@@ -216,4 +217,89 @@ fn actions_auth_locales_repondent_et_refusent_le_reste() {
             "un motif est attendu : {j}"
         );
     }
+}
+
+#[test]
+fn local_client_pair_appaire_et_remplace_proprement_sans_secret_dans_config() {
+    let dir = std::env::temp_dir().join(format!(
+        "mcc-local-pair-test-{}-{}",
+        std::process::id(),
+        crate::types::now_ts()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let cfg_path = dir.join("config.json");
+
+    let mut st = Settings {
+        ui_port: 59123,
+        ..Settings::default()
+    };
+    st.auth.server = Some(crate::auth::ServerIdentity {
+        keyid: crate::auth::SERVER_KEYID.into(),
+        public_key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".into(),
+        created_at: "2026-11-15 12:00:00".into(),
+    });
+    let state = Arc::new(AppState {
+        servers: std::sync::Mutex::new(vec![]),
+        log: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        settings: std::sync::Mutex::new(st),
+        children: std::sync::Mutex::new(std::collections::HashMap::new()),
+        peers: std::sync::Mutex::new(std::collections::HashMap::new()),
+        allowed_origins: std::sync::Mutex::new(Vec::new()),
+        allowed_hosts: std::sync::Mutex::new(vec!["127.0.0.1".to_string()]),
+        spawn_fails: std::sync::Mutex::new(std::collections::HashMap::new()),
+        runtime: std::sync::Mutex::new(crate::runtime::RuntimeLog::new()),
+        spawning: std::sync::Mutex::new(std::collections::HashSet::new()),
+        update_latest: std::sync::Mutex::new(None),
+        lan_ok: std::sync::Mutex::new(None),
+        config_path: cfg_path.to_string_lossy().to_string(),
+    });
+
+    // Avant appairage : non appairé
+    let st0 = crate::auth::net::local_client_status(&state);
+    assert_eq!(st0["paired"], serde_json::json!(false), "{st0}");
+
+    // Refus du droit admin
+    let bad = handle_action(
+        &state,
+        r#"{"action":"local_client_pair","rights":["admin"]}"#,
+    );
+    assert_eq!(bad["ok"], serde_json::json!(false), "{bad}");
+
+    // Appairage 1-clic
+    let res1 = handle_action(
+        &state,
+        r#"{"action":"local_client_pair","label":"Mon poste","rights":["lecture","pilotage"]}"#,
+    );
+    assert_eq!(res1["ok"], serde_json::json!(true), "{res1}");
+    let kid1 = res1["keyid"].as_str().unwrap().to_string();
+    assert!(kid1.starts_with("mcc-local-"), "{kid1}");
+
+    let st1 = crate::auth::net::local_client_status(&state);
+    assert_eq!(st1["paired"], serde_json::json!(true), "{st1}");
+    assert_eq!(st1["keyid"], serde_json::json!(kid1));
+
+    // Aucune clé privée dans config.json
+    let cfg_txt = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(!cfg_txt.contains("LITEMCP-PRIVATE-KEY"), "{cfg_txt}");
+    assert!(cfg_txt.contains(&kid1), "{cfg_txt}");
+
+    // Ré-appairage : révoque l'ancien et active le nouveau
+    let res2 = handle_action(&state, r#"{"action":"local_client_pair"}"#);
+    assert_eq!(res2["ok"], serde_json::json!(true), "{res2}");
+    let kid2 = res2["keyid"].as_str().unwrap().to_string();
+    assert_ne!(kid1, kid2);
+
+    let st2 = crate::auth::net::local_client_status(&state);
+    assert_eq!(st2["paired"], serde_json::json!(true), "{st2}");
+    assert_eq!(st2["keyid"], serde_json::json!(kid2));
+
+    let old_rec = lockv(&state.settings)
+        .auth
+        .find(&kid1)
+        .cloned()
+        .expect("ancien client conservé en révoqué");
+    assert!(!old_rec.is_active());
+    assert_eq!(old_rec.rotated_to.as_deref(), Some(kid2.as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

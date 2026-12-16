@@ -1,3 +1,9 @@
+## [0.8.74] — 2026-12-16
+
+### Boutique — MCP Intruder & Appairage local 1-clic
+- **MCP Intruder dans la Boutique (`src/manage/store.rs`, `src/manage/actions.rs`, `src/probe.rs`, `src/logos.rs`, `src/ui/app.js`)** : ajout de **MCP Intruder** (`DeamonDev888/mcp-intruder-scanner`, catégorie **Sécurité**, binaire `mcp_intruder_server`, port `7808`, logo SVG dédié) avec support complet des releases GitHub distribuées en archives (`.zip` Windows, `.tar.gz` Linux/macOS — local et SSH), extraction vérifiée SHA-256 et flag `--bind 127.0.0.1:<port>`.
+- **Appairage local 1-clic (`src/auth/net.rs`, `src/auth.rs`, `src/manage/json.rs`, `src/ui/app.js`, `src/ui/app.css`, `docs/gateway.md`)** : nouvelle action admin `local_client_pair` permettant d'appairer le poste local en 1 clic depuis l'interface et d'exposer le statut `local_client`.
+
 ## [0.8.73] — 2026-12-15
 
 ### Harnais Windows — compatibilité npm 12+ (`postinstall` natif)

@@ -67,6 +67,7 @@ pub const ACTIONS: &[&str] = &[
     "pair_list",
     "pair_approve",
     "pair_reject",
+    "local_client_pair",
     "client_list",
     "client_set_scopes",
     "client_revoke",
@@ -3403,7 +3404,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                                 })
                                 .unwrap_or(rel_spec.default_port)
                         };
-                        let mut rel_args = vec!["--port".to_string(), port.to_string()];
+                        let mut rel_args = rel_spec.port_args(port);
                         rel_args.extend(extra_slice.iter().cloned());
                         let program_str = bin_path.to_string_lossy().to_string();
                         let already = {
@@ -3938,6 +3939,7 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
+        "local_client_pair" => crate::auth::net::handle_local_client_pair(state, &req),
         "client_list" => clients_json(state),
         "client_set_scopes" => {
             let keyid = req.get("keyid").and_then(|x| x.as_str()).unwrap_or("");

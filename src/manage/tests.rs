@@ -363,10 +363,100 @@ fn store_tradingview_mcp_release_os_et_versions() {
 }
 
 #[test]
+fn store_mcp_intruder_release_os_et_versions() {
+    let it = find_store_item("mcp-intruder").expect("mcp-intruder présent dans la boutique");
+    assert_eq!(it.name, "MCP Intruder");
+    assert_eq!(it.cat, "Sécurité");
+    assert_eq!(it.kind, "rust");
+    assert_eq!(it.program, "mcp_intruder_server");
+    assert_eq!(it.args, &["--bind", "127.0.0.1:7808"]);
+    let spec = find_github_release("mcp-intruder").expect("spec GitHub Release pour mcp-intruder");
+    assert_eq!(spec.repo, "DeamonDev888/mcp-intruder-scanner");
+    assert_eq!(spec.bin_name, "mcp_intruder_server");
+    assert_eq!(spec.asset_prefix, "mcp-intruder");
+    assert!(spec.archive_assets);
+    assert!(spec.use_bind_flag);
+    assert_eq!(spec.default_port, 7808);
+    assert_eq!(spec.port_args(7808), vec!["--bind", "127.0.0.1:7808"]);
+    assert_eq!(spec.port_args(7810), vec!["--bind", "127.0.0.1:7810"]);
+    assert_eq!(
+        release_local_bin_name(spec, "windows"),
+        "mcp_intruder_server.exe"
+    );
+    assert_eq!(release_local_bin_name(spec, "linux"), "mcp_intruder_server");
+
+    let rel_json = json!({
+        "tag_name": "v0.6.11",
+        "assets": [
+            {
+                "name": "mcp-intruder-windows-x86_64.zip",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-intruder-scanner/releases/download/v0.6.11/mcp-intruder-windows-x86_64.zip"
+            },
+            {
+                "name": "mcp-intruder-linux-x86_64.tar.gz",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-intruder-scanner/releases/download/v0.6.11/mcp-intruder-linux-x86_64.tar.gz"
+            },
+            {
+                "name": "mcp-intruder-macos-arm64.tar.gz",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-intruder-scanner/releases/download/v0.6.11/mcp-intruder-macos-arm64.tar.gz"
+            },
+            {
+                "name": "mcp-intruder-macos-x86_64.tar.gz",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-intruder-scanner/releases/download/v0.6.11/mcp-intruder-macos-x86_64.tar.gz"
+            },
+            {
+                "name": "mcp-intruder-linux-x86_64.tar.gz.sha256",
+                "browser_download_url": "https://github.com/DeamonDev888/mcp-intruder-scanner/releases/download/v0.6.11/mcp-intruder-linux-x86_64.tar.gz.sha256"
+            }
+        ]
+    });
+    let (tag, assets) = parse_github_release_json(&rel_json).expect("release JSON valide");
+    assert_eq!(tag, "v0.6.11");
+    assert_eq!(
+        select_release_asset(spec, "windows", "x86_64", &assets)
+            .expect("asset Windows zip")
+            .name,
+        "mcp-intruder-windows-x86_64.zip"
+    );
+    assert_eq!(
+        select_release_asset(spec, "linux", "x86_64", &assets)
+            .expect("asset Linux tar.gz")
+            .name,
+        "mcp-intruder-linux-x86_64.tar.gz"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "aarch64", &assets)
+            .expect("asset macOS arm64 tar.gz")
+            .name,
+        "mcp-intruder-macos-arm64.tar.gz"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "x86_64", &assets)
+            .expect("asset macOS x86_64 tar.gz")
+            .name,
+        "mcp-intruder-macos-x86_64.tar.gz"
+    );
+    // Refus d'une URL hors dépôt officiel
+    let evil = vec![ReleaseAsset {
+        name: "mcp-intruder-windows-x86_64.zip".to_string(),
+        download_url: "https://evil.example/mcp-intruder-windows-x86_64.zip".to_string(),
+        sha256: None,
+    }];
+    assert!(select_release_asset(spec, "windows", "x86_64", &evil).is_none());
+
+    // Vérification du logo personnalisé
+    let logos: Value = serde_json::from_str(crate::logos::LOGOS_JSON).expect("LOGOS_JSON valide");
+    assert!(
+        logos.get("mcp-intruder").and_then(|v| v.as_str()).is_some(),
+        "logo mcp-intruder manquant dans LOGOS_JSON"
+    );
+}
+
+#[test]
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 92);
+    assert_eq!(arr.len(), 93);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -701,7 +791,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 92, "la boutique doit exposer 92 serveurs");
+    assert_eq!(items.len(), 93, "la boutique doit exposer 93 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);

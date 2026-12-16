@@ -867,6 +867,9 @@ function resolveStoreId(s) {
   if (tvHint.includes('tradingview-mcp') || tvHint.includes('mcp-tradingview') || /^tradingview(?:-|\b)/.test((s.id || '').toLowerCase())) {
     return 'tradingview-mcp';
   }
+  if (tvHint.includes('mcp-intruder') || tvHint.includes('mcp_intruder')) {
+    return 'mcp-intruder';
+  }
   return '';
 }
 function isStoreVersionNewer(latest, current) {
@@ -2334,8 +2337,9 @@ function renderOverview() {
   const startingSrvs = srvs.filter(x => x.enabled && (x.state === 'STARTING' || x.state === 'PROBING'));
   const totalLogs = (state.log || []).length;
   const recentLogs = (state.log || []).slice(0, 5);
+  const lc = localClientState();
   const sig = JSON.stringify([
-    s, a, tls, sshHosts, sessActive, overviewFilter, expStateFilter,
+    s, a, tls, sshHosts, sessActive, overviewFilter, expStateFilter, lc,
     downSrvs.map(x => [x.id, x.label, x.state, x.can_start, x.last_error]),
     lockedSrvs.map(x => [x.id, x.label, x.state]),
     pausedSrvs.length, startingSrvs.length,
@@ -2457,6 +2461,29 @@ function renderOverview() {
       </button>
     </div>
     ${firstStartGuide}
+    <div class="dash-gw ${lc.paired ? 'paired' : 'unpaired'}">
+      <div class="dash-gw-main">
+        <div class="dash-gw-t">
+          ${ic(lc.paired ? 'check' : 'shield')}
+          <b>Passerelle MCP (<code>/mcp</code>)</b>
+          ${lc.paired
+            ? `<span class="acc-tag ok">Poste local appair&eacute; &middot; ${esc(lc.keyid || '')}</span>`
+            : '<span class="acc-tag warn">Poste local non appair&eacute;</span>'}
+        </div>
+        <div class="dash-gw-sub">${lc.paired
+          ? 'Un seul bloc dans Claude, Cursor ou Hermes suffit pour acc&eacute;der &agrave; <b>tous</b> vos serveurs (actuels et futurs) via le pont sign&eacute; Ed25519.'
+          : 'Appairez ce poste en 1 clic pour connecter vos assistants IA (Claude, Cursor, Hermes&hellip;) &agrave; la passerelle et aux serveurs locaux sans terminal.'}</div>
+      </div>
+      <div class="dash-gw-acts">
+        ${lc.paired
+          ? `<button type="button" class="primary" data-act="copy-gw-json">${ic('copy')} Config JSON</button>
+             <button type="button" data-act="copy-gw-claude">${ic('terminal')} Claude CLI</button>
+             <button type="button" data-act="copy-gw-hermes">${ic('copy')} Hermes YAML</button>
+             <button type="button" data-act="access-open-pair">${ic('shield')} Acc&egrave;s &amp; LAN</button>`
+          : `<button type="button" class="primary" data-act="local-pair-quick">${ic('lock')} Appairer ce poste (1 clic)</button>
+             <button type="button" data-act="access-open-pair">${ic('shield')} Options / LAN</button>`}
+      </div>
+    </div>
     <div class="dash-grid">
       <div class="dash-card">
         <h2 class="dash-card-h"><span>${ic('warn')} Serveurs en panne</span><span class="dash-cnt">${esc(downSrvs.length)}</span></h2>
@@ -2593,18 +2620,29 @@ function confAgent(s) {
     '<div class="conf-block"><div class="conf-head"><span class="conf-lang">' + esc(lang) + '</span><span>' + t +
     '</span><button type="button" class="copy-btn" data-act="copy-conf">' + ic('copy') + '<span>Copier</span></button></div><pre>' + html + '</pre></div>';
   const hUrl = hybridUrl(s);
+  const lc = localClientState();
+  const serverKeyBlk = (s.transport === 'http' && s.paired && s.auth_public_key)
+    ? blk('Cl&eacute; de confiance &agrave; placer sur ce serveur LiteMCP (variable d&rsquo;env)', 'ENV',
+        hlCli('LITEMCP_TRUSTED_KEYS=' + (s.auth_keyid || 'mcc-server') + '=' + s.auth_public_key))
+    : '';
   if (hUrl) {
+    const pairBar = lc.paired
+      ? '<div class="conf-pair-bar ok"><div>' + ic('check') + '<span><b>Poste local appair&eacute;</b> (<code>' + esc(lc.keyid || '') + '</code>) &mdash; pr&ecirc;t pour <code>mcp-control bridge</code>. Si votre IA utilise d&eacute;j&agrave; la <b>Passerelle globale /mcp</b>, ce serveur y est d&eacute;j&agrave; disponible sans rien copier.</span></div><button type="button" data-act="copy-gw-json">' + ic('copy') + ' Copier Passerelle</button></div>'
+      : '<div class="conf-pair-bar warn"><div>' + ic('warn') + '<span><b>Pr&eacute;requis : ce poste local n&rsquo;est pas encore appair&eacute;.</b> Les blocs ci-dessous passent par le pont sign&eacute; <code>mcp-control bridge</code> : appairez ce poste en 1 clic pour qu&rsquo;ils fonctionnent imm&eacute;diatement.</span></div><button type="button" class="primary" data-act="local-pair-quick">' + ic('lock') + ' Appairer ce poste (1 clic)</button></div>';
     const lockMsg = s.via_ssh
       ? '<b>Mode hybride SSH impos&eacute; :</b> ce serveur n\u2019est joignable que via SSH depuis MCP Control. Tous les blocs ci-dessous passent exclusivement par le pont sign&eacute; <code>mcp-control bridge</code>.'
       : '<b>Mode hybride impos&eacute; :</b> la configuration <code>stdio</code> directe est bloqu&eacute;e (elle contournerait l\'authentification Ed25519, les droits client, le filtrage des outils et le journal d\'audit). Tous les blocs ci-dessous passent exclusivement par le pont sign&eacute; <code>mcp-control bridge</code>.';
     return '<h2 class="sec">Connecter ce serveur &agrave; un agent</h2>' +
+      pairBar +
       '<div class="conf-note conf-hybrid-lock">' + ic('lock') + '<span>' + lockMsg + '</span></div>' +
       blk('JSON mcpServers (Claude, Cursor, VS Code&hellip;) &mdash; Pont hybride Ed25519 (' + esc(hUrl) + ')', 'JSON', hlJson(mcpJson(s))) +
       blk('Hermes &mdash; config.yaml (Pont hybride Ed25519)', 'YAML', hlYaml(hermesYaml(s))) +
-      blk('claude mcp add (Pont hybride Ed25519)', 'CLI', hlCli(claudeCmd(s)));
+      blk('claude mcp add (Pont hybride Ed25519)', 'CLI', hlCli(claudeCmd(s))) +
+      serverKeyBlk;
   }
   return '<h2 class="sec">Connecter ce serveur &agrave; un agent</h2>' +
     '<div class="conf-note">Copie le bloc de ton agent &mdash; Hermes : colle sous <b>mcp_servers:</b> dans <b>~/.hermes/config.yaml</b>. Cl&eacute;s API : bloc <b>env:</b> (Hermes) ou <b>"env"</b> (JSON) &mdash; voir la description du serveur.</div>' +
+    serverKeyBlk +
     blk('Hermes &mdash; config.yaml', 'YAML', hlYaml(hermesYaml(s))) +
     blk('JSON mcpServers (Claude, Cursor, VS Code&hellip;)', 'JSON', hlJson(mcpJson(s))) +
     blk('claude mcp add', 'CLI', hlCli(claudeCmd(s)));
@@ -2949,7 +2987,7 @@ function renderDetail() {
     || (typeof swarmTypingInView === 'function' && swarmTypingInView())
     || (aEl.classList && aEl.classList.contains('tool-args-ta')))) return;
   const upd = srvUpdateInfo(s);
-  const sig = JSON.stringify([s, detailTab, toolSearchQuery, Object.keys(FRAMEWORKS).length, upd.hasUpdate, upd.latestVer]);
+  const sig = JSON.stringify([s, detailTab, toolSearchQuery, Object.keys(FRAMEWORKS).length, upd.hasUpdate, upd.latestVer, localClientState()]);
   const contentEl = document.getElementById('content');
   if (selectedId && sig === _sigDetail && contentEl && contentEl.querySelector('.d-head')) return;
   _sigDetail = sig;
@@ -5575,7 +5613,8 @@ async function addServer(ev) {
       restoreFocus();
       if (j.id) {
         await act('refresh', j.id);
-        await select(j.id);
+        await select(j.id, {detailTab: 'conf'});
+        toast('Serveur ajout\u00e9 \u2014 la config client est pr\u00eate dans l\u2019onglet Conf MCP', 'ok', 3500);
       } else {
         await load();
       }
@@ -5974,6 +6013,7 @@ const PKG_LOGOS = [
   ['server-google-maps', 'googlemaps'], ['paddleocr', 'paddlepaddle'],
   ['chrome-devtools', 'googlechrome'], ['mcp-discord', 'discord'],
   ['tradingview-mcp', 'tradingview-mcp'], ['mcp-tradingview', 'tradingview-mcp'],
+  ['mcp-intruder', 'mcp-intruder'], ['mcp_intruder', 'mcp-intruder'],
 ];
 function storeLogoSvg(inner) {
   return `<span class="slogo-well${logoContrastCls(inner)}"><svg class="slogo" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg></span>`;
@@ -6131,9 +6171,15 @@ function renderStoreItems() {
   let list = storeCat === 'Tout' ? baseList : baseList.filter(i => i.cat === storeCat);
   if (sort === 'az') list = [...list].sort((a, b) => a.name.localeCompare(b.name, 'fr', {sensitivity: 'base'}));
   const res = document.getElementById('storeResults');
-  res.textContent = list.length === storeItems.length
+  const lc = localClientState();
+  const countTxt = list.length === storeItems.length
     ? storeItems.length + ' serveurs'
     : list.length + ' affich\u00e9' + (list.length > 1 ? 's' : '') + ' sur ' + storeItems.length;
+  res.innerHTML = '<span>' + esc(countTxt) + '</span>' + (storeTargetHost === 'local'
+    ? (lc.paired
+      ? '<span class="store-pair-pill ok">' + ic('check') + ' Poste appair&eacute; (' + esc(lc.keyid || '') + ') &mdash; pr&ecirc;t pour vos clients IA</span>'
+      : '<span class="store-pair-pill warn">' + ic('warn') + ' Poste local non appair&eacute; <button type="button" class="primary store-pair-btn" data-act="local-pair-quick">' + ic('lock') + ' Appairer (1 clic)</button></span>')
+    : '');
   const grid = document.getElementById('storeGrid');
   const drafts = new Map();
   if (grid) {
@@ -6186,10 +6232,10 @@ function renderStoreItems() {
       <div class="scard-foot">
         ${isInst
           ? ((isHttpConn || storeEnvKeys(i).length > 0)
-              ? `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 install\u00e9 sur cette machine">${ic('check')} Install\u00e9</span><button type="button" class="btn-cfg" data-act="configure-store" data-id="${esc(i.id)}" title="Configurer ou mettre \u00e0 jour les identifiants">${ic('gear')} Configurer</button>${hasUpd ? `<button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button>` : ''}<button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur">${ic('trash')} Supprimer</button>`
+              ? `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 install\u00e9 sur cette machine">${ic('check')} Install\u00e9</span><button type="button" class="btn-cfg" data-act="store-open-conf" data-id="${esc(i.id)}" title="Ouvrir la configuration client MCP de ce serveur">${ic('copy')} Config MCP</button><button type="button" class="btn-cfg" data-act="configure-store" data-id="${esc(i.id)}" title="Configurer ou mettre \u00e0 jour les identifiants">${ic('gear')} Configurer</button>${hasUpd ? `<button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button>` : ''}<button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur">${ic('trash')} Supprimer</button>`
               : hasUpd
-              ? `<button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`
-              : `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 dans ta liste">${ic('check')} Install\u00e9</span><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`)
+              ? `<button type="button" class="btn-cfg" data-act="store-open-conf" data-id="${esc(i.id)}" title="Ouvrir la configuration client MCP de ce serveur">${ic('copy')} Config MCP</button><button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`
+              : `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 dans ta liste">${ic('check')} Install\u00e9</span><button type="button" class="btn-cfg" data-act="store-open-conf" data-id="${esc(i.id)}" title="Ouvrir la configuration client MCP de ce serveur">${ic('copy')} Config MCP</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`)
           : `<button type="button" class="primary" data-act="install-store" data-id="${esc(i.id)}">${ic('download')} ${isHttpConn ? 'Connecter' : 'Installer'}</button>`}
       </div>
     </div>`;
@@ -6752,6 +6798,24 @@ async function installStore(id, btn) {
     toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9' + where + ' avec succ\u00e8s', 'ok');
     await load();
     renderStoreItems();
+    if (targetHost === 'local' && !localClientState().paired) {
+      const wantPair = await askConfirm({
+        title: nm + ' install\u00e9 \u2014 Appairer ce poste ?',
+        msg: 'Ce serveur utilise le pont s\u00e9curis\u00e9 mcp-control bridge. Appairer ce poste local en 1 clic maintenant pour copier directement sa configuration client (Claude, Cursor, Hermes) ?',
+        okLabel: 'Appairer & copier la config',
+        cancelLabel: 'Plus tard',
+      });
+      if (wantPair) {
+        const pr = await localClientPairQuick();
+        if (pr && pr.ok) {
+          const srv = byId(j.id || ('store-' + id));
+          if (srv) {
+            copyText(mcpJson(srv));
+            toast('Poste appair\u00e9 et config MCP de ' + nm + ' copi\u00e9e !', 'ok', 4000);
+          }
+        }
+      }
+    }
   } else {
     btn.disabled = false;
     btn.innerHTML = ic('refresh') + ' R\u00e9essayer';
@@ -7045,26 +7109,136 @@ function copyDataText(el) {
   const txt = el && el.dataset ? el.dataset.text : '';
   if (txt) copyText(txt);
 }
-function pairGuideHtml(uiUrl) {
-  const url = uiUrl || (window.location && window.location.origin) || 'http://127.0.0.1:5090';
+let localPairRights = ['lecture', 'pilotage', 'execution'];
+function localClientState() {
+  const lc = state && state.local_client;
+  if (lc && typeof lc === 'object') return lc;
+  return {
+    paired: false,
+    keyid: null,
+    label: null,
+    rights: [],
+    fingerprint_court: null,
+    url: (window.location && window.location.origin) || 'http://127.0.0.1:5090',
+  };
+}
+function gatewayBridgeUrl(uiUrl) {
+  return uiUrl || localClientState().url || (window.location && window.location.origin) || 'http://127.0.0.1:5090';
+}
+function gatewayBridgeJson(uiUrl) {
+  const url = gatewayBridgeUrl(uiUrl);
   const bCmd = (state && state.bridge_command) || 'mcp-control';
-  const cmdPair = quoteShellArg(bCmd) + ' auth pair ' + url;
-  const jsonBridge = JSON.stringify({
+  return JSON.stringify({
     mcpServers: {
       'mcp-control': {
         command: bCmd,
-        args: ['bridge', '--url', url]
-      }
-    }
+        args: ['bridge', '--url', url],
+      },
+    },
   }, null, 2);
+}
+function gatewayBridgeHermes(uiUrl) {
+  const url = gatewayBridgeUrl(uiUrl);
+  const bCmd = (state && state.bridge_command) || 'mcp-control';
+  const args = ['bridge', '--url', url].map(a => JSON.stringify(a)).join(', ');
+  return 'mcp_servers:\n  mcp-control:\n    command: ' + JSON.stringify(bCmd) + '\n    args: [' + args + ']\n    enabled: true';
+}
+function gatewayBridgeClaude(uiUrl) {
+  const url = gatewayBridgeUrl(uiUrl);
+  const bCmd = (state && state.bridge_command) || 'mcp-control';
+  return 'claude mcp add mcp-control -- ' + quoteShellArg(bCmd) + ' bridge --url ' + quoteShellArg(url);
+}
+function localPairRightChange(el) {
+  const r = el && el.dataset ? el.dataset.right : '';
+  if (!r) return;
+  if (el.checked) {
+    if (!localPairRights.includes(r)) localPairRights.push(r);
+  } else {
+    localPairRights = localPairRights.filter(x => x !== r);
+  }
+}
+async function localClientPair(rights, label) {
+  const chosen = Array.isArray(rights) && rights.length ? rights : ['lecture', 'pilotage', 'execution'];
+  const j = await postAction({action: 'local_client_pair', rights: chosen, label: label || 'Poste local (UI)'}, {quiet: true});
+  if (!j || !j.ok) {
+    toast((j && j.error) || 'appairage local refus\u00e9', 'err', 4000);
+    return j;
+  }
+  toast('Poste local appair\u00e9 (' + (j.keyid || 'mcc-local') + ') \u2014 pont mcp-control bridge pr\u00eat', 'ok', 3500);
+  await load();
+  const accDlg = document.getElementById('accessDlg');
+  if (accDlg && accDlg.open) await refreshAccess(true);
+  if (selectedId && detailCache) {
+    _sigDetail = '';
+    renderDetail();
+  }
+  const stDlg = document.getElementById('storeDlg');
+  if (stDlg && stDlg.open) renderStoreItems();
+  return j;
+}
+async function localClientPairQuick() {
+  return localClientPair(['lecture', 'pilotage', 'execution'], 'Poste local (UI)');
+}
+async function localClientPairFromUi() {
+  const rights = localPairRights.length ? [...localPairRights] : ['lecture'];
+  return localClientPair(rights, 'Poste local (UI)');
+}
+function storeOpenConf(storeId) {
+  const instMap = storeInstalledMap(storeTargetHost);
+  const item = storeItems && storeItems.find(x => x.id === storeId);
+  const srv = (item && instMap.get(storeSrvId(item))) || byId('store-' + storeId);
+  const dlg = document.getElementById('storeDlg');
+  if (dlg && dlg.open) dlg.close();
+  if (srv && srv.id) {
+    select(srv.id, {detailTab: 'conf'});
+  } else {
+    toast('Serveur introuvable dans la liste locale', 'warn');
+  }
+}
+function pairGuideHtml(uiUrl) {
+  const url = gatewayBridgeUrl(uiUrl);
+  const bCmd = (state && state.bridge_command) || 'mcp-control';
+  const cmdPair = quoteShellArg(bCmd) + ' auth pair ' + url;
+  const lc = localClientState();
   const blk = (lang, title, hl) =>
     `<div class="conf-block"><div class="conf-head"><span class="conf-lang">${esc(lang)}</span><span>${esc(title)}</span><button type="button" class="copy-btn" data-act="copy-conf">${ic('copy')}<span>Copier</span></button></div><pre>${hl}</pre></div>`;
-  return `<div class="acc-sub">Connecter un client / assistant IA</div>
+  const checks = ['lecture', 'pilotage', 'execution'].map(r =>
+    `<label class="acc-chk"><input type="checkbox" data-right="${esc(r)}" ${localPairRights.includes(r) ? 'checked' : ''} data-act="local-pair-right">${esc(r)}</label>`
+  ).join('');
+  const localCard = lc.paired
+    ? `<div class="acc-card ok">
+        <div class="acc-h">
+          <span class="acc-tool">${ic('check')} Ce poste est appair&eacute; avec la passerelle</span>
+          <span class="acc-tag ok">${esc(lc.keyid || '')}</span>
+        </div>
+        <div class="acc-who">Empreinte <span class="acc-fp">${esc(lc.fingerprint_court || '')}</span> &middot; droits : <b>${esc((lc.rights || []).join(', ') || 'lecture')}</b></div>
+        <div class="acc-acts">${checks}<span class="acc-acts-sep" aria-hidden="true"></span>
+          <button type="button" data-act="local-pair-ui">${ic('refresh')} R&eacute;-appairer (nouvelle cl&eacute;)</button>
+        </div>
+      </div>`
+    : `<div class="acc-card warn">
+        <div class="acc-h">
+          <span class="acc-tool">${ic('lock')} Appairer ce poste en 1 clic (sans terminal)</span>
+          <span class="acc-tag warn">Non appair&eacute;</span>
+        </div>
+        <div class="acc-who">G&eacute;n&egrave;re une cl&eacute; Ed25519 locale dans votre trousseau et l&rsquo;autorise sur la passerelle <code>/mcp</code> ainsi que sur les ponts hybrides <code>/mcp/s/&lt;id&gt;</code>.</div>
+        <div class="acc-acts">${checks}<span class="acc-acts-sep" aria-hidden="true"></span>
+          <button type="button" class="primary" data-act="local-pair-ui">${ic('lock')} Appairer ce poste maintenant</button>
+        </div>
+      </div>`;
+  return `<div class="acc-sub">1. Appairage rapide de ce poste (UI)</div>
+    ${localCard}
+    <div class="acc-sub">2. Configurer votre assistant IA (Passerelle globale /mcp)</div>
     <div class="acc-card acc-guide-card">
-      <div class="acc-who"><b>1. Appairer la machine cliente</b> &mdash; ex&eacute;cutez cette commande puis validez le code &agrave; 6 chiffres ci-dessus :</div>
-      ${blk('CLI', 'Terminal — Demande d\u2019appairage Ed25519', hlCli(cmdPair))}
-      <div class="acc-who"><b>2. Configurer Hermes / Grokbot / Claude Code / Cursor</b> &mdash; le pont local signe chaque requ&ecirc;te RFC 9421 :</div>
-      ${blk('JSON', 'JSON mcpServers — Pont sign\u00e9 mcp-control bridge', hlJson(jsonBridge))}
+      <div class="acc-who">Un seul bloc ci-dessous donne acc&egrave;s &agrave; <b>tous vos serveurs</b> via le pont sign&eacute; <code>mcp-control bridge</code> (RFC 9421) :</div>
+      ${blk('JSON', 'Claude Desktop / Cursor / VS Code \u2014 mcpServers', hlJson(gatewayBridgeJson(url)))}
+      ${blk('CLI', 'Claude Code \u2014 claude mcp add', hlCli(gatewayBridgeClaude(url)))}
+      ${blk('YAML', 'Hermes \u2014 config.yaml', hlYaml(gatewayBridgeHermes(url)))}
+      <details class="fold acc-lan-fold">
+        <summary>Appairer une autre machine (LAN / Terminal CLI)</summary>
+        <div class="acc-who">Ex&eacute;cutez cette commande sur la machine cliente puis validez le code &agrave; 6 chiffres ci-dessus :</div>
+        ${blk('CLI', 'Terminal \u2014 Demande d\u2019appairage Ed25519', hlCli(cmdPair))}
+      </details>
     </div>`;
 }
 function renderAccIdentity() {
@@ -7285,7 +7459,7 @@ async function refreshAccess(forceClear) {
 }
 function renderAccess() {
   if (!accessState) return;
-  const sig = JSON.stringify([accessState, clientFilterMode, decisionFilterQuery, pairDroits]);
+  const sig = JSON.stringify([accessState, clientFilterMode, decisionFilterQuery, pairDroits, localPairRights, localClientState()]);
   if (sig === _sigAccess) return;
   _sigAccess = sig;
   renderAccPending();
@@ -7884,6 +8058,7 @@ const ACT = {
   'toggle-env-eye': el => toggleEnvEye(el),
   'install-store': el => installStore(el.dataset.id, el),
   'configure-store': el => configureStore(el.dataset.id, el),
+  'store-open-conf': el => storeOpenConf(el.dataset.id),
   'configure-credentials': el => configureServerCredentials(el.dataset.id),
   'uninstall-store': el => uninstallStore(el.dataset.id, el),
   // -- machines distantes (SSH)
@@ -7930,6 +8105,13 @@ const ACT = {
   'pair-approve': el => pairApprove(el.dataset.id),
   'pair-reject': el => pairReject(el.dataset.id),
   'pair-right': el => pairRightChange(el),
+  'local-pair-quick': () => localClientPairQuick(),
+  'local-pair-ui': () => localClientPairFromUi(),
+  'local-pair-right': el => localPairRightChange(el),
+  'copy-gw-json': () => { copyText(gatewayBridgeJson()); toast('Config Passerelle JSON copi\u00e9e', 'ok'); },
+  'copy-gw-claude': () => { copyText(gatewayBridgeClaude()); toast('Commande claude mcp add copi\u00e9e', 'ok'); },
+  'copy-gw-hermes': () => { copyText(gatewayBridgeHermes()); toast('Config Passerelle Hermes copi\u00e9e', 'ok'); },
+  'access-open-pair': () => { openAccessDlg(false); setAccessTab('appairage'); },
   'close-other-sessions': () => closeOtherSessions(),
   'decision-filter': el => setDecisionFilter(el),
   // -- formulaires et dialogs

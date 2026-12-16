@@ -43,10 +43,11 @@ pub use registry::{
 /// les sept actions d'appairage et de registre du lot M1.
 /// Lot M4 : `server_pair` (appairage sortant de MCP Control avec un serveur
 /// LiteMCP verrouillé, point 5).
-pub const ADMIN_ACTIONS: [&str; 65] = [
+pub const ADMIN_ACTIONS: [&str; 66] = [
     "pair_list",
     "pair_approve",
     "pair_reject",
+    "local_client_pair",
     "client_list",
     "client_set_scopes",
     "client_revoke",

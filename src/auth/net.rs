@@ -1441,6 +1441,287 @@ pub fn handle_server_pair(state: &Arc<AppState>, body: &str) -> Value {
     })
 }
 
+/// Statut d'appairage du poste local vis-à-vis de la passerelle locale
+/// (`127.0.0.1:<ui_port>`). Lecture seule sans accès au trousseau OS afin de
+/// rester léger à chaque cycle `/api/state` : vérifie la présence d'un fichier
+/// `.pin.json` local ET d'un client actif correspondant dans `auth.clients`.
+pub fn local_client_status(state: &Arc<AppState>) -> Value {
+    let config_dir = if state.config_path.trim().is_empty() {
+        current_config_dir()
+    } else {
+        Path::new(&state.config_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(current_config_dir)
+    };
+    let (ui_port, tls_fp, server_pub) = {
+        let st = lockv(&state.settings);
+        let pubk = st
+            .auth
+            .server
+            .as_ref()
+            .map(|s| s.public_key.clone())
+            .unwrap_or_default();
+        (st.ui_port, st.auth.tls_fp.clone(), pubk)
+    };
+    let scheme = if tls_fp.is_empty() { "http" } else { "https" };
+    let url = format!("{scheme}://127.0.0.1:{ui_port}");
+
+    if let Some(pin) = find_existing_pin(&config_dir, "127.0.0.1", ui_port) {
+        let pin_kid = pin.get("keyid").and_then(|x| x.as_str()).unwrap_or("");
+        let pin_pub = pin.get("public_key").and_then(|x| x.as_str()).unwrap_or("");
+        let pin_srv_pub = pin.get("server_pub").and_then(|x| x.as_str()).unwrap_or("");
+        let srv_ok = server_pub.is_empty() || pin_srv_pub.is_empty() || pin_srv_pub == server_pub;
+        if !pin_kid.is_empty() && srv_ok {
+            let st = lockv(&state.settings);
+            if let Some(rec) = st.auth.find(pin_kid) {
+                let key_ok = pin_pub.is_empty() || rec.public_key == pin_pub;
+                if rec.is_active() && key_ok {
+                    return json!({
+                        "paired": true,
+                        "keyid": rec.keyid,
+                        "label": rec.label,
+                        "rights": rec.rights,
+                        "fingerprint_court": crate::auth::registry::short_fingerprint_of(&rec.public_key).unwrap_or_default(),
+                        "url": url,
+                    });
+                }
+            }
+        }
+    }
+    json!({
+        "paired": false,
+        "keyid": Value::Null,
+        "label": Value::Null,
+        "rights": [],
+        "fingerprint_court": Value::Null,
+        "url": url,
+    })
+}
+
+/// Action locale `local_client_pair` (droit `admin`, exclue du gateway `/mcp`) :
+/// appaire en 1 clic ce poste local avec la passerelle MCP Control (`127.0.0.1:<ui_port>`)
+/// sans passer par le terminal.
+///
+/// Respecte intégralement `docs/auth.md` :
+/// - génère une paire Ed25519 dédiée (`mcc-local-<16hex>`) ;
+/// - range la clé privée dans le trousseau (`client-127.0.0.1:<ui_port>`) ou
+///   en repli fichier 0600/ACL (`auth/clients/<keyid>.key`) ;
+/// - écrit l'épinglage `auth/clients/<keyid>.pin.json` pour `mcp-control bridge` ;
+/// - inscrit la clé publique seule dans `auth.clients[]` (jamais de clé privée
+///   dans `config.json`) avec les droits choisis (jamais `admin`).
+pub fn handle_local_client_pair(state: &Arc<AppState>, req: &Value) -> Value {
+    set_config_path(&state.config_path);
+
+    let rights: Vec<String> = match req.get("rights").and_then(|x| x.as_array()) {
+        Some(arr) => {
+            let parsed: Vec<String> = arr
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            if parsed
+                .iter()
+                .any(|r| !crate::auth::registry::is_grantable(r))
+            {
+                return json!({
+                    "ok": false,
+                    "error": crate::auth::registry::RegistryError::DroitRefuse.motif()
+                });
+            }
+            if parsed.is_empty() {
+                vec![crate::auth::registry::RIGHT_LECTURE.to_string()]
+            } else {
+                parsed
+            }
+        }
+        None => vec![
+            crate::auth::registry::RIGHT_LECTURE.to_string(),
+            crate::auth::registry::RIGHT_PILOTAGE.to_string(),
+            crate::auth::registry::RIGHT_EXECUTION.to_string(),
+        ],
+    };
+
+    let raw_label = req
+        .get("label")
+        .and_then(|x| x.as_str())
+        .unwrap_or("Poste local (UI)");
+    let label: String = raw_label
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let label = if label.is_empty() {
+        "Poste local (UI)".to_string()
+    } else {
+        label
+    };
+
+    let (ui_port, server_keyid, server_pub, tls_fp) = {
+        let st = lockv(&state.settings);
+        let Some(srv) = st.auth.server.clone() else {
+            return json!({
+                "ok": false,
+                "error": "identité du serveur indisponible"
+            });
+        };
+        (
+            st.ui_port,
+            srv.keyid,
+            srv.public_key,
+            st.auth.tls_fp.clone(),
+        )
+    };
+
+    let config_dir = if state.config_path.trim().is_empty() {
+        current_config_dir()
+    } else {
+        Path::new(&state.config_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(current_config_dir)
+    };
+
+    let Some(hex) = crate::random_hex(1) else {
+        return json!({
+            "ok": false,
+            "error": "entropie OS indisponible"
+        });
+    };
+    let keyid = format!("mcc-local-{hex}");
+
+    let cle = SigningKey::generate();
+    let vk = cle.verifying_key();
+    let public_key = crate::crypto::hex(&vk.to_bytes());
+    let fingerprint = vk.fingerprint().full();
+    let fingerprint_court = vk.fingerprint().short();
+
+    let host = "127.0.0.1";
+    let compte = format!("client-{host}:{ui_port}");
+    let bloc_prive = cle.export();
+    let mut store = SecretStore::File;
+    if let Some(svc) = secret::service() {
+        if secret::store_client_key(&svc, &compte, &bloc_prive).is_ok() {
+            store = SecretStore::Keyring;
+        }
+    }
+    let dir_clients = clients_dir(&config_dir);
+    if store == SecretStore::File {
+        let key_path = dir_clients.join(format!("{keyid}.key"));
+        if let Err(e) = secret::write_secret_file(&key_path, &bloc_prive) {
+            return json!({
+                "ok": false,
+                "error": format!("enregistrement de la clé privée impossible : {e}")
+            });
+        }
+    }
+
+    let scheme = if tls_fp.is_empty() { "http" } else { "https" };
+    let url = format!("{scheme}://{host}:{ui_port}");
+    let pin = json!({
+        "url": url,
+        "host": host,
+        "port": ui_port,
+        "server_keyid": server_keyid,
+        "server_pub": server_pub,
+        "tls_fp": tls_fp,
+        "keyid": keyid,
+        "public_key": public_key,
+        "paired_at": iso_utc(now_ts()),
+    });
+    let pin_path = dir_clients.join(format!("{keyid}.pin.json"));
+    let pin_text = serde_json::to_string_pretty(&pin).unwrap_or_default();
+    if let Err(e) = secret::write_secret_file(&pin_path, &pin_text) {
+        return json!({
+            "ok": false,
+            "error": format!("écriture de l'épinglage impossible : {e}")
+        });
+    }
+
+    // Purger les anciens `.pin.json` / `.key` du même `(127.0.0.1, ui_port)`
+    // et collecter leurs keyids pour les révoquer proprement dans le registre.
+    let mut old_keyids: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir_clients) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !fname.ends_with(".pin.json") || entry.path() == pin_path {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if !pin_matches_host_port(&v, host, ui_port) {
+                continue;
+            }
+            let _ = std::fs::remove_file(entry.path());
+            if let Some(old_kid) = v.get("keyid").and_then(|x| x.as_str()) {
+                if old_kid != keyid && crate::auth::registry::valid_keyid(old_kid) {
+                    old_keyids.push(old_kid.to_string());
+                    let _ = std::fs::remove_file(dir_clients.join(format!("{old_kid}.key")));
+                }
+            }
+        }
+    }
+
+    {
+        let mut st = lockv(&state.settings);
+        let rec = crate::auth::registry::ClientRecord::new(
+            keyid.clone(),
+            label.clone(),
+            public_key.clone(),
+            rights.clone(),
+            host.to_string(),
+        );
+        if let Err(e) = st.auth.insert(rec) {
+            return json!({ "ok": false, "error": e.motif() });
+        }
+        let now_s = iso_utc(now_ts());
+        for old_kid in &old_keyids {
+            if let Some(old) = st
+                .auth
+                .clients
+                .iter_mut()
+                .find(|c| c.keyid == *old_kid && c.is_active())
+            {
+                old.status = "revoked".to_string();
+                old.revoked_at = Some(now_s.clone());
+                old.rotated_to = Some(keyid.clone());
+            }
+        }
+    }
+
+    if let Err(e) = crate::manage::save_config_checked(state) {
+        return json!({"ok": false, "error": format!("config non écrite : {e}")});
+    }
+
+    crate::manage::add_log(
+        state,
+        "info",
+        &format!(
+            "[auth] local_client_pair : poste local appairé ({keyid}, {fingerprint_court}) — droits {rights:?} — stockage : {}",
+            store.as_str()
+        ),
+    );
+
+    json!({
+        "ok": true,
+        "keyid": keyid,
+        "label": label,
+        "rights": rights,
+        "fingerprint": fingerprint,
+        "fingerprint_court": fingerprint_court,
+        "url": url,
+        "store": store.as_str(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

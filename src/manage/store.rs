@@ -504,6 +504,17 @@ pub const STORE: &[StoreItem] = &[
         ],
         version: "0.6.1",
     },
+    StoreItem {
+        id: "mcp-intruder",
+        name: "MCP Intruder",
+        desc: "Serveur MCP offensif 100 % Rust : 24 outils de scan de surface et d'audit (DNS, TLS, HTTP, WAF, sous-domaines, WHOIS, tech stack, jobs asynchrones, 340 skills) avec persistance PostgreSQL optionnelle et fallback Docker Kali (DeamonDev888/mcp-intruder-scanner)",
+        cat: "Sécurité",
+        kind: "rust",
+        program: "mcp_intruder_server",
+        args: &["--bind", "127.0.0.1:7808"],
+        env_vars: &["MCP_INTRUDER_NO_DOCKER"],
+        version: "0.6.11",
+    },
 ];
 
 /// Spécification d'un serveur MCP distribué en binaire natif via GitHub Releases.
@@ -511,9 +522,27 @@ pub struct GitHubReleaseSpec {
     pub id: &'static str,
     pub repo: &'static str,
     pub bin_name: &'static str,
+    /// Préfixe des noms d'actifs GitHub Releases (ex. `mcp-intruder` pour les archives
+    /// `mcp-intruder-linux-x86_64.tar.gz` qui embarquent `mcp_intruder_server`).
+    pub asset_prefix: &'static str,
+    /// `true` lorsque la release publie des archives (`.zip` / `.tar.gz`) contenant `bin_name`
+    /// plutôt qu'un exécutable brut.
+    pub archive_assets: bool,
+    /// `true` pour passer `--bind 127.0.0.1:<port>` au lieu de `--port <port>`.
+    pub use_bind_flag: bool,
     pub default_port: u16,
     pub port_end: u16,
     pub mcp_path: &'static str,
+}
+
+impl GitHubReleaseSpec {
+    pub(crate) fn port_args(&self, port: u16) -> Vec<String> {
+        if self.use_bind_flag {
+            vec!["--bind".to_string(), format!("127.0.0.1:{port}")]
+        } else {
+            vec!["--port".to_string(), port.to_string()]
+        }
+    }
 }
 
 pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
@@ -521,6 +550,9 @@ pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
         id: "swarm-control",
         repo: "DeamonDev888/swarm-control",
         bin_name: "swarm-control",
+        asset_prefix: "swarm-control",
+        archive_assets: false,
+        use_bind_flag: false,
         default_port: 23080,
         port_end: 23099,
         mcp_path: "/mcp",
@@ -529,8 +561,22 @@ pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
         id: "tradingview-mcp",
         repo: "DeamonDev888/mcp-tradingview",
         bin_name: "tradingview-mcp",
+        asset_prefix: "tradingview-mcp",
+        archive_assets: false,
+        use_bind_flag: false,
         default_port: 3145,
         port_end: 3164,
+        mcp_path: "/mcp",
+    },
+    GitHubReleaseSpec {
+        id: "mcp-intruder",
+        repo: "DeamonDev888/mcp-intruder-scanner",
+        bin_name: "mcp_intruder_server",
+        asset_prefix: "mcp-intruder",
+        archive_assets: true,
+        use_bind_flag: true,
+        default_port: 7808,
+        port_end: 7827,
         mcp_path: "/mcp",
     },
 ];
@@ -578,8 +624,9 @@ pub(crate) fn release_local_bin_name(spec: &GitHubReleaseSpec, os: &str) -> Stri
     }
 }
 
-/// Sélectionne l'actif binaire direct correspondant à `(os, arch)` dans une release GitHub.
-/// Ignore les archives (`.zip`, `.tar.gz`) et fichiers de sommes/signatures (`.sha256`, `.sig`).
+/// Sélectionne l'actif correspondant à `(os, arch)` dans une release GitHub :
+/// - si `spec.archive_assets == false` : binaire direct (ignore `.zip`, `.tar.gz`, `.sha256`, `.sig`) ;
+/// - si `spec.archive_assets == true` : archive `.zip` (Windows) ou `.tar.gz` (Linux/macOS).
 pub(crate) fn select_release_asset(
     spec: &GitHubReleaseSpec,
     os: &str,
@@ -588,49 +635,86 @@ pub(crate) fn select_release_asset(
 ) -> Option<ReleaseAsset> {
     let os_norm = os.trim().to_ascii_lowercase();
     let arch_norm = arch.trim().to_ascii_lowercase();
-    let b = spec.bin_name;
-    let candidates: Vec<String> = match (os_norm.as_str(), arch_norm.as_str()) {
-        ("windows", "x86_64" | "amd64") => vec![
-            format!("{b}-windows-x86_64.exe"),
-            format!("{b}-windows-amd64.exe"),
-        ],
-        ("windows", "aarch64" | "arm64") => vec![
-            format!("{b}-windows-aarch64.exe"),
-            format!("{b}-windows-arm64.exe"),
-            format!("{b}-windows-x86_64.exe"),
-        ],
-        ("linux", "x86_64" | "amd64") => {
-            vec![format!("{b}-linux-x86_64"), format!("{b}-linux-amd64")]
+    let b = spec.asset_prefix;
+    let candidates: Vec<String> = if spec.archive_assets {
+        match (os_norm.as_str(), arch_norm.as_str()) {
+            ("windows", "x86_64" | "amd64") => vec![
+                format!("{b}-windows-x86_64.zip"),
+                format!("{b}-windows-amd64.zip"),
+            ],
+            ("windows", "aarch64" | "arm64") => vec![
+                format!("{b}-windows-aarch64.zip"),
+                format!("{b}-windows-arm64.zip"),
+                format!("{b}-windows-x86_64.zip"),
+            ],
+            ("linux", "x86_64" | "amd64") => vec![
+                format!("{b}-linux-x86_64.tar.gz"),
+                format!("{b}-linux-amd64.tar.gz"),
+            ],
+            ("linux", "aarch64" | "arm64") => vec![
+                format!("{b}-linux-aarch64.tar.gz"),
+                format!("{b}-linux-arm64.tar.gz"),
+            ],
+            ("macos" | "darwin", "aarch64" | "arm64") => vec![
+                format!("{b}-macos-aarch64.tar.gz"),
+                format!("{b}-macos-arm64.tar.gz"),
+                format!("{b}-macos-universal.tar.gz"),
+            ],
+            ("macos" | "darwin", "x86_64" | "amd64") => vec![
+                format!("{b}-macos-x86_64.tar.gz"),
+                format!("{b}-macos-universal.tar.gz"),
+            ],
+            _ => return None,
         }
-        ("linux", "aarch64" | "arm64") => {
-            vec![format!("{b}-linux-aarch64"), format!("{b}-linux-arm64")]
+    } else {
+        match (os_norm.as_str(), arch_norm.as_str()) {
+            ("windows", "x86_64" | "amd64") => vec![
+                format!("{b}-windows-x86_64.exe"),
+                format!("{b}-windows-amd64.exe"),
+            ],
+            ("windows", "aarch64" | "arm64") => vec![
+                format!("{b}-windows-aarch64.exe"),
+                format!("{b}-windows-arm64.exe"),
+                format!("{b}-windows-x86_64.exe"),
+            ],
+            ("linux", "x86_64" | "amd64") => {
+                vec![format!("{b}-linux-x86_64"), format!("{b}-linux-amd64")]
+            }
+            ("linux", "aarch64" | "arm64") => {
+                vec![format!("{b}-linux-aarch64"), format!("{b}-linux-arm64")]
+            }
+            ("macos" | "darwin", "aarch64" | "arm64") => vec![
+                format!("{b}-macos-aarch64"),
+                format!("{b}-macos-arm64"),
+                format!("{b}-macos-universal"),
+            ],
+            ("macos" | "darwin", "x86_64" | "amd64") => {
+                vec![format!("{b}-macos-x86_64"), format!("{b}-macos-universal")]
+            }
+            _ => return None,
         }
-        ("macos" | "darwin", "aarch64" | "arm64") => vec![
-            format!("{b}-macos-aarch64"),
-            format!("{b}-macos-arm64"),
-            format!("{b}-macos-universal"),
-        ],
-        ("macos" | "darwin", "x86_64" | "amd64") => {
-            vec![format!("{b}-macos-x86_64"), format!("{b}-macos-universal")]
-        }
-        _ => return None,
     };
     let expected_prefix = format!("https://github.com/{}/releases/download/", spec.repo);
-    let is_direct_binary = |a: &ReleaseAsset| -> bool {
+    let is_valid_asset = |a: &ReleaseAsset| -> bool {
         let low = a.name.to_ascii_lowercase();
-        !low.ends_with(".sha256")
-            && !low.ends_with(".sig")
-            && !low.ends_with(".asc")
-            && !low.ends_with(".txt")
-            && !low.ends_with(".zip")
-            && !low.ends_with(".tar.gz")
-            && !low.ends_with(".tgz")
-            && a.download_url.starts_with(&expected_prefix)
+        let meta_ignored = low.ends_with(".sha256")
+            || low.ends_with(".sig")
+            || low.ends_with(".asc")
+            || low.ends_with(".txt");
+        if meta_ignored || !a.download_url.starts_with(&expected_prefix) {
+            return false;
+        }
+        let is_archive = low.ends_with(".zip") || low.ends_with(".tar.gz") || low.ends_with(".tgz");
+        if spec.archive_assets {
+            is_archive
+        } else {
+            !is_archive
+        }
     };
     for want in &candidates {
         if let Some(a) = assets
             .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(want) && is_direct_binary(a))
+            .find(|a| a.name.eq_ignore_ascii_case(want) && is_valid_asset(a))
         {
             return Some(a.clone());
         }
@@ -860,6 +944,155 @@ pub(crate) fn download_release_asset_verified(
     Ok(())
 }
 
+/// Recherche récursivement un fichier nommé `expected_name` dans `dir` (profondeur max 4).
+pub(crate) fn find_extracted_binary(
+    dir: &std::path::Path,
+    expected_name: &str,
+    depth: usize,
+) -> Option<std::path::PathBuf> {
+    if depth > 4 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(expected_name))
+            {
+                return Some(p);
+            }
+        } else if p.is_dir() {
+            subdirs.push(p);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_extracted_binary(&sub, expected_name, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Extrait `expected_bin_name` depuis une archive `.zip` ou `.tar.gz`/`.tgz` vers `dest_path`.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn extract_binary_from_archive(
+    archive_path: &std::path::Path,
+    expected_bin_name: &str,
+    dest_path: &std::path::Path,
+) -> Result<(), String> {
+    let parent = dest_path
+        .parent()
+        .ok_or_else(|| "dossier cible invalide".to_string())?;
+    let extract_dir = parent.join(format!(".extract.tmp.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    std::fs::create_dir_all(&extract_dir)
+        .map_err(|e| format!("impossible de créer le dossier d'extraction : {e}"))?;
+
+    let low = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let extract_res: Result<(), String> = if low.ends_with(".zip") {
+        let mut ok = false;
+        if cfg!(windows) {
+            let mut ps = crate::probe::system_command("powershell");
+            let src = archive_path.to_string_lossy().replace('\'', "''");
+            let dst = extract_dir.to_string_lossy().replace('\'', "''");
+            ps.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("Expand-Archive -LiteralPath '{src}' -DestinationPath '{dst}' -Force"),
+            ]);
+            probe::probe_hidden_cmd(&mut ps);
+            if let Ok(out) = ps.output() {
+                ok = out.status.success();
+            }
+        }
+        if !ok {
+            let mut c = crate::probe::system_command("tar");
+            probe::probe_hidden_cmd(&mut c);
+            if let Ok(out) = c
+                .arg("-xf")
+                .arg(archive_path)
+                .arg("-C")
+                .arg(&extract_dir)
+                .output()
+            {
+                ok = out.status.success();
+            }
+        }
+        if !ok {
+            let mut u = crate::probe::system_command("unzip");
+            probe::probe_hidden_cmd(&mut u);
+            if let Ok(out) = u
+                .arg("-oq")
+                .arg(archive_path)
+                .arg("-d")
+                .arg(&extract_dir)
+                .output()
+            {
+                ok = out.status.success();
+            }
+        }
+        if ok {
+            Ok(())
+        } else {
+            Err("décompression .zip impossible (PowerShell/tar/unzip indisponible)".to_string())
+        }
+    } else {
+        let mut c = crate::probe::system_command("tar");
+        probe::probe_hidden_cmd(&mut c);
+        let out = c
+            .arg("-xzf")
+            .arg(archive_path)
+            .arg("-C")
+            .arg(&extract_dir)
+            .output()
+            .map_err(|e| format!("extraction tar impossible : {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(format!("extraction tar échouée : {}", stderr.trim()))
+        }
+    };
+
+    if let Err(e) = extract_res {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        return Err(e);
+    }
+
+    let found = find_extracted_binary(&extract_dir, expected_bin_name, 0).ok_or_else(|| {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        format!("binaire « {expected_bin_name} » introuvable dans l'archive")
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod +x impossible : {e}"))?;
+    }
+    if dest_path.exists() {
+        let _ = std::fs::remove_file(dest_path);
+    }
+    let mv = std::fs::rename(&found, dest_path)
+        .or_else(|_| std::fs::copy(&found, dest_path).map(|_| ()))
+        .map_err(|e| {
+            antivirus_hint(format!(
+                "installation de {expected_bin_name} impossible : {e}"
+            ))
+        });
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    mv
+}
+
 /// Télécharge le binaire de la dernière release GitHub pour l'OS courant dans `dest_dir`,
 /// vérifie son empreinte SHA-256 lorsqu'elle est publiée par GitHub, puis retourne
 /// `(chemin_binaire, version_sans_v)`.
@@ -880,7 +1113,15 @@ pub(crate) fn download_store_release_binary(
     })?;
     let bin_name = release_local_bin_name(spec, os);
     let final_path = dest_dir.join(&bin_name);
-    download_release_asset_verified(&asset, spec.repo, &final_path, MAX_BYTES, true)?;
+    if spec.archive_assets {
+        let archive_path = dest_dir.join(format!(".{}.{}", std::process::id(), asset.name));
+        download_release_asset_verified(&asset, spec.repo, &archive_path, MAX_BYTES, false)?;
+        let res = extract_binary_from_archive(&archive_path, &bin_name, &final_path);
+        let _ = std::fs::remove_file(&archive_path);
+        res?;
+    } else {
+        download_release_asset_verified(&asset, spec.repo, &final_path, MAX_BYTES, true)?;
+    }
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
     cache_store_version(spec.id, version.clone());
     Ok((final_path, version))

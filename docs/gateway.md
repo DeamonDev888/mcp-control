@@ -3,8 +3,17 @@
 MCP Control expose un serveur MCP sur son propre port : `POST /mcp` (propulsé par [LiteMCP](https://github.com/DeamonDev888/litemcp), spec 2026-07-28). Cette page liste tout ce qu'un client y trouve. Pour la mise en route, voir le [README](../README.md#brancher-ton-assistant-ia).
 
 ```json
-{ "mcpServers": { "mcp-control": { "url": "http://127.0.0.1:5090/mcp" } } }
+{
+  "mcpServers": {
+    "mcp-control": {
+      "command": "mcp-control",
+      "args": ["bridge", "--url", "http://127.0.0.1:5090"]
+    }
+  }
+}
 ```
+
+> **Appairage requis (0.8.0+)** : toute requête `/mcp` doit être signée Ed25519 (RFC 9421). Depuis la fenêtre MCP Control (**Tableau de bord** ou **Accès → Appairage**), cliquez sur **Appairer ce poste (1 clic)** (ou lancez `mcp-control auth pair http://127.0.0.1:5090` pour une machine distante). Le pont `mcp-control bridge` signe ensuite automatiquement chaque appel.
 
 ## Les outils
 
@@ -50,8 +59,8 @@ curl -X POST -H "Content-Type: application/json" \
 
 ## Accès et limites
 
-- Même port et même contrôle que l'API : en local, aucun code n'est demandé ; si l'app est ouverte au réseau, le **code d'accès** est exigé (en-tête `X-MCC-Access`, ou `?access=` pour ouvrir l'interface depuis une autre machine).
-- `add_server` puis `start_server` lancent un programme au choix du client sur la machine : qui obtient le code d'accès obtient le droit d'exécuter du code. Il n'existe pas de réglage intermédiaire.
-- Ne sont **pas** exposés, et restent des gestes de la fenêtre : `set_settings`, `set_autostart`, `set_notify`, `reset_state`, `reset_runtime`, `open_path`, `set_favorite`, `import_peer`, `test_notify`, `open_release_page`, `download_update`.
+- **Authentification signée Ed25519 (RFC 9421)** : depuis la 0.8.0, `/mcp` et `/mcp/s/<id>` refusent toute requête non signée (`401`). Appairez ce poste en 1 clic depuis l'interface (**Tableau de bord** ou **Accès → Appairage**), ou via `mcp-control auth pair <url>` depuis un poste du LAN (TLS 1.3 obligatoire hors loopback). Voir [docs/auth.md](auth.md) pour la spécification complète.
+- **Droits granulaires et confirmation humaine** : les 30 outils sont répartis en `lecture` (10), `pilotage` (10) et `execution` (10). Tout outil `execution` (`add_server`, `start_server`, `call_server_tool`, `install_store_server`…) demande une confirmation explicite dans la fenêtre locale.
+- Ne sont **pas** exposés sur `/mcp`, et restent des gestes de la fenêtre locale (`admin`) : `local_client_pair`, `pair_approve`, `server_pair`, `set_settings`, `set_autostart`, `set_notify`, `reset_state`, `reset_runtime`, `open_path`, `set_favorite`, `import_peer`, `test_notify`, `open_release_page`, `download_update`.
 - `call_server_tool` ne couvre que les serveurs HTTP détectés UP. Les serveurs stdio, joints par SSH ou hors ligne sont refusés avec le motif exact.
 - Transport : `Content-Type: application/json` exigé, notification → `202`, `GET` → `405`, réponse SSE à un seul événement si le client ne veut que ça, en-têtes `Mcp-Method` et `Mcp-Name` vérifiés contre le corps.
