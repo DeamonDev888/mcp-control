@@ -3391,9 +3391,15 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                             let servers = lockv(&state.servers);
                             (rel_spec.default_port..=rel_spec.port_end)
                                 .find(|&p| {
-                                    !servers.iter().any(|s| {
+                                    let in_cfg = servers.iter().any(|s| {
                                         matches!(s.transport, Transport::Http { port: sp, .. } if sp == p)
-                                    })
+                                    });
+                                    if in_cfg {
+                                        return false;
+                                    }
+                                    // Vérifie aussi que le port n'est pas déjà occupé sur l'OS
+                                    // (ex. service systemd `tradingview-mcp.service` déjà actif sur :3145).
+                                    std::net::TcpListener::bind(("127.0.0.1", p)).is_ok()
                                 })
                                 .unwrap_or(rel_spec.default_port)
                         };

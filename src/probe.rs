@@ -4078,8 +4078,11 @@ pub fn ssh_probe_server_target_opts(
         return probe;
     }
     if status_code == 401
-        && crate::auth::net::is_bearer_auth_challenge(&www_auth)
-        && (health || v.as_ref().is_some_and(is_locked_jsonrpc_error))
+        && (crate::auth::net::is_bearer_auth_challenge(&www_auth)
+            || v.as_ref().is_some_and(is_locked_jsonrpc_error))
+        && (health
+            || v.as_ref().is_some_and(is_locked_jsonrpc_error)
+            || init_body.to_ascii_lowercase().contains("bearer"))
     {
         let mut probe = McpProbe::locked_bearer(target.host.to_string(), health, latency);
         probe.in_container = in_container;
@@ -6318,11 +6321,24 @@ fn http_request_with_tls(
         let parsed_err_body = (sep > 0 && sep + 4 <= data.len())
             .then(|| serde_json::from_slice::<Value>(&data[sep + 4..]).ok())
             .flatten();
+        let body_mentions_bearer = parsed_err_body
+            .as_ref()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .or_else(|| v.get("message"))
+                    .or_else(|| v.get("error"))
+                    .and_then(Value::as_str)
+            })
+            .is_some_and(|m| {
+                let low = m.to_ascii_lowercase();
+                low.contains("bearer") || low.contains("invalid token")
+            });
         if status_code == 401
-            && crate::auth::net::is_bearer_auth_challenge(&www_auth)
-            && parsed_err_body
-                .as_ref()
-                .is_some_and(is_locked_jsonrpc_error)
+            && (crate::auth::net::is_bearer_auth_challenge(&www_auth)
+                || parsed_err_body
+                    .as_ref()
+                    .is_some_and(is_locked_jsonrpc_error)
+                || body_mentions_bearer)
         {
             return Err(format!("{}: {}", host, crate::auth::net::BEARER_LOCKED_MSG));
         }
@@ -10452,5 +10468,53 @@ mcp-range|0.0.0.0:9000-9002->9000-9002/tcp, 0.0.0.0:5353->5353/udp\n";
         assert!(c1.contains("--connect-timeout 1"), "curl init : {c1}");
         let c2 = mcp_remote_stateless_curl("23080", "/mcp", "server/discover", 1, 4, false, &[]);
         assert!(c2.contains("--connect-timeout 1"), "curl stateless : {c2}");
+    }
+
+    #[test]
+    fn bearer_401_sans_www_authenticate_est_classe_verrouille() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"error":"missing or invalid bearer token"}"#;
+                let resp = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let p = probe_http_host_with_opts(
+            "127.0.0.1",
+            port,
+            "/mcp",
+            1_500,
+            &ProbeHint::default(),
+            false,
+            &[],
+        );
+        assert!(
+            p.locked,
+            "401 'missing or invalid bearer token' doit être classé verrouillé (cadenas) : {:?}",
+            p.error
+        );
+        assert!(
+            p.error
+                .as_deref()
+                .unwrap_or("")
+                .contains(crate::auth::net::BEARER_LOCKED_MSG),
+            "message BEARER_LOCKED_MSG attendu : {:?}",
+            p.error
+        );
+        let _ = srv.join();
     }
 }

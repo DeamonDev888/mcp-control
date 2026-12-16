@@ -1,3 +1,10 @@
+## [0.8.72] — 2026-12-15
+
+### Correctifs Boutique (ports), Auth `401 Bearer` & Timeouts harnais
+- **Anti-conflit de port Boutique (`src/manage/actions.rs`)** : lors de l'installation d'un binaire GitHub Release (`tradingview-mcp`, `swarm-control`, …), vérifie aussi `TcpListener::bind("127.0.0.1", p)` afin d'éviter toute collision avec un service déjà actif sur l'OS (ex. `tradingview-mcp.service` sur `:3145`).
+- **Détection `401 Bearer` (`src/probe.rs`)** : reconnaît désormais un serveur MCP protégé par jeton Bearer (`missing or invalid bearer token` / `-32600`) même sans en-tête `WWW-Authenticate: Bearer`, le classant **verrouillé (cadenas)** au lieu de `PORT-ONLY` et évitant les boucles d'auto-restart.
+- **Timeouts harnais (`src/swarm/harnesses.rs`)** : ajout de `run_cmd_with_timeout` (15 s sur `probe_opencode_meta`, 120 s sur `run_harness_update`) et `--no-audit --no-fund` sur les installations `npm -g`.
+
 ## [0.8.71] — 2026-12-15
 
 ### Correctif CI / Release (`clippy -D warnings`)

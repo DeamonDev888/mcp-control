@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control"
-version = "0.8.71"
+version = "0.8.72"
 dependencies = [
  "keyring",
  "litemcp",
@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control-desktop"
-version = "0.8.71"
+version = "0.8.72"
 dependencies = [
  "mcp-control",
  "serde_json",

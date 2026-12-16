@@ -1380,6 +1380,59 @@ fn opencode_model_entry(header: Option<&str>, v: &Value) -> Option<Value> {
 }
 
 #[cfg(not(test))]
+fn run_cmd_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("impossible de lancer la commande : {e}"))?;
+    let out_reader = child.stdout.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let err_reader = child.stderr.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "d\u{00e9}lai d\u{00e9}pass\u{00e9} ({} s) — commande interrompue",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("attente processus : {e}")),
+        }
+    };
+    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+#[cfg(not(test))]
 pub fn probe_opencode_meta() -> Value {
     if let Ok(cache) = opencode_cache().lock() {
         if let Some((ts, cached)) = cache.as_ref() {
@@ -1398,8 +1451,8 @@ pub fn probe_opencode_meta() -> Value {
         .and_then(|b| {
             let mut cmd = std::process::Command::new(b);
             crate::probe::probe_hidden_cmd(&mut cmd);
-            cmd.stdin(std::process::Stdio::null());
-            cmd.args(["models", "--verbose"]).output().ok()
+            cmd.args(["models", "--verbose"]);
+            run_cmd_with_timeout(&mut cmd, Duration::from_secs(15)).ok()
         })
         .filter(|o| o.status.success())
         .map(|o| parse_opencode_models_verbose(&String::from_utf8_lossy(&o.stdout)))
@@ -1679,7 +1732,13 @@ fn install_command_for(harness: &str) -> Option<(PathBuf, Vec<String>)> {
     let npm = |pkg: &str| {
         (
             PathBuf::from(if cfg!(windows) { "npm.cmd" } else { "npm" }),
-            vec!["install".into(), "-g".into(), pkg.into()],
+            vec![
+                "install".into(),
+                "-g".into(),
+                "--no-audit".into(),
+                "--no-fund".into(),
+                pkg.into(),
+            ],
         )
     };
     match harness {
@@ -1744,15 +1803,13 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
     };
     let mut cmd = std::process::Command::new(&bin);
     crate::probe::probe_hidden_cmd(&mut cmd);
-    cmd.stdin(std::process::Stdio::null());
     if harness == "hermes" {
         cmd.env("HERMES_HOME", hermes_home_dir())
             .env("PYTHONIOENCODING", "utf-8");
     }
-    let out = cmd
-        .args(&args)
-        .output()
-        .map_err(|e| format!("impossible de lancer {} : {e}", bin.display()))?;
+    cmd.args(&args);
+    let out = run_cmd_with_timeout(&mut cmd, Duration::from_secs(120))
+        .map_err(|e| format!("{} : {e}", bin.display()))?;
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
