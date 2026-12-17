@@ -99,6 +99,28 @@ jobs:
           path: ${{ env.FILE }}
           if-no-files-found: error
 
+      # macOS : on construit aussi le binaire desktop universel sur le MÊME runner
+      # (1 seul runner `macos-latest` demandé au lieu de 2 en parallèle → évite les
+      # annulations de file d'attente 15 min et réutilise le cache Cargo déjà chaud).
+      - name: Build Desktop macOS (Tauri / webview système)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for t in $(echo "${{ matrix.rust_targets }}" | tr ',' ' '); do
+            cargo build --release --locked -p mcp-control-desktop --target "$t"
+          done
+          lipo -create -output mcp-control-desktop-macos-universal \
+            target/aarch64-apple-darwin/release/mcp-control-desktop \
+            target/x86_64-apple-darwin/release/mcp-control-desktop
+          lipo -info mcp-control-desktop-macos-universal
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (épinglé SHA — Node 24)
+        if: runner.os == 'macOS'
+        with:
+          name: mcp-control-desktop-macos-universal
+          path: mcp-control-desktop-macos-universal
+          if-no-files-found: error
+
   desktop:
     name: desktop ${{ matrix.target }}
     strategy:
@@ -111,11 +133,8 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: mcp-control-desktop-linux-x86_64
-          # macOS : un seul livrable universel (voir le job build)
-          - os: macos-latest
-            target: universal-apple-darwin
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            artifact: mcp-control-desktop-macos-universal
+          # macOS desktop universel est construit dans le job `build` ci-dessus
+          # sur le même runner `macos-latest` (évite 2 runners macOS concurrents).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
