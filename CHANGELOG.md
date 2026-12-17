@@ -1,3 +1,9 @@
+## [0.8.75] — 2026-12-16
+
+### Harnais Swarm Control — délai de mise à jour Hermes & nettoyage processus
+- **Timeout adapté par harnais (`src/swarm/harnesses.rs`)** : délai porté à **1200 s (20 min)** pour `hermes` (snapshot multi-profils + `git pull` + `uv sync` + build TUI/Web/Desktop + sync skills) et **180 s** pour les autres harnais, au lieu d'un délai fixe de 120 s.
+- **Nettoyage propre en cas de timeout (`kill_process_tree`)** : sous Windows, termine l'arborescence complète (`taskkill /PID <pid> /T /F`) pour éviter les processus orphelins verrouillant le venv, et inclut la dernière ligne de sortie dans le message d'erreur.
+
 ## [0.8.74] — 2026-12-16
 
 ### Boutique — MCP Intruder & Appairage local 1-clic

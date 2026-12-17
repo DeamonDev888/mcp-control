@@ -1380,6 +1380,33 @@ fn opencode_model_entry(header: Option<&str>, v: &Value) -> Option<Value> {
     }))
 }
 
+/// Délai maximal accordé à la mise à jour d'un harnais : `hermes update`
+/// effectue un snapshot multi-profils, un `git pull`, un `uv sync` Python,
+/// les dépendances Node, le build TUI + Web UI + app desktop et la sync des skills
+/// (~13 min mesurées sur Windows).
+fn harness_update_timeout(harness: &str) -> std::time::Duration {
+    match harness {
+        "hermes" => std::time::Duration::from_secs(1200),
+        _ => std::time::Duration::from_secs(180),
+    }
+}
+
+#[cfg(not(test))]
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        let mut tk = crate::probe::system_command("taskkill");
+        crate::probe::probe_hidden_cmd(&mut tk);
+        let _ = tk
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 #[cfg(not(test))]
 fn run_cmd_with_timeout(
     cmd: &mut std::process::Command,
@@ -1412,12 +1439,29 @@ fn run_cmd_with_timeout(
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "d\u{00e9}lai d\u{00e9}pass\u{00e9} ({} s) — commande interrompue",
-                        timeout.as_secs()
-                    ));
+                    kill_process_tree(&mut child);
+                    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+                    let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+                    let last_line = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&stdout),
+                        String::from_utf8_lossy(&stderr)
+                    )
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(|l| l.chars().take(160).collect::<String>());
+                    return Err(match last_line {
+                        Some(tail) => format!(
+                            "d\u{00e9}lai d\u{00e9}pass\u{00e9} ({} s) — commande interrompue (derni\u{00e8}re \u{00e9}tape : {tail})",
+                            timeout.as_secs()
+                        ),
+                        None => format!(
+                            "d\u{00e9}lai d\u{00e9}pass\u{00e9} ({} s) — commande interrompue",
+                            timeout.as_secs()
+                        ),
+                    });
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -1870,7 +1914,7 @@ pub fn run_harness_update(harness: &str) -> Result<Value, String> {
             .env("PYTHONIOENCODING", "utf-8");
     }
     cmd.args(&args);
-    let out = run_cmd_with_timeout(&mut cmd, Duration::from_secs(120))
+    let out = run_cmd_with_timeout(&mut cmd, harness_update_timeout(harness))
         .map_err(|e| format!("{} : {e}", bin.display()))?;
     repair_npm_native_stub(harness);
     let combined = format!(
@@ -1955,5 +1999,12 @@ Update available: v0.24.0
         assert!(!super::is_broken_windows_exe_stub(&pe));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timeout_update_hermes_suffisant() {
+        assert!(super::harness_update_timeout("hermes").as_secs() >= 1200);
+        assert!(super::harness_update_timeout("claude").as_secs() >= 180);
+        assert!(super::harness_update_timeout("opencode").as_secs() >= 180);
     }
 }
