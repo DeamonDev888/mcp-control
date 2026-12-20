@@ -453,10 +453,90 @@ fn store_mcp_intruder_release_os_et_versions() {
 }
 
 #[test]
+fn store_hyperliquid_mcp_release_os_et_versions() {
+    let hl = find_store_item("hyperliquid-mcp").expect("hyperliquid-mcp présent dans la boutique");
+    assert_eq!(hl.name, "Hyperliquid MCP (Rust)");
+    assert_eq!(hl.cat, "Données");
+    assert_eq!(hl.kind, "rust");
+    assert_eq!(hl.program, "hyperliquid-mcp");
+    assert_eq!(hl.args, &["--port", "23081"]);
+    let spec =
+        find_github_release("hyperliquid-mcp").expect("spec GitHub Release pour hyperliquid-mcp");
+    assert_eq!(spec.repo, "DeamonDev888/hyperliquid-mcp");
+    assert_eq!(spec.bin_name, "hyperliquid-mcp");
+    assert_eq!(spec.asset_prefix, "hyperliquid-mcp");
+    assert!(!spec.archive_assets);
+    assert!(!spec.use_bind_flag);
+    assert_eq!(spec.default_port, 23081);
+    assert_eq!(spec.port_end, 23099);
+
+    let rel_json = json!({
+        "tag_name": "v0.2.2",
+        "assets": [
+            {
+                "name": "hyperliquid-mcp-windows-x86_64.exe",
+                "browser_download_url": "https://github.com/DeamonDev888/hyperliquid-mcp/releases/download/v0.2.2/hyperliquid-mcp-windows-x86_64.exe"
+            },
+            {
+                "name": "hyperliquid-mcp-linux-x86_64",
+                "browser_download_url": "https://github.com/DeamonDev888/hyperliquid-mcp/releases/download/v0.2.2/hyperliquid-mcp-linux-x86_64"
+            },
+            {
+                "name": "hyperliquid-mcp-macos-aarch64",
+                "browser_download_url": "https://github.com/DeamonDev888/hyperliquid-mcp/releases/download/v0.2.2/hyperliquid-mcp-macos-aarch64"
+            },
+            {
+                "name": "hyperliquid-mcp-macos-x86_64",
+                "browser_download_url": "https://github.com/DeamonDev888/hyperliquid-mcp/releases/download/v0.2.2/hyperliquid-mcp-macos-x86_64"
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": "https://github.com/DeamonDev888/hyperliquid-mcp/releases/download/v0.2.2/SHA256SUMS.txt"
+            }
+        ]
+    });
+    let (tag, assets) = parse_github_release_json(&rel_json).expect("release JSON valide");
+    assert_eq!(tag, "v0.2.2");
+    assert_eq!(
+        select_release_asset(spec, "windows", "x86_64", &assets)
+            .expect("asset Windows")
+            .name,
+        "hyperliquid-mcp-windows-x86_64.exe"
+    );
+    assert_eq!(
+        select_release_asset(spec, "linux", "x86_64", &assets)
+            .expect("asset Linux")
+            .name,
+        "hyperliquid-mcp-linux-x86_64"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "aarch64", &assets)
+            .expect("asset macOS arm64")
+            .name,
+        "hyperliquid-mcp-macos-aarch64"
+    );
+    assert_eq!(
+        select_release_asset(spec, "macos", "x86_64", &assets)
+            .expect("asset macOS x86_64")
+            .name,
+        "hyperliquid-mcp-macos-x86_64"
+    );
+
+    let logos: Value = serde_json::from_str(crate::logos::LOGOS_JSON).expect("LOGOS_JSON valide");
+    assert!(
+        logos
+            .get("hyperliquid-mcp")
+            .and_then(|v| v.as_str())
+            .is_some(),
+        "logo hyperliquid-mcp manquant dans LOGOS_JSON"
+    );
+}
+
+#[test]
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 93);
+    assert_eq!(arr.len(), 94);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -791,7 +871,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 93, "la boutique doit exposer 93 serveurs");
+    assert_eq!(items.len(), 94, "la boutique doit exposer 94 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);

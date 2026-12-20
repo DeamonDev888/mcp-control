@@ -1,3 +1,9 @@
+## [0.8.76] — 2026-12-20
+
+### Boutique — Hyperliquid MCP (Rust) & statut `VERROUILLÉ` (401)
+- **Hyperliquid MCP dans la Boutique (`src/manage/store.rs`, `src/logos.rs`, `src/ui/app.js`, `src/manage/tests.rs`)** : ajout de **Hyperliquid MCP (Rust)** (`DeamonDev888/hyperliquid-mcp`, 64 outils MCP, binaires natifs GitHub Releases Windows/Linux/macOS, port `23081..=23099`, variables `HYPERLIQUID_*`, logo SVG `#50E3C2` dédié) avec reconnaissance automatique des instances détectées sur la plage LiteMCP.
+- **Statut visuel `VERROUILLÉ` (`src/ui/app.js`, `src/ui/app.css`, `src/auth/net.rs`, `src/manage/scans.rs`)** : distinction claire dans l'interface entre un serveur MCP verrouillé par jeton Bearer (401) ou signature Ed25519 (RFC 9421) et un simple port occupé (`PORT-ONLY`), avec bouton d'action adapté (configuration du jeton ou appairage).
+
 ## [0.8.75] — 2026-12-16
 
 ### Harnais Swarm Control — délai de mise à jour Hermes & nettoyage processus

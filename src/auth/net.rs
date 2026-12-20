@@ -1006,15 +1006,22 @@ pub struct ServerAuthStatus {
 /// Calcule l'état d'authentification sortante d'un serveur (401 observé et/ou
 /// épinglage Ed25519 actif dans `auth/clients/*.pin.json`).
 pub fn server_auth_status(s: &Server) -> ServerAuthStatus {
-    let err_locked = s
+    let err_sig_locked = s
         .last_error
         .as_deref()
         .is_some_and(|e| e.contains("verrouillé (401 Signature)"));
+    let err_bearer_locked = s
+        .last_error
+        .as_deref()
+        .is_some_and(|e| e.contains("protégé par jeton Bearer (401)"));
+    let err_locked = err_sig_locked || err_bearer_locked;
     if let Transport::Http { host, port, .. } = &s.transport {
-        let h = s
-            .bound_host
+        // Pour un serveur distant (ex. 192.168.40.9:23080), `host` prime sur
+        // `bound_host` (souvent `127.0.0.1` côté machine distante) afin de ne
+        // pas entrer en collision avec un épinglage local sur le même port.
+        let h = host
             .as_deref()
-            .or(host.as_deref())
+            .or(s.bound_host.as_deref())
             .unwrap_or("127.0.0.1");
         if let Some(pin) = find_existing_pin(&current_config_dir(), h, *port) {
             let keyid = pin.get("keyid").and_then(|x| x.as_str()).map(String::from);
@@ -1027,7 +1034,10 @@ pub fn server_auth_status(s: &Server) -> ServerAuthStatus {
                 .and_then(crate::auth::registry::short_fingerprint_of);
             return ServerAuthStatus {
                 locked: true,
-                paired: true,
+                // Si la dernière sonde a encore reçu un 401, l'appairage est
+                // périmé ou rejeté : laisser `paired = false` pour afficher le
+                // bouton « Appairer ce serveur ».
+                paired: !err_locked,
                 keyid,
                 public_key,
                 fingerprint,

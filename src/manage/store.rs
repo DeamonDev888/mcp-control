@@ -515,6 +515,23 @@ pub const STORE: &[StoreItem] = &[
         env_vars: &["MCP_INTRUDER_NO_DOCKER"],
         version: "0.6.11",
     },
+    StoreItem {
+        id: "hyperliquid-mcp",
+        name: "Hyperliquid MCP (Rust)",
+        desc: "Serveur MCP 100 % Rust pour Hyperliquid (LiteMCP) : 64 outils couvrant Wallet/Agent Wallets, Market Data (Perps, Spot, HIP-3), Compte Unifié, Trading (Market, Limit, TP/SL, Scale, TWAP, Levier), Transferts, Retraits Arbitrum, Vaults et Staking HYPE (DeamonDev888/hyperliquid-mcp)",
+        cat: "Données",
+        kind: "rust",
+        program: "hyperliquid-mcp",
+        args: &["--port", "23081"],
+        env_vars: &[
+            "HYPERLIQUID_NETWORK",
+            "HYPERLIQUID_ACCOUNT_ADDRESS",
+            "HYPERLIQUID_AGENT_PRIVATE_KEY",
+            "HYPERLIQUID_PRIVATE_KEY",
+            "HYPERLIQUID_VAULT_ADDRESS",
+        ],
+        version: "0.2.2",
+    },
 ];
 
 /// Spécification d'un serveur MCP distribué en binaire natif via GitHub Releases.
@@ -577,6 +594,17 @@ pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
         use_bind_flag: true,
         default_port: 7808,
         port_end: 7827,
+        mcp_path: "/mcp",
+    },
+    GitHubReleaseSpec {
+        id: "hyperliquid-mcp",
+        repo: "DeamonDev888/hyperliquid-mcp",
+        bin_name: "hyperliquid-mcp",
+        asset_prefix: "hyperliquid-mcp",
+        archive_assets: false,
+        use_bind_flag: false,
+        default_port: 23081,
+        port_end: 23099,
         mcp_path: "/mcp",
     },
 ];

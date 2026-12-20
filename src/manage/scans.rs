@@ -720,7 +720,13 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                                     srv.pid = None;
                                 }
                                 if was_up {
-                                    let st_lbl = if res.port_open { "PORT-ONLY" } else { "DOWN" };
+                                    let st_lbl = if res.locked {
+                                        "VERROUILLÉ"
+                                    } else if res.port_open {
+                                        "PORT-ONLY"
+                                    } else {
+                                        "DOWN"
+                                    };
                                     log_event = Some((
                                         "warn",
                                         format!(

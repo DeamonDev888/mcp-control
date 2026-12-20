@@ -870,6 +870,9 @@ function resolveStoreId(s) {
   if (tvHint.includes('mcp-intruder') || tvHint.includes('mcp_intruder')) {
     return 'mcp-intruder';
   }
+  if (tvHint.includes('hyperliquid-mcp') || tvHint.includes('litemcp-hyperliquid') || /^hyperliquid(?:-|\b)/.test((s.server_name || s.id || '').toLowerCase())) {
+    return 'hyperliquid-mcp';
+  }
   return '';
 }
 function isStoreVersionNewer(latest, current) {
@@ -985,6 +988,43 @@ function swarmResidentRunner(s) {
   }
   return '';
 }
+/* État visuel effectif d'un serveur : distingue clairement VERROUILLÉ (401
+   Bearer ou 401 Signature Ed25519) d'un vrai PORT-ONLY (port occupé sans MCP). */
+function srvIsLocked(s) {
+  if (!s || s.state === 'UP' || s.enabled === false) return false;
+  if (s.locked && !s.paired) return true;
+  return /verrouill\u00e9 \(401 Signature\)|prot\u00e9g\u00e9 par jeton Bearer \(401\)/i.test(s.last_error || '');
+}
+function srvLockKind(s) {
+  if (!s) return '';
+  const err = s.last_error || '';
+  if (/bearer|authorization/i.test(err) && (s.locked || /401/.test(err))) return 'bearer';
+  if (s.locked || /verrouill\u00e9 \(401 Signature\)/i.test(err)) return 'signature';
+  return '';
+}
+function srvDisplayState(s) {
+  if (!s) return 'DOWN';
+  if (srvIsLocked(s)) return 'LOCKED';
+  if (s.enabled && s.managed && s.state !== 'UP') return 'STARTING';
+  return s.state || 'DOWN';
+}
+function srvStateLabel(s) {
+  const ds = srvDisplayState(s);
+  if (ds === 'LOCKED') return 'VERROUILL\u00c9';
+  if (ds === 'STARTING') return 'AU D\u00c9MARRAGE';
+  return ds;
+}
+function srvStateTitle(s) {
+  const ds = srvDisplayState(s);
+  if (ds === 'LOCKED') {
+    return srvLockKind(s) === 'bearer'
+      ? 'Serveur MCP actif, prot\u00e9g\u00e9 par jeton Bearer (HTTP 401) \u2014 configurez l\u2019en-t\u00eate Authorization'
+      : 'Serveur LiteMCP actif, verrouill\u00e9 par signature Ed25519 (HTTP 401) \u2014 appairage requis';
+  }
+  if (ds === 'STARTING') return 'Process lanc\u00e9, MCP pas encore r\u00e9pondu';
+  if (ds === 'PORT-ONLY') return 'Port ouvert mais aucune r\u00e9ponse MCP valide';
+  return '';
+}
 function srvRow(s) {
   const endpoint = s.transport === 'http'
     ? (s.transport_info.host && !isLoopbackHost(s.transport_info.host)
@@ -1008,8 +1048,11 @@ function srvRow(s) {
     : srvVer
       ? `<span class="srow-ver" title="Version du serveur MCP">${esc(fmtStoreVer(srvVer))}</span>`
       : '';
-  const stPill = s.state !== 'UP'
-    ? `<span class="st ${esc(s.state)}">${esc(s.state)}</span>`
+  const dispState = srvDisplayState(s);
+  const stateLbl = srvStateLabel(s);
+  const stateTip = srvStateTitle(s);
+  const stPill = dispState !== 'UP'
+    ? `<span class="st ${esc(dispState)}"${stateTip ? ` title="${esc(stateTip)}"` : ''}>${esc(stateLbl)}</span>`
     : '';
   const obsClosed = (s.id === 'store-obsidian' && s.state !== 'UP' && /^Obsidian n.est pas ouvert/.test(s.last_error || ''))
     ? `<span class="srow-pill tone-warn" title="${esc(s.last_error)}">${ic('warn')} App Obsidian fermée</span>`
@@ -1036,11 +1079,11 @@ function srvRow(s) {
      Ligne 2 : métadonnées (état si hors-ligne, port/programme, latence, badges)
      à gauche, actions rapides (favori, autoboot, play/stop) séparées à droite. */
   return `<div class="srow ${isSwarmInst?'srow-hive ':''}${isSel?'sel':''} ${isMulti?'multi-sel':''} ${s.enabled?'':'off'}" draggable="true"
-    role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}${isMulti ? ' aria-selected="true"' : ''} aria-label="Serveur ${esc(displayLabel)} (${esc(s.state)})"
+    role="listitem" tabindex="0"${isSel ? ' aria-current="true"' : ''}${isMulti ? ' aria-selected="true"' : ''} aria-label="Serveur ${esc(displayLabel)} (${esc(stateLbl)})"
     title="${rowTip}"
     data-act="select" data-id="${esc(s.id)}">
     <div class="l1">
-      ${chkBadge}<span class="dot ${esc(s.state)}"></span>${srvStoreLogo(s, false)}
+      ${chkBadge}<span class="dot ${esc(dispState)}"></span>${srvStoreLogo(s, false)}
       <span class="nm" title="${esc(displayLabel)}">${esc(displayLabel)}</span>
       <div class="l1-right">
         ${runnerLogo}<span class="cnt" title="${esc(toolsTip)}">${esc(s.tools_count)}</span>${offPill}${rowToggle(s)}
@@ -1953,10 +1996,13 @@ function lockBadge(s, verbose) {
   let out = '';
   if (s.locked || s.paired) {
     const paired = !!s.paired;
+    const isBearer = !paired && srvLockKind(s) === 'bearer';
     const tip = paired
       ? 'Ce serveur est verrouill\u00e9 : il n\u2019ob\u00e9it qu\u2019\u00e0 MCP Control (signature RFC 9421, cl\u00e9 ' + (s.auth_keyid || 'mcc-server') + '). R\u00e9glage propre \u00e0 CE serveur : clic droit pour le modifier.'
-      : 'Ce serveur exige une signature (401) \u2014 clic droit \u2192 \u00ab Verrouiller ce serveur \u00bb pour l\u2019associer \u00e0 MCP Control';
-    const lbl = verbose ? (paired ? ' Appair&eacute;' : ' Verrouill&eacute;') : '';
+      : isBearer
+        ? 'Ce serveur exige un jeton Bearer (HTTP 401) \u2014 configurez l\u2019en-t\u00eate Authorization dans les r\u00e9glages du serveur'
+        : 'Ce serveur exige une signature Ed25519 (HTTP 401) \u2014 ouvrez sa fiche ou clic droit pour l\u2019appairer avec MCP Control';
+    const lbl = verbose ? (paired ? ' Appair&eacute;' : (isBearer ? ' Bearer 401' : ' Signature 401')) : '';
     out += `<span class="tag lock ${paired ? 'paired' : 'unpaired'}" title="${esc(tip)}">${ic('lock')}${lbl}</span>`;
   }
   if (hasAuthEnv(s)) {
@@ -2388,12 +2434,19 @@ function renderOverview() {
       + (downSrvs.length > 6 ? `<button type="button" class="dash-more" data-act="exp-state" data-mode="down">+${esc(downSrvs.length - 6)} autre${downSrvs.length - 6 > 1 ? 's' : ''} &mdash; voir dans l&rsquo;explorateur</button>` : '')
     : '<div class="empty-note">Tous les serveurs actifs r&eacute;pondent normalement.</div>';
   const lockedHtml = lockedSrvs.length
-    ? lockedSrvs.slice(0, 6).map(x => `<div class="dash-item">
-        <button type="button" class="dash-link" data-act="select" data-id="${esc(x.id)}"><span class="nm">${esc(x.label)}</span><span class="meta">Signature RFC 9421 requise</span></button>
-        <button type="button" class="primary" data-act="server-pair" data-id="${esc(x.id)}">${ic('lock')} Appairer</button>
-      </div>`).join('')
+    ? lockedSrvs.slice(0, 6).map(x => {
+        const isBearer = srvLockKind(x) === 'bearer';
+        const meta = isBearer ? 'Jeton Bearer requis (401)' : 'Signature RFC 9421 requise (401)';
+        const btn = isBearer
+          ? `<button type="button" class="primary" data-act="configure-credentials" data-id="${esc(x.id)}">${ic('lock')} Configurer</button>`
+          : `<button type="button" class="primary" data-act="server-pair" data-id="${esc(x.id)}">${ic('lock')} Appairer</button>`;
+        return `<div class="dash-item">
+          <button type="button" class="dash-link" data-act="select" data-id="${esc(x.id)}"><span class="nm">${esc(x.label)}</span><span class="meta">${meta}</span></button>
+          ${btn}
+        </div>`;
+      }).join('')
       + (lockedSrvs.length > 6 ? `<button type="button" class="dash-more" data-act="exp-state" data-mode="locked">+${esc(lockedSrvs.length - 6)} autre${lockedSrvs.length - 6 > 1 ? 's' : ''} &mdash; voir dans l&rsquo;explorateur</button>` : '')
-    : '<div class="empty-note">Aucun serveur verrouill&eacute; en attente d&rsquo;appairage.</div>';
+    : '<div class="empty-note">Aucun serveur verrouill&eacute; en attente d&rsquo;authentification.</div>';
   const annHtml = unfollowedAnnouncements.length
     ? unfollowedAnnouncements.slice(0, 6).map(x => `<div class="dash-item">
         <div><div class="nm">${esc(x.name)}</div><div class="meta">127.0.0.1:${esc(x.port || '?')}${x.version ? ' &middot; v' + esc(x.version) : ''}</div></div>
@@ -3027,9 +3080,17 @@ function renderDetail() {
     ['dernier vu', s.last_seen ? new Date(s.last_seen * 1000).toLocaleString('fr-FR') : '—'],
     ['erreur', s.last_error ?? '—'],
   ].map(([k, v]) => kvRow(k, v)).join('');
-  const starting = s.enabled && s.managed && s.state !== 'UP';
-  const dispState = starting ? 'STARTING' : s.state;
+  const isLocked = srvIsLocked(s);
+  const lockKind = srvLockKind(s);
+  const starting = !isLocked && s.enabled && s.managed && s.state !== 'UP';
+  const dispState = srvDisplayState(s);
+  const stateLbl = srvStateLabel(s);
+  const stateTip = srvStateTitle(s);
   const etatProcess = s.state === 'UP' ? 'en marche'
+    : isLocked
+      ? (lockKind === 'bearer'
+          ? 'actif \u2014 prot\u00e9g\u00e9 par jeton Bearer (401)'
+          : 'actif \u2014 verrouill\u00e9 par signature Ed25519 (401)')
     : starting ? 'au d\u00e9marrage\u2026'
     : s.state === 'PORT-ONLY' ? 'port occup\u00e9 (aucune r\u00e9ponse MCP)'
     : s.state === 'DISABLED' ? 'd\u00e9sactiv\u00e9' : 'arr\u00eat\u00e9';
@@ -3044,7 +3105,7 @@ function renderDetail() {
     ['auto-restart', s.auto_restart ? 'ON \u2014 relance automatique au boot/crash' : 'OFF'],
     ['commande', cmd ?? '—'],
   ].map(([k, v]) => kvRow(k, v)).join('');
-  const needsPair = s.transport === 'http' && s.locked && !s.paired;
+  const needsPair = s.transport === 'http' && isLocked;
   const foldOpen = name => {
     try {
       const v = localStorage.getItem('mcc.fold.' + name);
@@ -3080,7 +3141,7 @@ function renderDetail() {
       <div class="d-head-top">
         <span class="dot dot-lg ${esc(dispState)}"></span>${srvStoreLogo(s, true)}
         <h1>${esc(s.label)}</h1>
-        <span class="pill ${esc(dispState)}" ${starting ? 'title="Process lanc&eacute;, MCP pas encore r&eacute;pondu"' : ''}>${starting ? 'AU D&Eacute;MARRAGE' : esc(s.state)}</span>
+        <span class="pill ${esc(dispState)}"${stateTip ? ` title="${esc(stateTip)}"` : ''}>${esc(stateLbl)}</span>
         <button type="button" class="d-head-endpoint cpy" data-act="copy-text" data-text="${esc(endpointLabel)}" title="Cliquer pour copier : ${esc(endpointLabel)}">${ic('copy')}<span>${esc(endpointLabel)}</span></button>
       </div>
       <div class="d-meta-strip">
@@ -3124,7 +3185,11 @@ function renderDetail() {
         </div>
       </div>
     </div>
-    ${needsPair ? `<div class="d-lock-banner"><div>${ic('lock')} <b>Serveur verrouill&eacute; par signature Ed25519 (RFC 9421)</b> &mdash; associez l'identit&eacute; locale <code>mcc-server</code> pour autoriser la sonde et le proxy.</div><button type="button" class="primary" data-act="server-pair" data-id="${esc(s.id)}">${ic('lock')} Appairer ce serveur</button></div>` : ''}
+    ${needsPair
+      ? (lockKind === 'bearer'
+          ? `<div class="d-lock-banner"><div>${ic('lock')} <b>Serveur prot&eacute;g&eacute; par jeton Bearer (HTTP 401)</b> &mdash; configurez l&rsquo;en-t&ecirc;te <code>Authorization: Bearer &lt;jeton&gt;</code> pour autoriser la sonde et le proxy.</div><button type="button" class="primary" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('lock')} Configurer le jeton</button></div>`
+          : `<div class="d-lock-banner"><div>${ic('lock')} <b>Serveur verrouill&eacute; par signature Ed25519 (RFC 9421)</b> &mdash; associez l'identit&eacute; locale <code>mcc-server</code> pour autoriser la sonde et le proxy.</div><button type="button" class="primary" data-act="server-pair" data-id="${esc(s.id)}">${ic('lock')} Appairer ce serveur</button></div>`)
+      : ''}
     ${s.origin === 'seed' ? '<div class="seed-note">Serveur seed : <b>Supprimer</b> l&rsquo;efface m&ecirc;me apr&egrave;s red&eacute;marrage (consign&eacute; dans config.json) ; <b>Pause</b> l&rsquo;&eacute;teint sans le supprimer.</div>' : ''}
     ${showErrBanner ? `<div class="d-err"><span class="d-err-msg">${ic('warn')}<span>${esc(s.last_error)}</span></span>${s.origin !== 'seed' && (s.transport === 'stdio' || s.transport === 'http') ? `<button type="button" class="primary d-err-btn" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('lock')} Configurer les identifiants</button>` : ''}</div>` : ''}
     ${fold('demarrage', 'D&eacute;marrage', `<div class="kv">${kvd}</div>${startCmdForm(s)}`)}
@@ -3409,10 +3474,13 @@ function srvCmd(s) {
 function srvInfoText(s) {
   const p = srvPaths(s);
   const fw = (typeof FRAMEWORKS === 'object' && FRAMEWORKS[s.framework]) ? FRAMEWORKS[s.framework].label : (s.framework || '—');
+  const infoState = srvIsLocked(s)
+    ? ('VERROUILLÉ (' + (srvLockKind(s) === 'bearer' ? '401 Bearer' : '401 Signature') + ')')
+    : s.state;
   const L = [
     'serveur      : ' + s.label,
     'id           : ' + s.id,
-    'état         : ' + s.state + (s.enabled ? '' : ' (désactivé)') + (s.auto_restart ? ' · autoboot' : ''),
+    'état         : ' + infoState + (s.enabled ? '' : ' (désactivé)') + (s.auto_restart ? ' · autoboot' : ''),
     'transport    : ' + s.transport + (s.ws ? ' (WS)' : ''),
     'url          : ' + (ctxUrl(s) || '—'),
     'commande     : ' + (srvCmd(s) || '—'),
@@ -6014,6 +6082,7 @@ const PKG_LOGOS = [
   ['chrome-devtools', 'googlechrome'], ['mcp-discord', 'discord'],
   ['tradingview-mcp', 'tradingview-mcp'], ['mcp-tradingview', 'tradingview-mcp'],
   ['mcp-intruder', 'mcp-intruder'], ['mcp_intruder', 'mcp-intruder'],
+  ['hyperliquid-mcp', 'hyperliquid-mcp'], ['litemcp-hyperliquid', 'hyperliquid-mcp'], ['hyperliquid', 'hyperliquid-mcp'],
 ];
 function storeLogoSvg(inner) {
   return `<span class="slogo-well${logoContrastCls(inner)}"><svg class="slogo" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg></span>`;
