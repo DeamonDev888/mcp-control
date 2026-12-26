@@ -1,3 +1,18 @@
+## [0.8.77] — 2026-12-26
+
+### Sécurité
+- **Clés d'hôte SSH (`src/ssh_pool.rs`)** : fin de l'acceptation par défaut. Une clé d'un autre algorithme, des entrées hachées ignorées ou une erreur de lecture de `known_hosts` ne laissent plus passer un serveur.
+- **TLS sans appairage (`src/auth/tofu.rs`)** : hors loopback, certificat validé par les racines du système ou mémorisé au premier contact (`tls-pins.json`) ; vérifié avant l'envoi des en-têtes. Si un serveur auto-signé change de certificat, retirer sa ligne de `tls-pins.json`.
+
+### Corrections
+- Actions groupées : les échecs sont annoncés au lieu d'un succès systématique.
+- Swarm : plus de sondage quand la fenêtre est masquée ; vue d'ensemble rafraîchie toutes les 20 s sans job en cours (5 s sinon).
+- Swarm : le suivi automatique n'ajoute plus de serveur vers un hôte tiers.
+- Swarm : un job en cours n'est plus évincé de l'historique ; `agy` ne peut plus bloquer sur sa sortie d'erreur.
+
+### CI
+- macOS devient bloquant ; la syntaxe des scripts UI est vérifiée.
+
 ## [0.8.76] — 2026-12-20
 
 ### Boutique — Hyperliquid MCP (Rust) & statut `VERROUILLÉ` (401)

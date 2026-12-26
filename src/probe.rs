@@ -6224,12 +6224,11 @@ fn http_request_with_tls(
             status_ok = head.starts_with("http/1.1 2") || head.starts_with("http/1.0 2");
         }
     } else if tls {
-        let (tls_data, _) = crate::auth::net::https_exchange_raw(
+        let (tls_data, _) = crate::auth::tofu::https_exchange_unpinned(
             host,
             port,
             req.as_bytes(),
             timeout,
-            None,
             MAX_PROBE_READ,
         )?;
         data = tls_data;
@@ -8309,12 +8308,11 @@ pub fn control_ui_at_hosts(port: u16, hosts: &[&str]) -> Option<String> {
                 "GET /api/hello HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
                 host_hdr
             );
-            if let Ok((raw, _)) = crate::auth::net::https_exchange_raw(
+            if let Ok((raw, _)) = crate::auth::tofu::https_exchange_unpinned(
                 host,
                 port,
                 req.as_bytes(),
                 Duration::from_millis(2000),
-                None,
                 MAX_PROBE_READ_SMALL,
             ) {
                 if let Some(sep) = find_sub(&raw, b"\r\n\r\n") {

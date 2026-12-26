@@ -1225,6 +1225,25 @@ function renderExpBulkBar() {
     </div>`;
   setHidden(bar, false);
 }
+/* Actions groupées : le moteur répond serveur par serveur, on ne déclare un
+   succès que pour ce qu'il a confirmé. */
+async function bulkPost(targets, action, extra) {
+  const failed = [];
+  for (const s of targets) {
+    const j = await postAction({action, id: s.id, ...extra}, {quiet: true});
+    if (!j.ok) {
+      const why = j.needs_force ? 'port occupé par un autre processus' : (j.error || 'échec');
+      failed.push((s.label || s.id) + ' (' + why + ')');
+    }
+  }
+  return {total: targets.length, failed};
+}
+function bulkToast(res, successMsg, ms) {
+  if (!res.failed.length) { toast(successMsg, 'ok', ms); return; }
+  const more = res.failed.length > 3 ? ' …' : '';
+  toast((res.total - res.failed.length) + '/' + res.total + ' réussi(s), ' + res.failed.length
+    + ' échec(s) : ' + res.failed.slice(0, 3).join(', ') + more, 'err', 8000);
+}
 async function bulkSrvAction(op, idsOverride) {
   const srvs = getSelectedServerObjects(idsOverride);
   if (!srvs.length) return;
@@ -1245,55 +1264,55 @@ async function bulkSrvAction(op, idsOverride) {
     return;
   }
   if (op === 'refresh') {
-    for (const s of srvs) await postAction({action: 'refresh', id: s.id}, {quiet: true});
+    const res = await bulkPost(srvs, 'refresh');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(n + ' serveur' + (n > 1 ? 's' : '') + ' sond\u00e9' + (n > 1 ? 's' : ''), 'ok', 2000);
+    bulkToast(res, n + ' serveur' + (n > 1 ? 's' : '') + ' sond\u00e9' + (n > 1 ? 's' : ''), 2000);
     return;
   }
   if (op === 'start') {
     const targets = srvs.filter(s => s.can_start && s.state !== 'UP');
     if (!targets.length) return;
-    for (const s of targets) await postAction({action: 'start', id: s.id}, {quiet: true});
+    const res = await bulkPost(targets, 'start');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' d\u00e9marr\u00e9' + (targets.length > 1 ? 's' : ''), 'ok', 2000);
+    bulkToast(res, targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' d\u00e9marr\u00e9' + (targets.length > 1 ? 's' : ''), 2000);
     return;
   }
   if (op === 'stop') {
     const targets = srvs.filter(s => (s.can_start || s.via_ssh) && s.state === 'UP');
     if (!targets.length) return;
-    for (const s of targets) await postAction({action: 'kill', id: s.id}, {quiet: true});
+    const res = await bulkPost(targets, 'kill');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' arr\u00eat\u00e9' + (targets.length > 1 ? 's' : ''), 'ok', 2000);
+    bulkToast(res, targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' arr\u00eat\u00e9' + (targets.length > 1 ? 's' : ''), 2000);
     return;
   }
   if (op === 'pause') {
     const targets = srvs.filter(s => s.enabled);
     if (!targets.length) return;
-    for (const s of targets) await postAction({action: 'toggle', id: s.id}, {quiet: true});
+    const res = await bulkPost(targets, 'toggle');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' mis en pause', 'ok', 2000);
+    bulkToast(res, targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' mis en pause', 2000);
     return;
   }
   if (op === 'resume') {
     const targets = srvs.filter(s => !s.enabled);
     if (!targets.length) return;
-    for (const s of targets) await postAction({action: 'toggle', id: s.id}, {quiet: true});
+    const res = await bulkPost(targets, 'toggle');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' repris', 'ok', 2000);
+    bulkToast(res, targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' repris', 2000);
     return;
   }
   if (op === 'fav') {
     const enable = !srvs.every(s => s.favorite === true);
     const targets = srvs.filter(s => Boolean(s.favorite) !== enable);
-    for (const s of targets) await postAction({action: 'set_favorite', id: s.id, enabled: enable}, {quiet: true});
+    const res = await bulkPost(targets, 'set_favorite', {enabled: enable});
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast(enable ? (n + ' ajout\u00e9(s) aux favoris') : (n + ' retir\u00e9(s) des favoris'), 'ok', 2000);
+    bulkToast(res, enable ? (n + ' ajout\u00e9(s) aux favoris') : (n + ' retir\u00e9(s) des favoris'), 2000);
     return;
   }
   if (op === 'auto') {
@@ -1301,10 +1320,10 @@ async function bulkSrvAction(op, idsOverride) {
     if (!cap.length) return;
     const enable = !cap.every(s => s.auto_restart === true);
     const targets = cap.filter(s => Boolean(s.auto_restart) !== enable);
-    for (const s of targets) await postAction({action: 'set_auto_restart', id: s.id, enabled: enable}, {quiet: true});
+    const res = await bulkPost(targets, 'set_auto_restart', {enabled: enable});
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    toast('Autoboot ' + (enable ? 'activ\u00e9' : 'd\u00e9sactiv\u00e9') + ' sur ' + cap.length + ' serveur(s)', 'ok', 2000);
+    bulkToast(res, 'Autoboot ' + (enable ? 'activ\u00e9' : 'd\u00e9sactiv\u00e9') + ' sur ' + cap.length + ' serveur(s)', 2000);
     return;
   }
   if (op === 'hide') {

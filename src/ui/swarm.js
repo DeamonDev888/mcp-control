@@ -229,7 +229,10 @@ function swarmTypingInView() {
 
 function swarmEnsurePoll() {
   if (swarmPollTimer) return;
+  let idleTicks = 0;
   swarmPollTimer = setInterval(() => {
+    // Fenêtre masquée : aucun appel (chaque tour interroge toutes les instances).
+    if (document.hidden) return;
     const inDetailSwarm = !!(selectedId && (detailTab === 'swarm-chat' || detailTab === 'swarm-cfg'));
     if (activeView !== 'swarm' && !inDetailSwarm) {
       swarmStopPoll();
@@ -246,10 +249,21 @@ function swarmEnsurePoll() {
     const studioOpenNow = swarmCreateOpen || Boolean(document.getElementById('swCreateStudio'));
     if (activeView === 'swarm' && swarmLive && !swarmLoading && !swarmTypingInView()
       && !studioOpenNow && !swarmCfgDirty && !swarmPromptDirty && !swarmSkillDirty) {
-      swarmRefresh(false);
+      // Vue d'ensemble : toutes les 5 s si un job tourne, sinon toutes les 20 s.
+      if (hasRunning || ++idleTicks >= 4) {
+        idleTicks = 0;
+        swarmRefresh(false);
+      }
     }
   }, 5000);
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && swarmPollTimer && activeView === 'swarm' && swarmLive
+    && !swarmTypingInView() && !swarmCreateOpen
+    && !swarmCfgDirty && !swarmPromptDirty && !swarmSkillDirty) {
+    swarmRefresh(false);
+  }
+});
 
 function openSwarmView(subTab, focusTarget, instId) {
   closeDiscoverMenu();
@@ -1438,7 +1452,7 @@ function renderSwarmView(skipIfSame) {
       </div>
       <div class="sw-head-acts">
         ${(swarmNavHistory.length > 0 && !(swarmTab === 'agents' && swarmInspectedAgent)) ? `<button type="button" class="sw-back-btn" data-act="swarm-agent-back" title="${esc(swarmBackHintLabel())}">&larr; Pr&eacute;c&eacute;dent</button>` : ''}
-        <button type="button" class="sw-live-btn ${swarmLive ? 'is-on' : ''}" data-act="swarm-live-toggle" aria-pressed="${swarmLive ? 'true' : 'false'}" title="Rafra&icirc;chissement automatique toutes les 5 s"><span class="sw-live-dot" aria-hidden="true"></span><span>${swarmLive ? 'LIVE' : 'Live OFF'}</span></button>
+        <button type="button" class="sw-live-btn ${swarmLive ? 'is-on' : ''}" data-act="swarm-live-toggle" aria-pressed="${swarmLive ? 'true' : 'false'}" title="Rafra&icirc;chissement automatique (5 s si une t&acirc;che tourne, sinon 20 s)"><span class="sw-live-dot" aria-hidden="true"></span><span>${swarmLive ? 'LIVE' : 'Live OFF'}</span></button>
         <button type="button" class="${showGuide ? 'sel' : ''}" data-act="swarm-guide-toggle" aria-pressed="${showGuide ? 'true' : 'false'}" title="Afficher ou masquer le guide de d&eacute;marrage en 3 &eacute;tapes">${ic('star')} Guide</button>
         <button type="button" data-act="swarm-refresh" title="Rafra&icirc;chir maintenant">${ic('refresh')} Actualiser</button>
         <details class="sw-more">

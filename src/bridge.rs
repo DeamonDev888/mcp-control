@@ -643,15 +643,14 @@ fn envoyer(
     requete: &[u8],
 ) -> Result<(u16, String, String), String> {
     let data = if is_https {
-        let expected = (!tls_fp.trim().is_empty()).then_some(tls_fp.trim());
-        let (raw, _) = crate::auth::net::https_exchange_raw(
-            host,
-            port,
-            requete,
-            Duration::from_secs(60),
-            expected,
-            64 * 1024 * 1024,
-        )?;
+        let timeout = Duration::from_secs(60);
+        let max = 64 * 1024 * 1024;
+        let (raw, _) = if tls_fp.trim().is_empty() {
+            crate::auth::tofu::https_exchange_unpinned(host, port, requete, timeout, max)?
+        } else {
+            let pin = Some(tls_fp.trim());
+            crate::auth::net::https_exchange_raw(host, port, requete, timeout, pin, max)?
+        };
         raw
     } else {
         let clean_host = host.trim().trim_start_matches('[').trim_end_matches(']');

@@ -30,17 +30,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            experimental: false
           - os: windows-latest
-            experimental: false
-          # macOS : ajouté pour couvrir les trois OS livrés. Rien ne permet de le
-          # vérifier depuis la machine de développement (Windows) : le job est
-          # donc tolérant à l'échec jusqu'à ce qu'un passage vert soit constaté.
           - os: macos-latest
-            experimental: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    continue-on-error: ${{ matrix.experimental }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (épinglé SHA — Node 24)
         with:
@@ -55,6 +48,12 @@ jobs:
 
       - name: Format
         run: cargo fmt --check
+
+      # Les scripts de l'UI sont embarqués tels quels : une faute de syntaxe ne
+      # serait vue par aucune étape Rust.
+      - name: Syntaxe des scripts UI
+        shell: bash
+        run: for f in src/ui/*.js; do node --check "$f"; done
 
       # `cargo test` nu ré-exécutait la suite unitaire ET l'E2E sous un seul
       # code de sortie : impossible de distinguer une régression unitaire d'un

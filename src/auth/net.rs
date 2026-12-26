@@ -469,17 +469,45 @@ pub fn https_exchange_raw(
         }
         None => None,
     };
+    let observed = Arc::new(Mutex::new(None));
+    let verifier = Arc::new(PinnedCertVerifier {
+        expected,
+        observed: Arc::clone(&observed),
+    });
+    https_exchange_with(
+        host,
+        port,
+        raw_request,
+        timeout,
+        verifier,
+        &observed,
+        expected_tls_fp,
+        max_read,
+        &|| Ok(()),
+    )
+}
+
+/// Échange TLS 1.3 avec un vérificateur donné. `before_send` est appelé après la
+/// poignée de main et avant le premier octet HTTP : son erreur abandonne l'appel.
+#[cfg(feature = "tls")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn https_exchange_with(
+    host: &str,
+    port: u16,
+    raw_request: &[u8],
+    timeout: Duration,
+    verifier: Arc<dyn rustls::client::danger::ServerCertVerifier>,
+    observed: &Mutex<Option<String>>,
+    expected_tls_fp: Option<&str>,
+    max_read: usize,
+    before_send: &dyn Fn() -> Result<(), String>,
+) -> Result<(Vec<u8>, String), String> {
     let clean_host = host.trim().trim_start_matches('[').trim_end_matches(']');
     let addr: SocketAddr = (clean_host, port)
         .to_socket_addrs()
         .map_err(|e| format!("résolution {host}:{port} impossible : {e}"))?
         .next()
         .ok_or_else(|| format!("aucune adresse pour {host}:{port}"))?;
-    let observed = Arc::new(Mutex::new(None));
-    let verifier = Arc::new(PinnedCertVerifier {
-        expected,
-        observed: Arc::clone(&observed),
-    });
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut client_cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -572,7 +600,7 @@ pub fn https_exchange_raw(
         }
     }
 
-    let observed_fp = lockv(&observed).clone().ok_or_else(|| {
+    let observed_fp = lockv(observed).clone().ok_or_else(|| {
         "aucun certificat serveur reçu pendant la poignée de main TLS".to_string()
     })?;
     if let Some(fp) = expected_tls_fp.map(str::trim).filter(|s| !s.is_empty()) {
@@ -581,6 +609,8 @@ pub fn https_exchange_raw(
         p.verify(&observed_fp)
             .map_err(|_| format!("certificat TLS de {host}:{port} substitué ou modifié (attendu {fp}, observé {observed_fp})"))?;
     }
+
+    before_send()?;
 
     let mut tls_stream = rustls::StreamOwned::new(conn, tcp);
     tls_stream

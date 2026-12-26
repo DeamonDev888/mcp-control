@@ -88,10 +88,21 @@ pub fn start_job(
     let mut map = lockv(jobs_store());
     let q = map.entry(key).or_default();
     q.push_front(job);
-    while q.len() > MAX_JOBS_PER_STATE {
-        q.pop_back();
-    }
+    evict_finished(q);
     id
+}
+
+/// Ramène la file à sa borne en retirant les plus anciens jobs **terminés** :
+/// un job en cours évincé perdrait son résultat.
+fn evict_finished(q: &mut VecDeque<SwarmJob>) {
+    while q.len() > MAX_JOBS_PER_STATE {
+        match q.iter().rposition(|j| j.status != "running") {
+            Some(i) => {
+                q.remove(i);
+            }
+            None => break,
+        }
+    }
 }
 
 pub fn finish_job(
@@ -131,13 +142,33 @@ pub fn list_jobs(state: &Arc<AppState>) -> Vec<Value> {
     let key = Arc::as_ptr(state) as usize;
     let map = lockv(jobs_store());
     map.get(&key)
-        .map(|q| q.iter().take(24).map(SwarmJob::to_json).collect())
+        .map(|q| {
+            // Les plus récents, plus tout job encore en cours.
+            q.iter()
+                .enumerate()
+                .filter(|(i, j)| *i < 24 || j.status == "running")
+                .map(|(_, j)| SwarmJob::to_json(j))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_job_en_cours_n_est_pas_evince() {
+        let st = test_state();
+        let premier = start_job(&st, "ask", "s", None, "long");
+        for i in 0..MAX_JOBS_PER_STATE * 2 {
+            let id = start_job(&st, "ask", "s", None, "court");
+            finish_job(&st, &id, i as u64, Ok(json!(null)));
+        }
+        let jobs = list_jobs(&st);
+        assert_eq!(jobs.len(), 25, "24 récents + celui en cours");
+        assert!(jobs.iter().any(|j| j["id"] == premier.as_str()));
+    }
     use crate::types::Settings;
     use std::collections::{HashMap, HashSet, VecDeque};
     use std::sync::Mutex;
@@ -190,7 +221,8 @@ mod tests {
         assert!(get_job(&st2, &j1).is_none());
 
         for idx in 0..70 {
-            let _ = start_job(&st1, "parallel", "inst-1", None, &format!("p-{idx}"));
+            let id = start_job(&st1, "parallel", "inst-1", None, &format!("p-{idx}"));
+            finish_job(&st1, &id, 1, Ok(serde_json::json!(null)));
         }
         assert_eq!(list_jobs(&st1).len(), 24);
         assert!(get_job(&st1, &j1).is_none(), "éviction au-delà de 64 jobs");

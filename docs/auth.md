@@ -295,6 +295,14 @@ tableau n'existe pas ; tout ajout DOIT modifier ce tableau dans la même révisi
   (ou repli `auth/clients/<keyid>.key` + `<keyid>.pin.json`) et active les sondes ainsi que le proxy `call_server_tool`
   signés de bout en bout.
 
+- **Serveurs non appairés** (`src/auth/tofu.rs`) : hors loopback, le certificat doit être validé par les racines du
+  système, ou être identique à celui mémorisé au premier contact dans `<config_dir>/tls-pins.json`. La requête (et ses
+  en-têtes) n'est envoyée qu'après cette vérification. Un hôte vu avec un certificat public n'accepte plus
+  d'auto-signé. Après un changement voulu de certificat, retirer la ligne `hôte:port` du fichier. **Limite** : le premier
+  contact avec un auto-signé n'est pas vérifiable ; seul l'appairage l'est.
+- **SSH (pool intégré)** : un hôte présent dans `~/.ssh/known_hosts` n'est accepté qu'avec l'une de ses clés
+  enregistrées ; un fichier illisible fait refuser la connexion.
+
 ## 8. API à ajouter, et correspondance C1–C12
 
 ### 8.1 Modules et routes

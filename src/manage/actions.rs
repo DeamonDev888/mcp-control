@@ -3400,7 +3400,9 @@ pub fn handle_action(state: &Arc<AppState>, body: &str) -> Value {
                                     }
                                     // Vérifie aussi que le port n'est pas déjà occupé sur l'OS
                                     // (ex. service systemd `tradingview-mcp.service` déjà actif sur :3145).
-                                    std::net::TcpListener::bind(("127.0.0.1", p)).is_ok()
+                                    // En test, le résultat ne dépend pas des
+                                    // ports occupés sur la machine.
+                                    cfg!(test) || std::net::TcpListener::bind(("127.0.0.1", p)).is_ok()
                                 })
                                 .unwrap_or(rel_spec.default_port)
                         };

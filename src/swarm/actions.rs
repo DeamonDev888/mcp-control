@@ -258,7 +258,8 @@ fn run_agy_short(bin: &Path, args: &[&str], timeout_ms: u64) -> Option<String> {
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        // Jamais lu : un tube plein bloquerait le processus jusqu'au délai.
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1078,6 +1079,26 @@ fn instance_host_scope(state: &Arc<AppState>, inst_id: &str) -> (Option<String>,
         .unwrap_or((None, false))
 }
 
+/// Suivi **automatique** (au simple affichage) : l'URL vient de l'instance, on
+/// ne l'accepte que vers la loopback, l'hôte de l'instance ou cette machine.
+/// Tout autre hôte demande une action explicite.
+fn auto_follow_allowed(state: &Arc<AppState>, inst_id: &str, url: &str) -> bool {
+    let Some((host, ..)) = parse_http_url_parts_tls(url) else {
+        return false;
+    };
+    let Some(host) = host else {
+        return true;
+    };
+    if crate::is_loopback_bind(&host) {
+        return true;
+    }
+    let same = |other: &str| other.eq_ignore_ascii_case(&host);
+    match instance_host_scope(state, inst_id).0 {
+        Some(inst_host) => same(&inst_host),
+        None => lockv(&state.allowed_hosts).iter().any(|h| same(h)),
+    }
+}
+
 fn auto_follow_resident_url(
     state: &Arc<AppState>,
     inst_id: &str,
@@ -1849,6 +1870,9 @@ fn build_overview(state: &Arc<AppState>) -> Value {
                                 else {
                                     continue;
                                 };
+                                if !auto_follow_allowed(&st, &inst.id, url) {
+                                    continue;
+                                }
                                 let cls = ag
                                     .get("class")
                                     .and_then(Value::as_str)
@@ -3760,6 +3784,18 @@ mod tests {
         );
         assert_eq!(build_log_path(None, "bob", false), "/tmp/mcc-build-bob.log");
         assert!(UNIX_REBUILD_SCRIPT.contains("$HOME/.cargo/bin"));
+    }
+
+    #[test]
+    fn suivi_automatique_refuse_un_hote_tiers() {
+        let st = test_state();
+        lockv(&st.allowed_hosts).push("192.168.1.10".into());
+        for ok in ["http://127.0.0.1:9000/mcp", "http://192.168.1.10:9000/mcp"] {
+            assert!(auto_follow_allowed(&st, "inconnue", ok), "{ok}");
+        }
+        for bad in ["http://203.0.113.5:80/mcp", "http://evil.example/mcp", "x"] {
+            assert!(!auto_follow_allowed(&st, "inconnue", bad), "{bad}");
+        }
     }
 
     #[test]

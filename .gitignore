@@ -1,5 +1,8 @@
 /target
 config.json
+AUDIT-*.md
+tls-pins.json
+tls-pins.json.tmp
 state-cache.json
 *.log
 *.log.old

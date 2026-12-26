@@ -96,6 +96,7 @@ mod imp {
     use russh::keys::{self, PrivateKeyWithHashAlg};
     use russh::ChannelMsg;
     use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
     use tokio::sync::Mutex;
@@ -114,24 +115,72 @@ mod imp {
             &mut self,
             server_public_key: &keys::PublicKeyOrCertificate,
         ) -> Result<bool, Self::Error> {
-            // Parité `StrictHostKeyChecking=accept-new` :
-            // - hôte déjà connu avec la même clé -> accepté ;
-            // - hôte inconnu -> appris dans `known_hosts` et accepté ;
-            // - clé modifiée (KeyChanged) -> refusé.
             let pub_key: keys::PublicKey = match server_public_key {
                 keys::PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
                 keys::PublicKeyOrCertificate::Certificate(cert) => cert.public_key().clone().into(),
             };
-            match keys::known_hosts::check_known_hosts(&self.host, self.port, &pub_key) {
-                Ok(true) => Ok(true),
-                Ok(false) => {
-                    let _ = keys::known_hosts::learn_known_hosts(&self.host, self.port, &pub_key);
-                    Ok(true)
-                }
-                Err(keys::Error::KeyChanged { .. }) => Ok(false),
-                Err(_) => Ok(true),
-            }
+            Ok(known_hosts_path()
+                .is_some_and(|p| verify_host_key(&p, &self.host, self.port, &pub_key)))
         }
+    }
+
+    fn known_hosts_path() -> Option<PathBuf> {
+        std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts"))
+    }
+
+    /// Clés enregistrées pour cet hôte. `Err` si le fichier existe mais ne peut
+    /// pas être lu ou analysé : on ne sait alors rien de l'hôte.
+    fn recorded_keys(path: &Path, host: &str, port: u16) -> Result<Vec<keys::PublicKey>, ()> {
+        match std::fs::File::open(path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(()),
+        }
+        keys::known_hosts::known_host_keys_path(host, port, path)
+            .map(|found| found.into_iter().map(|(_, k)| k).collect())
+            .map_err(|_| ())
+    }
+
+    /// Parité `StrictHostKeyChecking=accept-new`, fermée par défaut :
+    /// - hôte sans aucune clé enregistrée -> appris et accepté ;
+    /// - hôte connu -> accepté seulement si la clé présentée est l'une des
+    ///   siennes (une clé d'un autre algorithme est refusée) ;
+    /// - `known_hosts` illisible -> refusé.
+    pub(super) fn verify_host_key(
+        path: &Path,
+        host: &str,
+        port: u16,
+        presented: &keys::PublicKey,
+    ) -> bool {
+        match recorded_keys(path, host, port) {
+            Ok(known) if known.is_empty() => {
+                if let Err(e) =
+                    keys::known_hosts::learn_known_hosts_path(host, port, presented, path)
+                {
+                    eprintln!("[ssh-pool] clé de {host}:{port} non enregistrée : {e}");
+                }
+                true
+            }
+            Ok(known) => known.iter().any(|k| k.key_data() == presented.key_data()),
+            Err(()) => false,
+        }
+    }
+
+    /// Place en tête les algorithmes des clés déjà enregistrées, comme le fait
+    /// OpenSSH : sans cela, un hôte connu par sa seule clé ECDSA ou RSA
+    /// présenterait son ed25519 et serait refusé à tort.
+    pub(super) fn prefer_known_algorithms(
+        preferred: &[keys::Algorithm],
+        known: &[keys::PublicKey],
+    ) -> Vec<keys::Algorithm> {
+        let mut ordered = preferred.to_vec();
+        // `discriminant` : les variantes RSA (SHA-256/512) visent la même clé.
+        ordered.sort_by_key(|a| {
+            !known
+                .iter()
+                .any(|k| std::mem::discriminant(&k.algorithm()) == std::mem::discriminant(a))
+        });
+        ordered
     }
 
     struct PoolState {
@@ -173,37 +222,50 @@ mod imp {
             return Err(PoolOutcome::Fallback);
         }
 
-        let config = Arc::new(client::Config {
+        let mut config = client::Config {
             inactivity_timeout: Some(Duration::from_secs(300)),
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 3,
             ..Default::default()
-        });
+        };
+        let known = known_hosts_path()
+            .and_then(|p| recorded_keys(&p, &key.host, key.port).ok())
+            .unwrap_or_default();
+        config.preferred.key = prefer_known_algorithms(&config.preferred.key, &known).into();
+        let config = Arc::new(config);
         let handler = PoolHandler {
             host: key.host.clone(),
             port: key.port,
         };
         let addr = (key.host.as_str(), key.port);
-        let mut handle =
-            match tokio::time::timeout(connect_timeout, client::connect(config, addr, handler))
-                .await
-            {
-                Ok(Ok(h)) => h,
-                Ok(Err(e)) => {
-                    return Err(PoolOutcome::Err(format!(
-                        "ssh {}@{} : {e}",
+        let mut handle = match tokio::time::timeout(
+            connect_timeout,
+            client::connect(config, addr, handler),
+        )
+        .await
+        {
+            Ok(Ok(h)) => h,
+            Ok(Err(russh::Error::UnknownKey)) => {
+                return Err(PoolOutcome::Err(format!(
+                        "ssh {}@{} : clé d'hôte refusée (différente de celle de ~/.ssh/known_hosts, ou fichier illisible)",
                         key.user, key.host
                     )));
-                }
-                Err(_) => {
-                    return Err(PoolOutcome::Err(format!(
-                        "ssh {}@{} : délai de connexion dépassé ({} s)",
-                        key.user,
-                        key.host,
-                        connect_timeout.as_secs()
-                    )));
-                }
-            };
+            }
+            Ok(Err(e)) => {
+                return Err(PoolOutcome::Err(format!(
+                    "ssh {}@{} : {e}",
+                    key.user, key.host
+                )));
+            }
+            Err(_) => {
+                return Err(PoolOutcome::Err(format!(
+                    "ssh {}@{} : délai de connexion dépassé ({} s)",
+                    key.user,
+                    key.host,
+                    connect_timeout.as_secs()
+                )));
+            }
+        };
 
         let rsa_hash = handle
             .best_supported_rsa_hash()
@@ -416,6 +478,46 @@ pub fn invalidate_host(host: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ssh-pool")]
+    #[test]
+    fn cle_hote_apprise_puis_exigee_a_l_identique() {
+        use russh::keys::{parse_public_key_base64, Algorithm, EcdsaCurve};
+        let ed_a = parse_public_key_base64(
+            "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ",
+        )
+        .unwrap();
+        let ed_b = parse_public_key_base64(
+            "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF",
+        )
+        .unwrap();
+        let ecdsa = parse_public_key_base64(
+            "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("mcc-known-hosts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("known_hosts");
+        let check = |k| imp::verify_host_key(&path, "srv.lan", 22, k);
+
+        assert!(check(&ed_a), "premier contact : appris");
+        assert!(check(&ed_a), "même clé : accepté");
+        assert!(!check(&ed_b), "clé changée : refusé");
+        assert!(!check(&ecdsa), "autre algorithme : refusé");
+
+        // Fichier présent mais illisible (ici : un dossier) : refusé.
+        assert!(!imp::verify_host_key(&dir, "srv.lan", 22, &ed_a));
+
+        let ecdsa_alg = Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        };
+        let order = imp::prefer_known_algorithms(
+            &[Algorithm::Ed25519, ecdsa_alg.clone()],
+            std::slice::from_ref(&ecdsa),
+        );
+        assert_eq!(order, vec![ecdsa_alg, Algorithm::Ed25519]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn pool_key_normalise_port_et_identity_file() {
