@@ -1276,6 +1276,15 @@ async function bulkSrvAction(op, idsOverride) {
     const res = await bulkPost(targets, 'start');
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
+    // « start » accepté ne veut pas dire lancé : l'échec du lancement se lit
+    // ensuite sur le serveur (last_error).
+    for (const t of targets) {
+      const s = byId(t.id);
+      if (s && s.state !== 'UP' && s.last_error && !s.last_error.startsWith('d\u00e9marrage en cours')) {
+        const name = s.label || s.id;
+        if (!res.failed.some(f => f.startsWith(name + ' ('))) res.failed.push(name + ' (' + s.last_error + ')');
+      }
+    }
     bulkToast(res, targets.length + ' serveur' + (targets.length > 1 ? 's' : '') + ' d\u00e9marr\u00e9' + (targets.length > 1 ? 's' : ''), 2000);
     return;
   }
@@ -7067,7 +7076,10 @@ function toggleExplorer() {
     const saved = +localStorage.getItem('mcc.explorer.w');
     if (saved) setW(saved);
     else grip.setAttribute('aria-valuenow', String(snapExplW(expl.dataset.w || expl.getBoundingClientRect().width || 320)));
-    if (localStorage.getItem('mcc.explorer.collapsed') === '1') {
+    // Sans préférence enregistrée, un écran étroit (accès par navigateur) s'ouvre
+    // explorateur replié : sinon il ne reste presque rien au tableau de bord.
+    const pref = localStorage.getItem('mcc.explorer.collapsed');
+    if (pref === '1' || (pref === null && window.innerWidth < 600)) {
       expl.classList.add('collapsed');
       const btn = document.getElementById('tbExplToggle');
       if (btn) btn.setAttribute('aria-expanded', 'false');

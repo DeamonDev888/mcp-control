@@ -1,3 +1,14 @@
+## [0.8.78] - 2026-12-26
+
+### Corrigé
+
+- **Démarrage groupé** : un programme qui ne se lance pas n'est plus annoncé comme « démarré » ; le message donne la raison de chaque échec.
+- **Écran étroit** (accès par navigateur) : l'explorateur s'ouvre replié tant qu'aucune préférence n'est enregistrée.
+
+### Modifié
+
+- LiteMCP 0.12.8 : réponse du client bornée, `serde_json` 1.0.157 au minimum.
+
 ## [0.8.77] — 2026-12-26
 
 ### Sécurité

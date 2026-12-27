@@ -2273,9 +2273,9 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "litemcp"
-version = "0.12.7"
+version = "0.12.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "515464de9d6b0d2acebafb7186b0b309e824356dbf9e1ef1322aef5b39d135ad"
+checksum = "0d036f03524d2223d836f48107a5dd62bd73022c67191bb41dac3453c30e7fc8"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control"
-version = "0.8.77"
+version = "0.8.78"
 dependencies = [
  "keyring",
  "litemcp",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control-desktop"
-version = "0.8.77"
+version = "0.8.78"
 dependencies = [
  "mcp-control",
  "serde_json",
