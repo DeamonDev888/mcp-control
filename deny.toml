@@ -33,6 +33,8 @@ ignore = [
     { id = "RUSTSEC-2026-0371", reason = "zbus_names non maintenu — Secret Service de keyring v1 (Linux seulement) ; fusionné dans zbus 6, migration à faire au lot D." },
     { id = "RUSTSEC-2026-0370", reason = "zvariant non maintenu — même chaîne keyring/zbus (Linux seulement)." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive non maintenu — même chaîne keyring/zbus (Linux seulement)." },
+    # --- Faille acceptée temporairement (aussi dans .cargo/audit.toml) ---
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 : un pair D-Bus local peut couper la connexion (déni de service). Reste par tauri-plugin-single-instance (bureau Linux), sans version stable corrigée ; le moteur et le trousseau sont en zbus 6.9. À retirer dès que le plugin suit." },
     # --- Avis « unsound » : code fautif non atteint par notre usage ---
     { id = "RUSTSEC-2024-0429", reason = "glib 0.18 unsound (VariantStrIter) — glib est épinglé à 0.18 par webkit2gtk-rs (GTK3, desktop Linux) ; nous n'itérons jamais des chaînes GVariant. Correctif = glib >= 0.20, donc GTK4 côté tauri." },
 ]

@@ -3,6 +3,7 @@
 ### Sécurité
 
 - **Trousseau Linux** : `zbus` passe en 6.9 (RUSTSEC-2026-0724, déni de service local sur D-Bus). Les magasins du trousseau sont désormais utilisés directement à la place de la crate `keyring`.
+- **Limite connue** : l'application de bureau Linux utilise encore `zbus` 5 par son plugin « instance unique », dont aucune version stable n'est corrigée. Un programme local pourrait empêcher un second lancement de ramener la fenêtre existante.
 
 ### Modifié
 
