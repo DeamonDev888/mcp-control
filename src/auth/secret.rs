@@ -74,14 +74,33 @@ pub fn audit_key_path(config_dir: &Path) -> PathBuf {
     config_dir.join("auth").join("audit.key")
 }
 
+/// Entrée du trousseau système : Credential Manager (Windows), Keychain (macOS)
+/// ou Secret Service (Linux). Le magasin est ouvert une seule fois.
+#[cfg(feature = "keyring")]
+fn keyring_entry(service: &str, account: &str) -> keyring_core::Result<keyring_core::Entry> {
+    static STORE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        #[cfg(target_os = "windows")]
+        let store = windows_native_keyring_store::Store::new();
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let store = zbus_secret_service_keyring_store::Store::new();
+        store.map(|s| keyring_core::set_default_store(s)).is_ok()
+    });
+    if !*STORE {
+        return Err(keyring_core::Error::NoDefaultStore);
+    }
+    keyring_core::Entry::new(service, account)
+}
+
 /// Lit une entrée du trousseau. `Ok(None)` = entrée absente ; `Err` = trousseau
 /// indisponible (l'appelant bascule sur le repli fichier).
 #[cfg(feature = "keyring")]
 fn keyring_read(service: &str, account: &str) -> Result<Option<String>, String> {
-    match keyring::Entry::new(service, account) {
+    match keyring_entry(service, account) {
         Ok(entry) => match entry.get_password() {
             Ok(v) => Ok(Some(v)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.to_string()),
         },
         Err(e) => Err(e.to_string()),
@@ -95,7 +114,7 @@ fn keyring_read(_service: &str, _account: &str) -> Result<Option<String>, String
 
 #[cfg(feature = "keyring")]
 fn keyring_write(service: &str, account: &str, secret: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+    let entry = keyring_entry(service, account).map_err(|e| e.to_string())?;
     entry.set_password(secret).map_err(|e| e.to_string())
 }
 
@@ -254,7 +273,7 @@ pub fn load_client_key(service: Option<&str>, account: &str) -> Result<Option<St
 pub fn delete_client_key(service: Option<&str>, account: &str) {
     #[cfg(feature = "keyring")]
     if let Some(svc) = service {
-        if let Ok(entry) = keyring::Entry::new(svc, account) {
+        if let Ok(entry) = keyring_entry(svc, account) {
             let _ = entry.delete_credential();
         }
     }

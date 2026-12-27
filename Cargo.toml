@@ -4,7 +4,7 @@ members = [".", "desktop"]
 
 [package]
 name = "mcp-control"
-version = "0.8.78"
+version = "0.8.79"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
@@ -15,7 +15,7 @@ serde_json = "1"
 # Version ÉPINGLÉE, `default-features = false`, et feature Cargo optionnelle :
 # sans elle, le moteur compile et se rabat sur le fichier 0600 (repli
 # journalisé). Activable par defaut : le produit livré protège la clé.
-keyring = { version = "=4.2.0", default-features = false, features = ["v1"], optional = true }
+keyring-core = { version = "1", optional = true }
 # Gateway MCP : la console elle-même devient un serveur MCP (POST /mcp sur le
 # port UI) — dispatch MCP 2026-07-28 embarqué (ServerCore::dispatch), catalogues
 # dynamiques, signatures Ed25519 (`auth-sign`) et TLS 1.3 (`tls`).
@@ -36,11 +36,27 @@ rustls-native-certs = { version = "0.8", optional = true }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync"], optional = true }
 
+# Magasins du trousseau branchés directement : la crate `keyring` 4.x reste sur
+# zbus 5, visé par RUSTSEC-2026-0724 (corrigé à partir de zbus 6.9).
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = { version = "1", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", optional = true, features = ["keychain"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "2", optional = true, features = ["crypto-rust"] }
+
 [features]
 # `keyring` actif = clé privée au trousseau du système. Sans lui : repli fichier
 # 0600 / ACL utilisateur seule, journalisé à chaque démarrage.
 default = ["keyring", "tls", "ssh-pool"]
-keyring = ["dep:keyring"]
+keyring = [
+    "dep:keyring-core",
+    "dep:windows-native-keyring-store",
+    "dep:apple-native-keyring-store",
+    "dep:zbus-secret-service-keyring-store",
+]
 # `tls` = écoute TLS 1.3 obligatoire hors loopback (DA5 = a) + épinglage sortant
 # des pairs et serveurs LiteMCP verrouillés. Sans cette feature, le moteur
 # compile sans rustls/rcgen et refuse d'écouter hors loopback.

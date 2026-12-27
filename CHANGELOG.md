@@ -1,3 +1,13 @@
+## [0.8.79] - 2026-12-27
+
+### Sécurité
+
+- **Trousseau Linux** : `zbus` passe en 6.9 (RUSTSEC-2026-0724, déni de service local sur D-Bus). Les magasins du trousseau sont désormais utilisés directement à la place de la crate `keyring`.
+
+### Modifié
+
+- **Découpage des gros fichiers**, sans changement de comportement attendu : `probe.rs`, `swarm/actions.rs` et `manage/actions.rs` deviennent des dossiers de modules ; `app.js` est réparti en fichiers `src/ui/app*.js`, réassemblés à la compilation.
+
 ## [0.8.78] - 2026-12-26
 
 ### Corrigé
