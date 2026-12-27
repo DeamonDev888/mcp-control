@@ -32,6 +32,7 @@ ignore = [
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error non maintenu — macros de compilation uniquement (glib-macros/gtk3-macros, desktop Linux) ; absent du binaire final." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names non maintenu — Secret Service de keyring v1 (Linux seulement) ; fusionné dans zbus 6, migration à faire au lot D." },
     { id = "RUSTSEC-2026-0370", reason = "zvariant non maintenu — même chaîne keyring/zbus (Linux seulement)." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive non maintenu — même chaîne keyring/zbus (Linux seulement)." },
     # --- Avis « unsound » : code fautif non atteint par notre usage ---
     { id = "RUSTSEC-2024-0429", reason = "glib 0.18 unsound (VariantStrIter) — glib est épinglé à 0.18 par webkit2gtk-rs (GTK3, desktop Linux) ; nous n'itérons jamais des chaînes GVariant. Correctif = glib >= 0.20, donc GTK4 côté tauri." },
 ]
