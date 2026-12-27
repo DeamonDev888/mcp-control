@@ -6,7 +6,7 @@
 //! `wait_until` (aucun sommeil illimité). Les tests sont sérialisés
 //! (`--test-threads=1`) : chaque moteur a son port, chaque fixture son port.
 //!
-//! Faits source vérifiés (src/manage.rs, src/probe.rs, src/types.rs) :
+//! Faits source vérifiés (src/manage.rs, src/probe/, src/types.rs) :
 //! - `/api/state` → `{"servers":[…],"settings":{…},…}` ; chaque serveur expose
 //!   `id`, `label`, `transport`, `transport_info{host,port,path|program,args}`,
 //!   `origin` ("seed"/"manual"/"discovered"), `enabled`, `state`

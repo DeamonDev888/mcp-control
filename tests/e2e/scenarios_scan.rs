@@ -1,6 +1,6 @@
 //! Scénarios e2e — scan / découverte locale et intégrité des entrées manuelles.
 //!
-//! Faits source vérifiés (src/manage.rs, src/probe.rs) :
+//! Faits source vérifiés (src/manage.rs, src/probe/) :
 //! - action `discover` → `scan_listening` (SYNCHRONE) : ports en écoute de la
 //!   machine (netstat/ss), sonde /mcp puis / puis /api/mcp en parallèle ; un
 //!   répondeur MCP devient une entrée `disc-<port>`, origin "discovered",
@@ -9,7 +9,7 @@
 //! - action `scan` (from/to) → `scan_ports` (SYNCHRONE) : même principe sur
 //!   une plage, saute les ports déjà connus (http local) et le port UI.
 //! - validation stricte d'initialize : une réponse JSON-RPC SANS serverInfo
-//!   (`{"result":{}}`) est rejetée (probe.rs::validate_initialize) — un tel
+//!   (`{"result":{}}`) est rejetée (probe/::validate_initialize) — un tel
 //!   port ne doit JAMAIS devenir une entrée.
 //! - `merge_duplicate_servers` ne fusionne QUE les entrées Discovered + http
 //!   avec hôte explicite + nom annoncé non vide (audit P1 2026-10-26) : jamais

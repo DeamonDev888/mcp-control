@@ -326,7 +326,7 @@ cargo deny check
 | Dossier ou fichier | Rôle |
 |---|---|
 | `src/lib.rs` | serveur HTTP local (interface, `/api/*`, `/mcp`, `/mcp/s/<id>`), contrôle d'accès, boucle de surveillance |
-| `src/probe.rs` | sondage des serveurs (HTTP/HTTPS, stdio, SSH, Docker) et lancement des process |
+| `src/probe/` | sondage des serveurs (HTTP/HTTPS, stdio, SSH, Docker) et lancement des process |
 | `src/manage/` | actions, configuration, scans, pairs et SSH, boutique (96 serveurs), Obsidian natif, import, mise à jour |
 | `src/swarm/` | détection Swarm Control (`0.2.x`–`0.4.x`), RPC, tâches asynchrones, bridge HTTP, actions `swarm_*` et 13 logos animés |
 | `src/auth/` | signatures Ed25519 (RFC 9421), TLS 1.3, trousseau, sessions scellées, confirmations humaines, anti-force brute |

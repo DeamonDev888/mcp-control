@@ -127,7 +127,7 @@ fn fuzz_lite() {
     // ---- 6. requête SANS en-tête Host → 400 (lot 5, audit 05 #8 et
     // gateway 02 #9) : le contrôle anti DNS-rebinding ne peut plus être sauté
     // en omettant simplement Host. La fenêtre desktop (http://127.0.0.1:<port>),
-    // le harnais e2e et les sondes de pairs (probe.rs http_host_header)
+    // le harnais e2e et les sondes de pairs (probe/net.rs http_host_header)
     // envoient tous Host — aucun client légitime n'est affecté.
     let no_host = e.raw(b"GET /api/hello HTTP/1.1\r\n\r\n", 0);
     assert_eq!(
