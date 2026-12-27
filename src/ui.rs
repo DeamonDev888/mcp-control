@@ -712,7 +712,23 @@ pub const APP_CSS: &str = include_str!("ui/app.css");
 pub const APP_BOOT_JS: &str = include_str!("ui/app-boot.js");
 
 /// Script principal de l'UI — servis par GET /app.js (defer, après le DOM).
-pub const APP_JS: &str = include_str!("ui/app.js");
+/// Un seul script servi, découpé en sources `ui/app*.js` : l'ORDRE ci-dessous
+/// est l'ordre d'exécution. Chaque fragment doit rester valide pour `node --check`.
+pub const APP_JS: &str = concat!(
+    include_str!("ui/app.js"),
+    include_str!("ui/app-health.js"),
+    include_str!("ui/app-explorer.js"),
+    include_str!("ui/app-badges.js"),
+    include_str!("ui/app-detail.js"),
+    include_str!("ui/app-menus.js"),
+    include_str!("ui/app-actions.js"),
+    include_str!("ui/app-settings.js"),
+    include_str!("ui/app-store.js"),
+    include_str!("ui/app-shell.js"),
+    include_str!("ui/app-access.js"),
+    include_str!("ui/app-dispatch.js"),
+    include_str!("ui/app-palette.js"),
+);
 
 /// Styles dédiés à l'onglet Swarm Control — servis par GET /swarm.css.
 pub const SWARM_CSS: &str = include_str!("ui/swarm.css");
