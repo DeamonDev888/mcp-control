@@ -65,7 +65,7 @@ pub(crate) use scans::*;
 mod peers;
 pub(crate) use peers::*;
 
-// actions : déplacé vers manage/actions.rs (v0.7.20) — réexport pour API stable.
+// actions : déplacé vers manage/actions/ (v0.7.20) — réexport pour API stable.
 mod actions;
 pub(crate) use actions::*;
 

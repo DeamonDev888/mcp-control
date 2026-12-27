@@ -896,7 +896,7 @@ fn action_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
                 .field("id", zod::string().min(1))
                 // nullable (audit 02-gateway constat 5) : la description promet
                 // « retire avec program=null » — null passe la validation ; le
-                // retrait lui-même appartient au dispatcher (manage/actions.rs)
+                // retrait lui-même appartient au dispatcher (manage/actions/)
                 .opt("program", zod::nullable(zod::string()))
                 .opt("args", zod::array(zod::string()))
                 .opt("workdir", zod::string())
@@ -3711,7 +3711,7 @@ mod tests {
     /// (-32602) — sur litemcp 0.9 un champ `.opt` sans défaut EST nullable
     /// (publié `type:[string,null]`, null = absence) : le refus n'est plus
     /// reproductible. Le retrait lui-même appartient au dispatcher
-    /// (`set_start_cmd`, manage/actions.rs — hors périmètre de ce lot).
+    /// (`set_start_cmd`, manage/actions/servers.rs — hors périmètre de ce lot).
     #[test]
     fn set_start_command_program_null_passe_la_validation() {
         let state = test_state();

@@ -2413,7 +2413,7 @@ pub fn route_peer_session_cond(
         };
     }
     // ---- Fermeture des autres sessions (S-1) : route locale de la fenêtre.
-    // Elle n'existe PAS dans le dispatcher d'actions (`manage/actions.rs`) :
+    // Elle n'existe PAS dans le dispatcher d'actions (`manage/actions/`) :
     // c'est un contrôle de session, pas une action métier.
     if method == "POST" && bare_path == "/api/session/close-others" {
         if !peer.is_some_and(|ip| ip.is_loopback()) {
