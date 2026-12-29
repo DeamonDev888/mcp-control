@@ -7456,3 +7456,25 @@ fn anti_regression_parse_github_release_swarm_control_v072() {
 
     assert!(store::parse_github_release_json(&json!({"tag_name": ""})).is_none());
 }
+
+/// Un repli temporaire sur `+1..+9` ne doit pas remplacer le port choisi.
+#[test]
+fn le_port_de_repli_nest_pas_enregistre() {
+    let dir = std::env::temp_dir().join(format!("mcc-port-repli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let chemin = dir.join("config.json").to_string_lossy().to_string();
+    let mut state = test_state();
+    Arc::get_mut(&mut state).unwrap().config_path = chemin.clone();
+    {
+        let mut st = state.settings.lock().unwrap();
+        st.ui_port = 5091;
+        st.ui_port_configure = Some(5090);
+    }
+    super::config::save_config_checked(&state).unwrap();
+    super::ecrire_port_moteur(&chemin, 5091);
+    let ecrit: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&chemin).unwrap()).unwrap();
+    assert_eq!(ecrit["settings"]["ui_port"], 5090);
+    assert_eq!(super::port_moteur(&chemin), Some(5091));
+    let _ = std::fs::remove_dir_all(&dir);
+}

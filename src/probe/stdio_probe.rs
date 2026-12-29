@@ -166,6 +166,9 @@ pub fn probe_stdio(
     }
     let mut child = cmd.spawn().map_err(|e| spawn_error_msg(program, &e))?;
     let pid = child.id();
+    // Dès le lancement : un moteur tué pendant le handshake ne laisse pas d'orphelin.
+    #[cfg(windows)]
+    assign_child_to_job(pid);
     let mut stdin = child.stdin.take().ok_or("stdin indisponible")?;
     let stdout = child.stdout.take().ok_or("stdout indisponible")?;
     // stderr : vidé en continu (sinon un enfant bavard bloquerait sur un pipe
@@ -356,7 +359,9 @@ pub fn probe_stdio(
     }
 
     let latency = t0.elapsed().as_millis() as u64;
-    if init_err.is_some() || !got_init {
+    // stdout fermé après `initialize` : le process est mort pendant
+    // `tools/list`, ce n'est pas un serveur UP à zéro outil.
+    if init_err.is_some() || !got_init || stdout_closed {
         // code de sortie si le process est déjà mort (laisser au lecteur
         // stderr quelques ms pour vider les dernières lignes)
         let mut exit = None;
@@ -380,7 +385,9 @@ pub fn probe_stdio(
             .map(|t| stderr_summary(&t))
             .unwrap_or_default();
         let msg = init_err.unwrap_or_else(|| {
-            let base = if stdout_closed {
+            let base = if got_init {
+                format!("{} s'est arrêté avant de répondre à tools/list", program)
+            } else if stdout_closed {
                 match exit.and_then(|st| st.code()) {
                     Some(c) => format!(
                         "{} s'est arrêté (code {}) avant de répondre à initialize",

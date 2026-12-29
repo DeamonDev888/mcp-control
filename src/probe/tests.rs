@@ -2207,3 +2207,34 @@ fn bearer_401_sans_www_authenticate_est_classe_verrouille() {
     );
     let _ = srv.join();
 }
+
+#[test]
+fn chunked_termine_suit_les_tailles_annoncees() {
+    use super::http::chunked_termine;
+    // « \r\n0\r\n » à l'intérieur d'un bloc de 8 octets : pas la fin
+    assert!(!chunked_termine(b"8\r\nab\r\n0\r\nc"));
+    assert!(!chunked_termine(b"8\r\nab\r\n0\r\ncd\r\n"));
+    assert!(chunked_termine(b"8\r\nab\r\n0\r\ncd\r\n0\r\n\r\n"));
+    assert!(chunked_termine(b"0\r\n\r\n"));
+    assert!(!chunked_termine(b"5\r\nhel"));
+    assert!(!chunked_termine(b"zz\r\n"));
+    assert!(!chunked_termine(b"ffffffffffffffff\r\nx"));
+}
+
+/// Mort pendant `tools/list` : ce n'est pas un serveur UP à zéro outil.
+#[cfg(windows)]
+#[test]
+fn probe_stdio_mort_pendant_tools_list_nest_pas_up() {
+    let args: Vec<String> = [
+        "-NoProfile",
+        "-Command",
+        "$null=[Console]::In.ReadLine(); [Console]::Out.WriteLine('{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'); [Console]::Out.Flush(); $null=[Console]::In.ReadLine(); $null=[Console]::In.ReadLine(); exit 4",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let err = probe_stdio("powershell", &args, None, 20_000, false, &[])
+        .err()
+        .expect("doit échouer");
+    assert!(err.contains("avant de répondre à tools/list"), "{err}");
+}

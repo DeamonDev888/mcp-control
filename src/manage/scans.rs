@@ -767,7 +767,7 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                 return;
             }
             if let Some((lbl, st_lbl, det)) = incident {
-                notify_incident(state, &lbl, st_lbl, &det);
+                notify_incident(state, id, &lbl, st_lbl, &det);
             }
             if res.mcp_up {
                 if !res.metadata_reused {
@@ -847,7 +847,7 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                     }
                 }
                 if let Some(lbl) = stdio_incident {
-                    notify_incident(state, &lbl, "DOWN", &detail);
+                    notify_incident(state, id, &lbl, "DOWN", &detail);
                 }
                 if gw_changed {
                     crate::gateway::notify_change();
@@ -3126,6 +3126,15 @@ mod tests {
 
         // La sonde échoue (hôte SSH absent de ssh_hosts → DOWN immédiat, sans réseau).
         poll_one(&state, "ssh-lag-1");
+
+        // Trace synchrone d'un incident retenu (le webhook, lui, part en thread).
+        assert!(
+            !super::super::events::notify_cooldown_map()
+                .lock()
+                .unwrap()
+                .contains_key(&(Arc::as_ptr(&state) as usize, "ssh-lag-1".to_string())),
+            "aucun incident ne doit être retenu"
+        );
 
         let s = lockv(&state.servers)
             .iter()

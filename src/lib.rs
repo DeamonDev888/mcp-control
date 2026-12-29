@@ -1276,8 +1276,12 @@ pub fn run_headless() -> RunOutcome {
     );
     {
         let mut st = lockv(&state.settings);
+        if ui_port != st.ui_port {
+            st.ui_port_configure = Some(st.ui_port);
+        }
         st.ui_port = ui_port;
     }
+    manage::ecrire_port_moteur(&state.config_path, ui_port);
     if let Some(mut lf) = _instance_lock {
         use std::io::Seek;
         let _ = lf.set_len(0);

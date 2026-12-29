@@ -303,6 +303,9 @@ fn config_dir() -> PathBuf {
 
 /// Port UI du moteur local, lu dans `config.json` (aucune supposition).
 fn local_port() -> Result<u16, String> {
+    if let Some(p) = crate::manage::port_moteur(&config_path()) {
+        return Ok(p);
+    }
     let texte = std::fs::read_to_string(config_path())
         .map_err(|e| format!("config.json illisible ({}) — lance d'abord MCP Control", e))?;
     let v: Value =

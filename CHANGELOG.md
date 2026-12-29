@@ -1,3 +1,12 @@
+## [Non publié]
+
+### Corrigé
+
+- **Port de repli** : quand le port configuré est occupé, le repli (`+1..+9`) n'est plus enregistré dans `config.json`. `bridge` et la CLI lisent le port réel dans `mcp-control.port`.
+- **Serveur stdio mort pendant `tools/list`** : il n'est plus affiché `UP` avec zéro outil.
+- **Réponses HTTP « chunked »** : la fin est déterminée par les tailles de blocs, plus par la recherche de texte.
+- **Webhooks d'incident** : envoyés hors du thread de supervision ; deux serveurs de même nom ne se bloquent plus l'un l'autre.
+
 ## [0.8.79] - 2026-12-27
 
 ### Sécurité

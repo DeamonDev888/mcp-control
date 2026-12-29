@@ -618,6 +618,22 @@ pub(super) fn from_json(s: &Value) -> Option<Server> {
     })
 }
 
+/// Port réellement écouté par le moteur, écrit à côté de `config.json` :
+/// `bridge` et la CLI le suivent quand le moteur s'est replié sur un autre port.
+fn chemin_port_moteur(config_path: &str) -> std::path::PathBuf {
+    std::path::Path::new(config_path).with_file_name("mcp-control.port")
+}
+
+pub(crate) fn ecrire_port_moteur(config_path: &str, port: u16) {
+    let _ = std::fs::write(chemin_port_moteur(config_path), port.to_string());
+}
+
+/// `None` si le moteur n'a jamais écrit le fichier : l'appelant lit la config.
+pub(crate) fn port_moteur(config_path: &str) -> Option<u16> {
+    let texte = std::fs::read_to_string(chemin_port_moteur(config_path)).ok()?;
+    texte.trim().parse::<u16>().ok().filter(|&p| p >= 1)
+}
+
 pub(super) fn parse_settings(v: &Value, mut st: crate::types::Settings) -> crate::types::Settings {
     if let Some(s) = v.get("settings") {
         if let Some(n) = s.get("notify") {
@@ -650,6 +666,7 @@ pub(super) fn parse_settings(v: &Value, mut st: crate::types::Settings) -> crate
             .filter(|&p| p >= 1)
         {
             st.ui_port = p;
+            st.ui_port_configure = None;
         }
         if let Some(x) = s.get("ui_bind").and_then(|x| x.as_str()) {
             st.ui_bind = x.to_string();
@@ -903,7 +920,7 @@ pub fn save_config_checked(state: &AppState) -> Result<(), String> {
             "refresh_secs": settings.refresh_secs,
             "scan_from": settings.scan_from,
             "scan_to": settings.scan_to,
-            "ui_port": settings.ui_port,
+            "ui_port": settings.ui_port_configure.unwrap_or(settings.ui_port),
             "ui_bind": settings.ui_bind,
             "network_enabled": settings.network_enabled,
             "network_ports": settings.network_ports,

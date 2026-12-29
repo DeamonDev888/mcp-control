@@ -220,8 +220,7 @@ pub(super) fn http_request_trusted(
                         let head = String::from_utf8_lossy(&data[..hl]).to_lowercase();
                         let body_bytes = &data[hl..];
                         let complete = if head.contains("transfer-encoding: chunked") {
-                            body_bytes.starts_with(b"0\r\n")
-                                || find_sub(body_bytes, b"\r\n0\r\n").is_some()
+                            chunked_termine(body_bytes)
                         } else if let Some(cl) = head.lines().find_map(|l| {
                             l.strip_prefix("content-length:")
                                 .map(|v| v.trim().to_string())
@@ -525,8 +524,7 @@ pub(super) fn http_request_with_tls(
                         let head = String::from_utf8_lossy(&data[..hl]).to_lowercase();
                         let body_bytes = &data[hl..];
                         let complete = if head.contains("transfer-encoding: chunked") {
-                            body_bytes.starts_with(b"0\r\n")
-                                || find_sub(body_bytes, b"\r\n0\r\n").is_some()
+                            chunked_termine(body_bytes)
                         } else if let Some(cl) = head.lines().find_map(|l| {
                             l.strip_prefix("content-length:")
                                 .map(|v| v.trim().to_string())
@@ -691,6 +689,24 @@ pub(super) fn http_request_with_tls(
         body_bytes = dechunk(&body_bytes);
     }
     Ok((body_bytes, resp_head))
+}
+
+/// Le corps « chunked » est-il complet ? On suit les tailles annoncées : la
+/// suite `\r\n0\r\n` peut très bien figurer DANS les données d'un bloc.
+pub(super) fn chunked_termine(corps: &[u8]) -> bool {
+    let mut i = 0usize;
+    while let Some(p) = corps.get(i..).and_then(|r| find_sub(r, b"\r\n")) {
+        let ligne = String::from_utf8_lossy(&corps[i..i + p]);
+        let hexa = ligne.split(';').next().unwrap_or("").trim();
+        let Ok(taille) = usize::from_str_radix(hexa, 16) else {
+            return false;
+        };
+        if taille == 0 {
+            return true;
+        }
+        i = (i + p + 2).saturating_add(taille).saturating_add(2);
+    }
+    false
 }
 
 pub(super) fn dechunk(data: &[u8]) -> Vec<u8> {

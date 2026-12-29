@@ -188,6 +188,9 @@ pub struct Settings {
     pub scan_from: u16,
     pub scan_to: u16,
     pub ui_port: u16,
+    /// Port demandé par la configuration quand le moteur a dû se replier
+    /// (`+1..+9`) : c'est lui qu'on réenregistre, jamais le repli.
+    pub ui_port_configure: Option<u16>,
     /// "127.0.0.1" (défaut) = UI locale seulement ; "0.0.0.0" = accessible du LAN
     /// (requis pour la détection de pairs) — un code d'accès API est alors généré et exigé.
     pub ui_bind: String,
@@ -234,6 +237,7 @@ impl Default for Settings {
             scan_from: 3000,
             scan_to: 3200,
             ui_port: 5090,
+            ui_port_configure: None,
             // SÉCURITÉ : loopback par défaut — l'ouverture LAN (0.0.0.0) est un choix
             // explicite de l'opérateur (config), protégé par le code d'accès API.
             ui_bind: "127.0.0.1".to_string(),

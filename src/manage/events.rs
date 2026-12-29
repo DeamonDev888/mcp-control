@@ -2,7 +2,7 @@
 // (split v0.7.20 : manage.rs reste la racine — API stable via réexport)
 use super::*;
 
-fn notify_cooldown_map(
+pub(super) fn notify_cooldown_map(
 ) -> &'static std::sync::Mutex<std::collections::HashMap<(usize, String), u64>> {
     static MAP: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<(usize, String), u64>>,
@@ -13,7 +13,13 @@ fn notify_cooldown_map(
 /// NOTIFICATION d'incident : déclenchée sur une transition UP → DOWN/PORT-ONLY.
 /// Deux canaux : toast desktop (Windows) et webhook HTTP. Le délai minimum
 /// (`min_interval_secs`) évite le spam quand un serveur oscille.
-pub(crate) fn notify_incident(app: &Arc<AppState>, label: &str, new_state: &str, detail: &str) {
+pub(crate) fn notify_incident(
+    app: &Arc<AppState>,
+    id: &str,
+    label: &str,
+    new_state: &str,
+    detail: &str,
+) {
     let cfg = lockv(&app.settings).notify.clone();
     if !cfg.desktop && cfg.webhook_url.trim().is_empty() {
         return;
@@ -26,7 +32,8 @@ pub(crate) fn notify_incident(app: &Arc<AppState>, label: &str, new_state: &str,
     let now = crate::types::now_ts();
     {
         let mut cd = lockv(notify_cooldown_map());
-        let key = (Arc::as_ptr(app) as usize, label.to_string());
+        // par identifiant : deux serveurs de même nom ne s'étouffent pas
+        let key = (Arc::as_ptr(app) as usize, id.to_string());
         if let Some(&prev) = cd.get(&key) {
             if now.saturating_sub(prev) < cfg.min_interval_secs {
                 return;
@@ -48,14 +55,23 @@ pub(crate) fn notify_incident(app: &Arc<AppState>, label: &str, new_state: &str,
             });
     }
     if !cfg.webhook_url.trim().is_empty() {
-        match crate::notify::send_webhook(&cfg, label, new_state, detail) {
-            Ok(()) => add_log(
-                app,
-                "info",
-                &format!("[notif] webhook envoyé : {label} {new_state}"),
-            ),
-            Err(e) => add_log(app, "warn", &format!("[notif] webhook : {e}")),
-        }
+        let app_bg = app.clone();
+        let (label, new_state, detail) =
+            (label.to_string(), new_state.to_string(), detail.to_string());
+        // Hors du thread de sondage : un webhook lent ou injoignable ne doit
+        // pas retarder la supervision.
+        let _ = std::thread::Builder::new()
+            .name("mcc-webhook".into())
+            .spawn(
+                move || match crate::notify::send_webhook(&cfg, &label, &new_state, &detail) {
+                    Ok(()) => add_log(
+                        &app_bg,
+                        "info",
+                        &format!("[notif] webhook envoyé : {label} {new_state}"),
+                    ),
+                    Err(e) => add_log(&app_bg, "warn", &format!("[notif] webhook : {e}")),
+                },
+            );
     }
 }
 /// Enregistre un événement runtime (crash, redémarrage, succès…) et le

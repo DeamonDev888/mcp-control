@@ -49,11 +49,11 @@ Légende :
   - **Constat** : `src/lib.rs:1259-1274` exclut `ui_bind != "::"` en supposant un socket dual-stack, alors que Windows active `IPV6_V6ONLY = 1` par défaut. Résultat : `127.0.0.1:<port>` n'est pas écouté alors même que `lib.rs:1289` annonce `http://127.0.0.1:<port>` dans les logs et que `auth::cli` cible `127.0.0.1`.
   - **Correction** : retirer `&& ui_bind != "::"` à la ligne 1260 (avec gestion gracieuse de `AddrInUse` sous Linux si `net.ipv6.bindv6only = 0`).
 
-- [ ] **[MC-C06] [P1 · S] Ne jamais persister le port de repli temporaire (`+1..+9`) dans `config.json`**
+- [x] **[MC-C06] [P1 · S] Ne jamais persister le port de repli temporaire (`+1..+9`) dans `config.json`**
   - **Constat** : `src/lib.rs:1185, 1203-1205` écrase `state.settings.ui_port` en mémoire lors d'un fallback temporaire (`5090` occupé → `5091`). Au premier `save_config` (`src/manage/config.rs:817`), `5091` est écrit définitivement dans `config.json`, cassant tous les clients `bridge` configurés sur `5090`.
   - **Correction** : stocker `bound_ui_port: AtomicU16` sur `AppState` pour l'exécution courante sans muter `settings.ui_port`.
 
-- [ ] **[MC-C07] [P1 · M] Corriger les 3 défauts de `probe_stdio` (faux `UP`, fuite de zombie, Job Object tardif)**
+- [x] **[MC-C07] [P1 · M] Corriger les 3 défauts de `probe_stdio` (faux `UP`, fuite de zombie, Job Object tardif)**
   - **Constat** : dans `src/probe.rs` :
     1. Lignes `5388-5448` : si le processus enfant crash ou expire pendant `tools/list` après avoir répondu à `initialize` (`got_init = true`), `probe_stdio` retourne quand même `mcp_up: true, tools: []`.
     2. Lignes `5337-5340` : en cas d'erreur `writeln!` sur `notifications/initialized`, `kill_tree(pid)` est appelé sans `child.wait()`, laissant un processus zombie sous Unix.
@@ -72,7 +72,7 @@ Légende :
   - **Constat** : `src/notify.rs:370-383` conserve les crochets `[::1]` dans `host` et accepte le port `0`, tandis que `http_host_header` (`src/probe.rs:2315-2321`) rajoute `[...]` dès que `host.contains(':')`, émettant `Host: [[::1]]:8080`.
   - **Correction** : normaliser `host` sans crochets dans `split_url`, rejeter `port == 0`, et rendre `http_host_header` idempotent (`trim_start_matches('[').trim_end_matches(']')`).
 
-- [ ] **[MC-C11] [P1 · M] Implémenter un vrai décodeur HTTP `Transfer-Encoding: chunked` et rafraîchir le timeout de lecture**
+- [x] **[MC-C11] [P1 · M] Implémenter un vrai décodeur HTTP `Transfer-Encoding: chunked` et rafraîchir le timeout de lecture**
   - **Constat** : `src/probe.rs:4250-4274, 4506-4519` détecte la fin d'un corps `chunked` par simple recherche de sous-séquence `\r\n0\r\n` dans `buf` : un payload JSON/SSE contenant littéralement `\r\n0\r\n` au milieu d'un chunk est tronqué, et un corps vide `0\r\n\r\n` bloque jusqu'au timeout. De plus, `http_request_trusted` (`src/auth/net.rs:585`) ne met jamais à jour `set_read_timeout(remain)` dans sa boucle `read`.
   - **Correction** : parser les tailles hexadécimales de chunks selon RFC 9112 et rafraîchir `remain = deadline - Instant::now()` à chaque tour de boucle dans `http_request_trusted`.
 
