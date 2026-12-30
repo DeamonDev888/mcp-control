@@ -234,6 +234,25 @@ pub fn resolve_config_path(manifest_dir: &str, override_env: Option<String>) -> 
 ///    et `auth`), hors binaires de test `deps/` ;
 /// 4. repli `"mcp-control"`.
 pub fn current_bridge_command() -> String {
+    // Appelé à chaque état demandé par l'interface : le PATH n'est reparcouru
+    // qu'une fois par minute (la CLI peut être installée entre-temps).
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
+    if cfg!(test) {
+        return resolve_bridge_command();
+    }
+    let mut cache = lockv(&CACHE);
+    if let Some((lu, commande)) = cache.as_ref() {
+        if lu.elapsed() < std::time::Duration::from_secs(60) {
+            return commande.clone();
+        }
+    }
+    let commande = resolve_bridge_command();
+    *cache = Some((std::time::Instant::now(), commande.clone()));
+    commande
+}
+
+fn resolve_bridge_command() -> String {
     let cli_name = if cfg!(windows) {
         "mcp-control.exe"
     } else {

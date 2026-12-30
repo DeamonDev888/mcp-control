@@ -707,7 +707,7 @@ fn alignement_swarm_control_v072_op_invalide_et_catalogue() {
 
     let item = crate::manage::find_store_item("swarm-control")
         .expect("swarm-control présent dans la boutique");
-    assert_eq!(item.version, "0.7.16");
+    assert_eq!(item.version, "0.7.19");
     assert!(item.desc.contains("AutoClaw"));
 }
 

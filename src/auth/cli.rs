@@ -688,6 +688,10 @@ fn cmd_pair(url: &str) -> i32 {
         eprintln!("auth pair : identité du serveur non épinglée ({e})");
         return 1;
     }
+    let remplaces = super::net::retirer_anciens_epinglages(&cfg_dir, &host, port, &keyid);
+    if remplaces > 0 {
+        println!("{remplaces} ancien(s) appairage(s) de {host}:{port} retiré(s) de ce poste.");
+    }
     println!();
     println!(
         "Appairé. keyid = {keyid} — droits : {}",

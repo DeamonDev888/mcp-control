@@ -578,8 +578,7 @@ fn read_tools(b: ServerBuilder, state: &Arc<AppState>) -> ServerBuilder {
             {
                 let st = Arc::clone(state);
                 move |_args| {
-                    let full = manage::state_json(&st);
-                    Ok(json!({ "peers": full["peers"], "lan_ok": full["lan_ok"] }))
+                    Ok(manage::peers_json(&st))
                 }
             },
         )

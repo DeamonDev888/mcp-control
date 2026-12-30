@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+## [0.8.81] - 2026-12-29
+
+### Corrigé
+
+- **Mise à jour depuis la Boutique** : le nouveau binaire est téléchargé et vérifié avant l'arrêt du serveur ; en cas d'échec, l'ancienne version est conservée et relancée.
+- **Appel d'outil par SSH** : plus de fichier temporaire à nom prévisible dans `/tmp`.
+- **Serveur stdio au tuyau rompu** : le processus resté vivant est arrêté au lieu de devenir orphelin.
+- **Arguments entre guillemets** : `"C:\Mes documents"` reste un seul argument dans les formulaires.
+- **Nouvel appairage** : les anciennes clés du même serveur sont effacées du poste.
+- **Test des notifications** : toast et webhook sont essayés en même temps.
+- Descriptions tronquées du catalogue.
+
+### Sécurité
+
+- **Catalogue** : les dix serveurs installés depuis un dépôt Git sont figés à un commit précis.
+
+### Performance
+
+- L'état demandé en continu par l'interface ne relit plus le dossier d'annonces ni le `PATH` à chaque appel ; `list_peers` ne bâtit plus l'état complet.
+
 ### Modifié
 
 - Dépendances à jour, dont russh 0.67.

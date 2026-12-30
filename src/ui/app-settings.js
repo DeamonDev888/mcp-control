@@ -1239,7 +1239,7 @@ async function addServer(ev) {
       body.program = prog;
       const wd = document.getElementById('fHttpWorkdir').value.trim();
       if (wd) body.workdir = wd;
-      body.args = document.getElementById('fHttpArgs').value.split(/\s+/).filter(Boolean);
+      body.args = splitArgs(document.getElementById('fHttpArgs').value);
     }
   } else {
     const prog = (document.getElementById('fProgram').value || '').trim();
@@ -1250,7 +1250,7 @@ async function addServer(ev) {
     }
     body.program = prog;
     body.workdir = document.getElementById('fWorkdir').value.trim() || null;
-    body.args = document.getElementById('fArgs').value.split(/\s+/).filter(Boolean);
+    body.args = splitArgs(document.getElementById('fArgs').value);
   }
   const subBtn = document.querySelector('#dlg button[type="submit"]');
   if (subBtn) subBtn.disabled = true;

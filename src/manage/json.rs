@@ -328,6 +328,57 @@ pub fn refresh_lan_state(state: &Arc<AppState>) {
     }
 }
 
+/// Pairs du LAN, au format de l'écran.
+fn pairs_json(peers: &std::collections::HashMap<String, crate::types::Peer>) -> Vec<Value> {
+    peers
+        .values()
+        .map(|p| {
+            json!({
+                "ip": p.ip, "ui_port": p.ui_port, "last_seen": p.last_seen,
+                "via_ssh": p.via_ssh,
+                "stats": p.servers.get("stats"),
+                "servers": p.servers.get("servers"),
+            })
+        })
+        .collect()
+}
+
+/// `list_peers` du gateway : les pairs seuls, sans bâtir l'état complet.
+pub fn peers_json(state: &Arc<AppState>) -> Value {
+    let peers = pairs_json(&lockv(&state.peers));
+    json!({ "peers": peers, "lan_ok": *lockv(&state.lan_ok) })
+}
+
+/// Nombre d'annonces LiteMCP non suivies. L'interface interroge l'état toutes les
+/// secondes : le dossier n'est relu (et chaque PID sondé) que toutes les 3 s.
+fn annonces_non_suivies(state: &Arc<AppState>) -> usize {
+    let compter = || {
+        litemcp_announcements(state)["announcements"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|a| a.get("followed").and_then(Value::as_bool) == Some(false))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    // Les tests changent le dossier d'annonces entre deux appels.
+    if cfg!(test) {
+        return compter();
+    }
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, usize)>> =
+        std::sync::Mutex::new(None);
+    let mut cache = lockv(&CACHE);
+    if let Some((lu, n)) = *cache {
+        if lu.elapsed() < std::time::Duration::from_secs(3) {
+            return n;
+        }
+    }
+    let n = compter();
+    *cache = Some((std::time::Instant::now(), n));
+    n
+}
+
 pub fn state_json(state: &Arc<AppState>) -> Value {
     let managed = managed_ids(state);
     let latest = lockv(&state.update_latest).clone();
@@ -464,17 +515,7 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
             })
             .collect()
     };
-    let peers_arr: Vec<Value> = peers_snapshot
-        .values()
-        .map(|p| {
-            json!({
-                "ip": p.ip, "ui_port": p.ui_port, "last_seen": p.last_seen,
-                "via_ssh": p.via_ssh,
-                "stats": p.servers.get("stats"),
-                "servers": p.servers.get("servers"),
-            })
-        })
-        .collect();
+    let peers_arr = pairs_json(&peers_snapshot);
     let lan = *lockv(&state.lan_ok);
     // Écran « Accès » (lot M3) : compteurs SEULEMENT — le bandeau de l'UI a
     // besoin de savoir qu'une demande attend, sans transporter de texte venu
@@ -482,14 +523,7 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
     // locale). Aucun verrou de réglages n'est tenu ici (pair::list le prend).
     let access = crate::auth::confirm::summary(state);
     // Annonces LiteMCP non suivies : lecture seule (aucune adoption ni écriture).
-    let announcements_count = litemcp_announcements(state)["announcements"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter(|a| a.get("followed").and_then(Value::as_bool) == Some(false))
-                .count()
-        })
-        .unwrap_or(0);
+    let announcements_count = annonces_non_suivies(state);
     // Compteur seul : jamais de jeton, cookie ni secret de session ici.
     let sessions_active = crate::auth::session::active_count();
     // Identité publique Ed25519 de MCP Control (clé publique seule, jamais privée)
@@ -824,14 +858,7 @@ pub fn state_etag(state: &Arc<AppState>) -> String {
     (*lockv(&state.lan_ok)).hash(&mut h);
     let access = crate::auth::confirm::summary(state);
     access.to_string().hash(&mut h);
-    let announcements_count = litemcp_announcements(state)["announcements"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter(|a| a.get("followed").and_then(Value::as_bool) == Some(false))
-                .count()
-        })
-        .unwrap_or(0);
+    let announcements_count = annonces_non_suivies(state);
     announcements_count.hash(&mut h);
     crate::auth::session::active_count().hash(&mut h);
     format!("\"s-{:016x}\"", h.finish())

@@ -19,6 +19,23 @@ function ctxClose(restore) {
 /* Toast sémantique : toast(msg) neutre, toast(msg,'ok') succès,
    toast(msg,'err') erreur (affichée plus longtemps — un échec se lit) ;
    `ms` surcharge la durée quand le message est long à lire. */
+// Découpe une ligne d'arguments comme un shell : "…" et '…' gardent les espaces.
+// La barre oblique inverse reste littérale (chemins Windows), sauf devant un guillemet double.
+function splitArgs(line) {
+  const out = [];
+  let cur = '', open = false, quote = '';
+  const src = String(line || '');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\' && src[i + 1] === '"' && quote !== "'") { cur += '"'; open = true; i++; continue; }
+    if (quote) { if (c === quote) quote = ''; else cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; open = true; continue; }
+    if (/\s/.test(c)) { if (open) out.push(cur); cur = ''; open = false; continue; }
+    cur += c; open = true;
+  }
+  if (open) out.push(cur);
+  return out;
+}
 function toast(msg, kind, ms) {
   const t = document.getElementById('toast');
   if (!t) return;

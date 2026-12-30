@@ -383,6 +383,37 @@ pub(super) fn do_install_store(state: &Arc<AppState>, req: &Value) -> Value {
     }
 }
 
+/// Met `neuf` à la place de `cible` (même volume). L'ancien binaire est écarté puis
+/// remis si le renommage échoue : à la sortie, `cible` est toujours exécutable.
+pub(super) fn remplacer_binaire(
+    neuf: &std::path::Path,
+    cible: &std::path::Path,
+) -> Result<(), String> {
+    let ancien = cible.with_extension("ancien");
+    let _ = std::fs::remove_file(&ancien);
+    let existait = cible.exists();
+    if existait {
+        // Windows garde l'exécutable verrouillé un instant après la fin du processus.
+        let mut essais = 0;
+        while let Err(e) = std::fs::rename(cible, &ancien) {
+            essais += 1;
+            if essais >= 20 {
+                return Err(format!("binaire en cours d'utilisation : {e}"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    if let Err(e) = std::fs::rename(neuf, cible) {
+        if existait {
+            std::fs::rename(&ancien, cible)
+                .map_err(|e2| format!("{e} ; ancien binaire resté dans {ancien:?} : {e2}"))?;
+        }
+        return Err(format!("remplacement du binaire : {e}"));
+    }
+    let _ = std::fs::remove_file(&ancien);
+    Ok(())
+}
+
 pub(super) fn do_update_store(state: &Arc<AppState>, req: &Value) -> Value {
     let raw_id = req
         .get("id")
@@ -416,24 +447,26 @@ pub(super) fn do_update_store(state: &Arc<AppState>, req: &Value) -> Value {
         }
     };
     // Arrêt propre du processus en cours avant remplacement du binaire / purge du cache.
-    if let Some((pid_lance, vivant)) = processus_lance(state, &sid) {
-        if vivant {
-            probe::kill_tree(pid_lance);
-            for _ in 0..15 {
-                let exited = lockv(&state.children)
-                    .get(&sid)
-                    .map(|h| lockv(&h.exit).is_some())
-                    .unwrap_or(true);
-                if exited {
-                    break;
+    let arreter = || {
+        if let Some((pid_lance, vivant)) = processus_lance(state, &sid) {
+            if vivant {
+                probe::kill_tree(pid_lance);
+                for _ in 0..15 {
+                    let exited = lockv(&state.children)
+                        .get(&sid)
+                        .map(|h| lockv(&h.exit).is_some())
+                        .unwrap_or(true);
+                    if exited {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-    }
-    lockv(&state.children).remove(&sid);
-    lockv(&state.spawn_fails).remove(&sid);
-    lockv(&state.spawning).remove(&sid);
+        lockv(&state.children).remove(&sid);
+        lockv(&state.spawn_fails).remove(&sid);
+        lockv(&state.spawning).remove(&sid);
+    };
 
     let new_version: Option<String> = if let Some(rel_spec) = find_github_release(it.id) {
         let bin_dir = existing_cmd
@@ -457,16 +490,35 @@ pub(super) fn do_update_store(state: &Arc<AppState>, req: &Value) -> Value {
             })
             .unwrap_or_else(|| std::env::temp_dir().join("mcp-control").join(&sid));
         #[cfg(not(test))]
-        let (bin_path, downloaded_version) = match download_store_release_binary(rel_spec, &bin_dir)
-        {
-            Ok((p, v)) => (p, Some(v)),
-            Err(e) => {
-                return json!({
-                    "ok": false,
-                    "error": format!("mise à jour {} impossible : {e}", it.name)
+        let (bin_path, downloaded_version) = {
+            // Télécharger et vérifier d'abord : le serveur (et les agents qu'il
+            // porte) tourne jusqu'à ce que le nouveau binaire soit prêt.
+            let attente = bin_dir.join(format!(".maj-{}", std::process::id()));
+            let resultat =
+                download_store_release_binary(rel_spec, &attente).and_then(|(neuf, v)| {
+                    arreter();
+                    let cible = bin_dir.join(neuf.file_name().unwrap_or_default());
+                    remplacer_binaire(&neuf, &cible).map(|()| (cible, v))
                 });
+            let _ = std::fs::remove_dir_all(&attente);
+            match resultat {
+                Ok((p, v)) => (p, Some(v)),
+                Err(e) => {
+                    // L'ancien binaire est en place : le relancer s'il a été arrêté
+                    // (sans effet sur un serveur resté en marche).
+                    cycle_via_pool(state, std::slice::from_ref(&sid));
+                    return json!({
+                        "ok": false,
+                        "error": format!(
+                            "mise à jour {} impossible, version actuelle conservée : {e}",
+                            it.name
+                        )
+                    });
+                }
             }
         };
+        #[cfg(test)]
+        arreter();
         #[cfg(test)]
         let (bin_path, downloaded_version): (std::path::PathBuf, Option<String>) = (
             bin_dir.join(release_local_bin_name(rel_spec, std::env::consts::OS)),
@@ -486,6 +538,7 @@ pub(super) fn do_update_store(state: &Arc<AppState>, req: &Value) -> Value {
         }
         downloaded_version
     } else if find_http_store_spec(it.id).is_some() {
+        arreter();
         #[cfg(not(test))]
         let _ = refresh_store_versions(Some(&[it.id.to_string()]));
         let mut target_ver = cached_store_version(it.id)
@@ -510,6 +563,7 @@ pub(super) fn do_update_store(state: &Arc<AppState>, req: &Value) -> Value {
         }
         target_ver
     } else {
+        arreter();
         if let Some((prog, args, _)) = &existing_cmd {
             let _ = purge_store_package_files(prog, args);
         }
@@ -688,4 +742,33 @@ pub(super) fn do_uninstall_store(state: &Arc<AppState>, req: &Value) -> Value {
         "cache_shared": cache_shared,
         "warnings": report.warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn un_remplacement_rate_garde_l_ancien_binaire() {
+        let dir = std::env::temp_dir().join(format!("mcc-remplacer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (neuf, cible) = (dir.join("neuf.exe"), dir.join("outil.exe"));
+        std::fs::write(&cible, "v1").unwrap();
+        assert!(
+            super::remplacer_binaire(&neuf, &cible).is_err(),
+            "rien à installer"
+        );
+        assert_eq!(std::fs::read_to_string(&cible).unwrap(), "v1");
+        std::fs::write(&neuf, "v2").unwrap();
+        super::remplacer_binaire(&neuf, &cible).unwrap();
+        assert_eq!(std::fs::read_to_string(&cible).unwrap(), "v2");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "aucun reste");
+        std::fs::remove_file(&cible).unwrap();
+        std::fs::write(&neuf, "v3").unwrap();
+        super::remplacer_binaire(&neuf, &cible).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&cible).unwrap(),
+            "v3",
+            "première pose"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -494,7 +494,6 @@ pub fn ssh_call_tool_opts(
         (remote, body)
     } else {
         let init_payload = mcp_remote_payload("initialize", 1);
-        let tmp = "/tmp/.mcc_call_$$";
         let init_curl = format!(
             "curl -s{kflag} -m {t} -X POST '{scheme}://127.0.0.1:{port}{safe_path}' \
              -H 'Content-Type: application/json' \
@@ -512,9 +511,8 @@ pub fn ssh_call_tool_opts(
              --data-binary @-"
         );
         let remote = format!(
-            "{init_curl} -D {tmp} </dev/null >/dev/null; \
-             sid=$(grep -i mcp-session-id {tmp} | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
-             rm -f {tmp}; echo __MCC_CALL_SEP__; {call_curl}; echo"
+            "sid=$({init_curl} -D - -o /dev/null </dev/null | grep -i '^mcp-session-id' | head -n 1 | tr -d '\\r' | sed 's/^[^:]*: *//' | tr -cd 'A-Za-z0-9-_' | head -c 100); \
+             echo __MCC_CALL_SEP__; {call_curl}; echo"
         );
         let body = json!({
             "jsonrpc": "2.0",

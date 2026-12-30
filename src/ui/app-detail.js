@@ -978,7 +978,7 @@ function startCmdForm(s) {
 }
 async function setStartCmd(id) {
   const program = (document.getElementById('scProgram').value || '').trim();
-  const args = (document.getElementById('scArgs').value || '').split(/\s+/).filter(Boolean);
+  const args = splitArgs(document.getElementById('scArgs').value);
   const workdir = (document.getElementById('scWorkdir').value || '').trim();
   if (!program) { toast('Programme requis (ex : node, python, chemin .exe)', 'err', 3500); return; }
   const j = await postAction({action: 'set_start_cmd', id, program, args, workdir: workdir || null}, {quiet: true});

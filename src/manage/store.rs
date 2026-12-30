@@ -486,7 +486,7 @@ pub const STORE: &[StoreItem] = &[
         program: "swarm-control",
         args: &["--port", "23080"],
         env_vars: &[],
-        version: "0.7.16",
+        version: "0.7.19",
     },
     StoreItem {
         id: "tradingview-mcp",

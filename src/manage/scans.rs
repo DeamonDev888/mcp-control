@@ -896,7 +896,17 @@ fn poll_one_inner(state: &Arc<AppState>, id: &str, force_full: bool) {
                                 || e.contains("flush stdio");
                             let mut gw_changed = false;
                             if pipe_dead {
-                                lockv(&state.children).remove(id);
+                                // Tuyau rompu mais processus peut-être vivant : l'oublier sans
+                                // l'arrêter laisserait un orphelin à côté du prochain lancement.
+                                let orphelin = lockv(&state.children).remove(id).filter(|h| {
+                                    lockv(&h.exit).is_none()
+                                        && h.started.is_none_or(|t| {
+                                            probe::process_creation(h.pid) == Some(t)
+                                        })
+                                });
+                                if let Some(h) = orphelin {
+                                    probe::kill_tree(h.pid);
+                                }
                                 let mut servers = lockv(&state.servers);
                                 if let Some(srv) = servers.iter_mut().find(|s| s.id == id) {
                                     if srv.state == SState::Up {

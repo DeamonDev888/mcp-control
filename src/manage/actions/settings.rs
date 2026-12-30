@@ -225,34 +225,43 @@ pub(super) fn do_test_notify(state: &Arc<AppState>) -> Value {
             "error": "aucun canal actif : active le toast desktop ou renseigne une URL de webhook"
         });
     }
-    let desktop = if cfg.desktop {
-        Some(
-            match crate::notify::desktop_toast(
-                "MCP Control",
-                "notification de test — le canal desktop fonctionne",
-            ) {
-                Ok(()) => json!({"ok": true}),
-                Err(e) => json!({"ok": false, "error": e}),
-            },
-        )
-    } else {
-        None
-    };
-    let webhook = if !cfg.webhook_url.trim().is_empty() {
-        Some(
-            match crate::notify::send_webhook(
-                &cfg,
-                "test",
-                "TEST",
-                "notification de test émise depuis Réglages → Notifications",
-            ) {
-                Ok(()) => json!({"ok": true}),
-                Err(e) => json!({"ok": false, "error": e}),
-            },
-        )
-    } else {
-        None
-    };
+    // Canaux testés en même temps : un webhook muet (8 s) n'attend pas le toast.
+    let (desktop, webhook) = std::thread::scope(|scope| {
+        let desktop = scope.spawn(|| {
+            if cfg.desktop {
+                Some(
+                    match crate::notify::desktop_toast(
+                        "MCP Control",
+                        "notification de test — le canal desktop fonctionne",
+                    ) {
+                        Ok(()) => json!({"ok": true}),
+                        Err(e) => json!({"ok": false, "error": e}),
+                    },
+                )
+            } else {
+                None
+            }
+        });
+        let webhook = if !cfg.webhook_url.trim().is_empty() {
+            Some(
+                match crate::notify::send_webhook(
+                    &cfg,
+                    "test",
+                    "TEST",
+                    "notification de test émise depuis Réglages → Notifications",
+                ) {
+                    Ok(()) => json!({"ok": true}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+            )
+        } else {
+            None
+        };
+        let desktop = desktop
+            .join()
+            .unwrap_or_else(|_| Some(json!({"ok": false, "error": "échec interne du toast"})));
+        (desktop, webhook)
+    });
     add_log(state, "info", "[notif] test émis depuis les réglages");
     json!({"ok": true, "desktop": desktop, "webhook": webhook})
 }

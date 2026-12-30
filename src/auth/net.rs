@@ -1089,6 +1089,39 @@ pub fn is_server_locked(s: &Server) -> bool {
     server_auth_status(s).locked
 }
 
+/// Après un nouvel appairage, efface les épinglages et clés privées précédents de la
+/// même cible : ils restaient sur le disque et pouvaient être choisis à la place.
+pub fn retirer_anciens_epinglages(
+    config_dir: &Path,
+    host: &str,
+    port: u16,
+    keyid_garde: &str,
+) -> usize {
+    let dir = clients_dir(config_dir);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut retires = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(keyid) = name.strip_suffix(".pin.json") else {
+            continue;
+        };
+        if keyid == keyid_garde || !crate::auth::registry::valid_keyid(keyid) {
+            continue;
+        }
+        let meme_cible = std::fs::read_to_string(entry.path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|v| pin_matches_host_port(&v, host, port));
+        if meme_cible && std::fs::remove_file(entry.path()).is_ok() {
+            let _ = std::fs::remove_file(dir.join(format!("{keyid}.key")));
+            retires += 1;
+        }
+    }
+    retires
+}
+
 /// Retire l'appairage Ed25519 (`.pin.json`, `.key` et trousseau) d'un sous-serveur
 /// HTTP. Action locale uniquement (`ADMIN_ACTIONS`).
 pub fn handle_server_unpair(state: &Arc<AppState>, body: &str) -> Value {
@@ -1944,5 +1977,37 @@ mod tests {
 
         let _ = th.join();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn un_nouvel_appairage_efface_les_anciens_de_la_meme_cible() {
+        let base = std::env::temp_dir().join(format!("mcc-epinglages-{}", std::process::id()));
+        let dir = clients_dir(&base);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ecrire = |keyid: &str, port: u16| {
+            assert!(crate::auth::registry::valid_keyid(keyid), "{keyid}");
+            let pin = json!({"host": "127.0.0.1", "port": port, "keyid": keyid});
+            std::fs::write(dir.join(format!("{keyid}.pin.json")), pin.to_string()).unwrap();
+            std::fs::write(dir.join(format!("{keyid}.key")), "x").unwrap();
+        };
+        let (ancien, autre, neuf) = (
+            "mcc-aaaa-1111111111111111",
+            "mcc-bbbb-2222222222222222",
+            "mcc-cccc-3333333333333333",
+        );
+        ecrire(ancien, 5001);
+        ecrire(autre, 5002);
+        ecrire(neuf, 5001);
+        assert_eq!(
+            retirer_anciens_epinglages(&base, "127.0.0.1", 5001, neuf),
+            1
+        );
+        assert!(!dir.join(format!("{ancien}.pin.json")).exists());
+        assert!(!dir.join(format!("{ancien}.key")).exists());
+        for garde in [autre, neuf] {
+            assert!(dir.join(format!("{garde}.pin.json")).exists());
+            assert!(dir.join(format!("{garde}.key")).exists());
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

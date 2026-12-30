@@ -8,7 +8,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-elevenlabs",
         name: "Elevenlabs",
-        desc: "Official ElevenLabs MCP for text-to-speech, voice cloning, audio processing, and transcription. Generate AI voices, design custom voices, isolate audio, create sound e...",
+        desc: "Official ElevenLabs MCP for text-to-speech, voice cloning, audio processing, and transcription. Generate AI voices, design custom voices, isolate audio, create sound effects.",
         cat: "Audio",
         kind: "python",
         program: "uvx",
@@ -96,7 +96,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-jupyter",
         name: "Jupyter",
-        desc: "Model Context Protocol server for Jupyter notebooks. Execute code, manage notebooks, and interact with Jupyter kernels directly from Claude. — env : JUPYTER_URL, JUPYT...",
+        desc: "Model Context Protocol server for Jupyter notebooks. Execute code, manage notebooks, and interact with Jupyter kernels directly from Claude. — env : JUPYTER_URL, JUPYTER_TOKEN",
         cat: "Dev",
         kind: "python",
         program: "uvx",
@@ -129,7 +129,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-nable",
         name: "Nable",
-        desc: "Local-first FinOps server for cloud and AI spend. Answers cost questions across AWS, Azure, GCP, Kubernetes and 15+ SaaS and AI providers, detects anomalies against a ...",
+        desc: "Local-first FinOps server for cloud and AI spend. Answers cost questions across AWS, Azure, GCP, Kubernetes and 15+ SaaS and AI providers, detects anomalies.",
         cat: "Dev",
         kind: "python",
         program: "uvx",
@@ -140,7 +140,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-orcareplay",
         name: "Orcareplay",
-        desc: "Record, replay and fork debugger for coding agents. Exposes recorded runs to Claude Code: list runs, read a run's timeline, inspect the causal graph of what caused wha...",
+        desc: "Record, replay and fork debugger for coding agents. Exposes recorded runs to Claude Code: list runs, read a run's timeline, inspect the causal graph.",
         cat: "Dev",
         kind: "npm",
         program: "npx",
@@ -151,7 +151,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-trace-mcp",
         name: "Trace Mcp",
-        desc: "Framework-aware code intelligence — semantic navigation, impact analysis, and refactoring across 87 framework integrations and 80 languages. 30–60% token reduction acr...",
+        desc: "Framework-aware code intelligence — semantic navigation, impact analysis, and refactoring across 87 framework integrations and 80 languages. 30–60% token reduction.",
         cat: "Dev",
         kind: "npm",
         program: "npx",
@@ -162,7 +162,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-livetennisapi",
         name: "Livetennisapi",
-        desc: "Real-time and historical tennis data for LLM agents — live scores, match state (server, break point, retirement/walkover), players, rankings, fixtures, head-to-head an...",
+        desc: "Real-time and historical tennis data for LLM agents — live scores, match state (server, break point, retirement/walkover), players, rankings, fixtures, head-to-head.",
         cat: "Intégrations",
         kind: "npm",
         program: "npx",
@@ -173,7 +173,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-memex",
         name: "Memex",
-        desc: "Developer context continuity for AI coding agents. Watches your git repos and builds a temporal knowledge graph of modules, symbols, decisions, and open problems via G...",
+        desc: "Developer context continuity for AI coding agents. Watches your git repos and builds a temporal knowledge graph of modules, symbols, decisions, and open problems.",
         cat: "Intégrations",
         kind: "npm",
         program: "npx",
@@ -184,7 +184,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-google-workspace",
         name: "Google Workspace",
-        desc: "Control Gmail, Google Calendar, Docs, Sheets, Slides, Chat, Forms, Tasks, Search, and Drive with AI via Google Workspace MCP. — env : GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OA...",
+        desc: "Control Gmail, Google Calendar, Docs, Sheets, Slides, Chat, Forms, Tasks, Search, and Drive with AI via Google Workspace MCP. — env : GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET",
         cat: "Productivité",
         kind: "python",
         program: "uvx",
@@ -195,7 +195,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-humanpen",
         name: "Humanpen",
-        desc: "Document-level AI humanizer — rewrite a whole .docx/.pptx, selected passages, or Turnitin/iThenticate-flagged text in place, keeping formatting, tables, citations and ...",
+        desc: "Document-level AI humanizer — rewrite a whole .docx/.pptx, selected passages, or Turnitin/iThenticate-flagged text in place, keeping formatting, tables and citations.",
         cat: "Productivité",
         kind: "npm",
         program: "npx",
@@ -206,7 +206,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-local-mcp",
         name: "Local Mcp",
-        desc: "Connect Claude Code to 160+ native macOS apps — Mail, Calendar, Contacts, Messages, Notes, Reminders, Finder, Safari, Teams, Slack, WhatsApp, OneDrive, Google Drive, M...",
+        desc: "Connect Claude Code to 160+ native macOS apps — Mail, Calendar, Contacts, Messages, Notes, Reminders, Finder, Safari, Teams, Slack, WhatsApp, OneDrive, Google Drive.",
         cat: "Productivité",
         kind: "npm",
         program: "npx",
@@ -250,7 +250,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-hikerapi",
         name: "Hikerapi",
-        desc: "HikerAPI MCP — Instagram data API with 105+ read-only tools auto-generated from the OpenAPI spec: profiles, posts, reels, stories, highlights, hashtags, locations, fol...",
+        desc: "HikerAPI MCP — Instagram data API with 105+ read-only tools auto-generated from the OpenAPI spec: profiles, posts, reels, stories, highlights, hashtags, locations.",
         cat: "Web",
         kind: "npm",
         program: "npx",
@@ -261,7 +261,7 @@ pub const STORE_AITMPL: &[StoreItem] = &[
     StoreItem {
         id: "at-lamatok",
         name: "Lamatok",
-        desc: "LamaTok MCP — TikTok data API tools auto-generated from the OpenAPI spec: users, videos, hashtags, comments, followers/following, playlists, search, plus music and wat...",
+        desc: "LamaTok MCP — TikTok data API tools auto-generated from the OpenAPI spec: users, videos, hashtags, comments, followers/following, playlists, search.",
         cat: "Web",
         kind: "npm",
         program: "npx",

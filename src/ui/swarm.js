@@ -6219,7 +6219,7 @@ async function swarmAgentMcpAddCustom() {
     const argsRaw = (document.getElementById('swMcpCustomArgs')?.value || '').trim();
     const envRaw = (document.getElementById('swMcpCustomEnv')?.value || '').trim();
     if (!cmd) { toast('Commande STDIO requise', 'err', 2400); return; }
-    const args = argsRaw ? argsRaw.split(/\s+/).filter(Boolean) : [];
+    const args = splitArgs(argsRaw);
     const env = {};
     for (const line of envRaw.split(/\r?\n/)) {
       const t = line.trim();
