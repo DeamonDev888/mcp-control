@@ -33,7 +33,7 @@ rustls-native-certs = { version = "0.8", optional = true }
 # `MaxStartups` côté `sshd`). Backend `ring` (déjà présent via rustls/litemcp,
 # zéro `aws-lc-sys`/CMake), repli automatique sur `ssh.exe` si la clé est
 # chiffrée / agent-only.
-russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"], optional = true }
+russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync"], optional = true }
 
 # Magasins du trousseau branchés directement : la crate `keyring` 4.x reste sur

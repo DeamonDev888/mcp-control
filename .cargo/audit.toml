@@ -1,7 +1,0 @@
-# Exceptions de `cargo audit` : même liste et mêmes raisons que dans deny.toml.
-[advisories]
-ignore = [
-    # zbus 5 : application de bureau Linux seulement (tauri-plugin-single-instance).
-    # À retirer dès qu'une version stable du plugin passe à zbus >= 6.9.
-    "RUSTSEC-2026-0724",
-]

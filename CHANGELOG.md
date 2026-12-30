@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Modifié
+
+- Dépendances à jour, dont russh 0.67.
+- zbus 5.19.2 corrige RUSTSEC-2026-0724 : l'exception d'audit temporaire est retirée.
+
 ## [0.8.80] - 2026-12-29
 
 ### Corrigé

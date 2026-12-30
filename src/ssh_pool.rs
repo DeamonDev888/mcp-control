@@ -222,12 +222,10 @@ mod imp {
             return Err(PoolOutcome::Fallback);
         }
 
-        let mut config = client::Config {
-            inactivity_timeout: Some(Duration::from_secs(300)),
-            keepalive_interval: Some(Duration::from_secs(15)),
-            keepalive_max: 3,
-            ..Default::default()
-        };
+        let mut config = client::Config::default();
+        config.inactivity_timeout = Some(Duration::from_secs(300));
+        config.keepalive_interval = Some(Duration::from_secs(15));
+        config.keepalive_max = 3;
         let known = known_hosts_path()
             .and_then(|p| recorded_keys(&p, &key.host, key.port).ok())
             .unwrap_or_default();
