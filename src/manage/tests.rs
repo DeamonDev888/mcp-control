@@ -7575,3 +7575,12 @@ fn supprimer_un_serveur_externe_n_attend_pas_son_port() {
     assert!(tiers.local_addr().is_ok());
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn ifconfig_ipv4_ne_garde_que_les_adresses_des_interfaces() {
+    let sortie = "lo0: flags=8049<UP,LOOPBACK> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\nen0: flags=8863<UP> mtu 1500\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.0.2.7 netmask 0xffffff00 broadcast 192.0.2.255\nutun3: flags=8051<UP> mtu 1380\n\tinet 198.51.100.4 --> 198.51.100.4 netmask 0xffffffff\n";
+    assert_eq!(
+        super::scans::ifconfig_ipv4(sortie),
+        ["192.0.2.7", "198.51.100.4"]
+    );
+}

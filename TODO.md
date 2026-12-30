@@ -94,7 +94,7 @@ Légende :
     6. `src/manage/scans.rs:168, 564` : remplacer les deux `.lock().unwrap()` par `lockv(...)`.
   - **Correction** : appeler `kill_tree` + `wait` sur `pipe_dead` et `reset_state` ; parser `-e`/`--env` et les guillemets dans `import.rs` ; ajouter un `AtomicU32` monotone à `now_compact()` ; préserver un `ui_bind` valide existant dans `set_settings`.
 
-- [ ] **[MC-C15] [P2 · M] Parité multi-OS (macOS/Linux) et conformité CI**
+- [x] **[MC-C15] [P2 · M] Parité multi-OS (macOS/Linux) et conformité CI**
   - **Constat** :
     1. `src/probe.rs:667, 2247` : `build_port_owner_map` retourne une map vide sur macOS (pas de parseur `lsof -iTCP -sTCP:LISTEN -n -P`) et `process_creation` retourne toujours `None` sur Linux/macOS (`/proc/<pid>/stat` / `ps -o lstart=`).
     2. `src/manage/scans.rs:1971-2016` : `local_ips()` ignore les interfaces IPv6.
@@ -102,6 +102,7 @@ Légende :
     4. `src/probe.rs:5184-5205` : `expand_env_vars` fait un `replace` multi-passes (si `FOO="${BAR}"`, la valeur de `FOO` est ré-interpolée).
     5. `.github/workflows/ci.yml:43, 86` : `continue-on-error: true` sur macOS masque les régressions, et le crate `desktop` n'est compilé en CI que sous Linux et Windows.
   - **Correction** : implémenter `lsof` (macOS) et `starttime` Unix, supporter `XDG_CONFIG_HOME`, interpoler `${VAR}` en une seule passe regex/curseur, et rendre le job macOS bloquant en CI (incluant `mcp-control-desktop`).
+  - **Fait (0.8.84)** : points 1, 3, 4 et 5, et toutes les IPv4 sur macOS. IPv6 volontairement laissé hors de `local_ips()` : cette liste sert aussi d'hôtes autorisés (`Host`/`Origin`) et de préfixes /24 à scanner.
 
 ### 1.2 Optimisations (`MC-O*`)
 

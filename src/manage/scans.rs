@@ -2337,13 +2337,16 @@ pub(super) fn prune_dead_network_servers(state: &Arc<AppState>) {
 }
 
 /// Toutes les IPv4 locales (toutes interfaces), dédupliquées.
-/// Sources : ipconfig (Windows) / hostname -I (unix) + fallback UDP (interface de routage).
+/// Sources : ipconfig (Windows) / ifconfig (macOS) / hostname -I (Linux) + fallback UDP (interface de routage).
 /// Le fallback UDP seul peut renvoyer l'IP VPN — d'où le parse des interfaces en priorité.
 pub fn local_ips() -> Vec<String> {
     let mut ips = std::collections::BTreeSet::new();
     let output = if cfg!(windows) {
         let mut c = Command::new(probe::system_tool("ipconfig"));
         probe::hidden(&mut c).output()
+    } else if cfg!(target_os = "macos") {
+        // `hostname -I` n'existe pas sur macOS.
+        Command::new("/sbin/ifconfig").output()
     } else {
         let mut c = Command::new(probe::system_tool("hostname"));
         probe::hidden(&mut c).arg("-I").output()
@@ -2364,6 +2367,8 @@ pub fn local_ips() -> Vec<String> {
                     }
                 }
             }
+        } else if cfg!(target_os = "macos") {
+            ips.extend(ifconfig_ipv4(&text));
         } else {
             // `hostname -I` sort des IP brutes séparées par espaces — SANS marqueur
             // "ipv4" : l'ancien parse rejetait tout et le fallback UDP ne renvoyait
@@ -2384,6 +2389,20 @@ pub fn local_ips() -> Vec<String> {
         }
     }
     ips.into_iter().collect()
+}
+
+/// IPv4 d'une sortie `ifconfig` : le mot qui suit `inet`, hors loopback.
+pub(crate) fn ifconfig_ipv4(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            l.trim_start()
+                .strip_prefix("inet ")?
+                .split_whitespace()
+                .next()
+        })
+        .filter(|ip| crate::probe::looks_like_ip(ip) && !ip.starts_with("127."))
+        .map(String::from)
+        .collect()
 }
 
 /// Préfixes /24 distincts des interfaces locales.

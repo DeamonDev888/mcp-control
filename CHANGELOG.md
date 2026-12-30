@@ -1,8 +1,8 @@
-## [Unreleased]
+## [0.8.84] - 2026-12-30
 
 ### Corrigé
 
-- **macOS** : MCP Control reconnaît le programme qui tient un port (`lsof`), comme sous Windows et Linux.
+- **macOS** : MCP Control reconnaît le programme qui tient un port (`lsof`), comme sous Windows et Linux, et voit les adresses de toutes les cartes réseau, pas seulement celle de la route par défaut.
 - **macOS et Linux** : un processus est identifié par son heure de démarrage. Un numéro de processus réutilisé par le système n'est plus pris pour un serveur lancé par l'application, donc plus arrêté à sa place.
 - **Démarrage automatique sous Linux** : `XDG_CONFIG_HOME` est respecté. Sous Linux et macOS, un chemin d'installation contenant `&`, `%`, `$` ou des guillemets est relu correctement.
 - **Variables dans les arguments d'un serveur** : la valeur d'une variable qui contient `${AUTRE}` est transmise telle quelle, sans être développée à son tour.
