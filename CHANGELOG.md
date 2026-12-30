@@ -12,6 +12,7 @@
 ### Modifié
 
 - **Pont `mcp-control bridge`** : jusqu'à 8 requêtes sont relayées en même temps ; un appel lent ne bloque plus les suivants. Les réponses peuvent donc sortir dans un autre ordre, reliées par leur `id`.
+- **Documentation de la passerelle** (`docs/gateway.md`, `README.md`) relue contre le code : relais stdio et SSH, pont hybride `/mcp/s/<id>`, droits et confirmations, ressource `mcp-control://swarm`.
 
 ## [0.8.82] - 2026-12-29
 
