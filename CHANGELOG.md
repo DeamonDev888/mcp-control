@@ -13,6 +13,7 @@
 - **Interface sur téléphone** : l'explorateur ouvert prend tout l'écran et se replie dès qu'on choisit un serveur, au lieu d'écraser le contenu ; les réglages passent sur une colonne.
 - **Accessibilité** : chaque champ de l'onglet Swarm a un nom lu par les lecteurs d'écran, et les boutons des lignes de serveurs atteignent 24 px.
 - **Actions bloquées plusieurs secondes sous Windows** : reprendre ou sonder un serveur n'attend plus `netstat`, `tasklist` et `docker ps` (jusqu'à 7 s mesurées, 0,5 s maintenant). Les tables du système sont lues directement et Docker est interrogé à part.
+- **Suppression d'un serveur que l'application n'a pas lancé** : immédiate, au lieu d'attendre 2 s la libération d'un port que ce serveur garde.
 - **Onglet Swarm** : la réponse d'un agent s'affiche dès qu'elle arrive, au lieu d'attendre jusqu'à 5 s le relevé suivant. La vue s'ouvre sans attendre les CLI des moteurs d'IA (plus de 6 s auparavant à la première ouverture, puis à chaque expiration du cache).
 - **Pont `mcp-control bridge`** : une réponse coupée en route devient une erreur JSON-RPC, au lieu d'un texte tronqué quand la connexion est en clair.
 

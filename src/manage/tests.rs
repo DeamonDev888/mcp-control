@@ -7549,3 +7549,29 @@ fn catalogue_git_toujours_fixe_a_un_commit() {
     }
     assert!(vus >= 10, "le filtre ne voit plus les entrées git ({vus})");
 }
+
+/// Un serveur que l'application n'a pas lancé garde son port : la suppression ne
+/// l'attend pas, et ne le touche pas.
+#[test]
+fn supprimer_un_serveur_externe_n_attend_pas_son_port() {
+    let tiers = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tiers.local_addr().unwrap().port();
+    let path = tmp_config(
+        "cfg_remove_externe.json",
+        Some(&format!(
+            r#"{{"servers":[{{"id":"ext","label":"ext","transport":"http","host":"127.0.0.1","port":{port},"path":"/mcp"}}]}}"#
+        )),
+    );
+    let state = state_lot3(&path);
+    *lockv(&state.servers) = load_config(&path).0;
+    let t = std::time::Instant::now();
+    let rep = handle_action(&state, r#"{"action":"remove","id":"ext"}"#);
+    assert_eq!(rep["ok"], json!(true), "{rep}");
+    assert!(
+        t.elapsed() < std::time::Duration::from_millis(1500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(tiers.local_addr().is_ok());
+    let _ = std::fs::remove_file(&path);
+}

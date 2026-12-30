@@ -570,11 +570,13 @@ pub(super) fn do_remove(state: &Arc<AppState>, req: &Value, id: Option<String>) 
     }
     lockv(&state.children).remove(&id);
     if let Some(p) = local_port {
-        for _ in 0..4 {
+        // Attente utile seulement si un process vient d'être arrêté : celui d'un
+        // tiers garde son port, l'attendre bloquerait la suppression pour rien.
+        for _ in 0..if vivant { 20 } else { 0 } {
             if probe::port_listeners(p).is_empty() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let restants = probe::port_listeners(p);
         if !restants.is_empty() {
