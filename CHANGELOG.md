@@ -7,6 +7,16 @@
 - **Accessibilité** : chaque champ de l'onglet Swarm a un nom lu par les lecteurs d'écran, et les boutons des lignes de serveurs atteignent 24 px.
 - **Actions bloquées plusieurs secondes sous Windows** : reprendre ou sonder un serveur n'attend plus `netstat`, `tasklist` et `docker ps` (jusqu'à 7 s mesurées, 0,5 s maintenant). Les tables du système sont lues directement et Docker est interrogé à part.
 - **Onglet Swarm** : la réponse d'un agent s'affiche dès qu'elle arrive, au lieu d'attendre jusqu'à 5 s le relevé suivant. La vue s'ouvre sans attendre les CLI des moteurs d'IA (plus de 6 s auparavant à la première ouverture, puis à chaque expiration du cache).
+- **Pont `mcp-control bridge`** : une réponse coupée en route devient une erreur JSON-RPC, au lieu d'un texte tronqué quand la connexion est en clair.
+
+### Performance
+
+- **Pont `mcp-control bridge`** : la connexion au moteur reste ouverte entre deux messages, sans nouvelle poignée de main TLS à chaque appel. Une requête déjà partie n'est jamais renvoyée. Le moteur garde ouvertes les seules connexions de clients signés : 60 s au repos, 8 par adresse, 16 au total.
+
+### Modifié
+
+- **Pont `mcp-control bridge`** : jusqu'à 8 requêtes sont relayées en même temps ; un appel lent ne bloque plus les suivants. Les réponses peuvent donc sortir dans un autre ordre, reliées par leur `id`.
+- **Documentation de la passerelle** (`docs/gateway.md`, `README.md`) relue contre le code : relais stdio et SSH, pont hybride `/mcp/s/<id>`, droits et confirmations, ressource `mcp-control://swarm`.
 
 ## [0.8.82] - 2026-12-29
 

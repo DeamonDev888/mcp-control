@@ -204,13 +204,13 @@ Légende :
   - **Constat** : `src/gateway.rs:249-264` ne hache que `s.tools.len()` et `s.tools_disabled.len()` (ainsi que `s.id` et `s.state`). Désactiver l'outil A et activer l'outil B en même temps laisse `tools_disabled.len()` identique, renommer `s.label` ne met pas à jour `dynamic_resources`, et un changement de schéma d'outil au hot-reload d'un serveur MCP est ignoré par le cache `GatewayIndex`.
   - **Correction** : inclure dans le hash `s.label`, les noms + descriptions/tailles de schémas de `s.tools`, et les éléments triés de `s.tools_disabled`.
 
-- [ ] **[GW-C06] [P2 · S] Mettre à jour `docs/gateway.md` et `README.md` (dérive documentaire majeure `v0.7` → `v0.8.9`)**
+- [x] **[GW-C06] [P2 · S] Mettre à jour `docs/gateway.md` et `README.md` (dérive documentaire majeure `v0.7` → `v0.8.9`)**
   - **Constat** : `docs/gateway.md:5-6, 52-57` documente encore l'ancien modèle v0.7 (`/mcp` sans auth en loopback, `?access=`, `X-MCC-Access` donnant tous les outils RCE, refus de `stdio`/SSH dans `call_server_tool`), et `README.md:119, 180, 245` cite encore le serveur retiré `Filesystem` ainsi que la limitation HTTP-only de `call_server_tool` et du testeur live.
   - **Correction** : réécrire `docs/gateway.md` pour refléter RFC 9421 Ed25519 + SEP-2243 + `POST /mcp/s/<id>` + `mcp-control bridge` + `ApprovalPolicy`, et aligner `README.md`.
 
 ### 3.2 Optimisations (`GW-O*`)
 
-- [ ] **[GW-O01] [P1 · M] Réutiliser une connexion HTTP/TLS keep-alive et `Arc<rustls::ClientConfig>` dans `mcp-control bridge`**
+- [x] **[GW-O01] [P1 · M] Réutiliser une connexion HTTP/TLS keep-alive et `Arc<rustls::ClientConfig>` dans `mcp-control bridge`**
   - **Constat** : `src/bridge.rs:526-570` ouvre une nouvelle socket TCP et reconstruit un `rustls::ClientConfig` complet + handshake TLS 1.3 (`src/auth/net.rs:460-472`) **à chaque message JSON-RPC** (`initialize`, `notifications/initialized`, `tools/list`, chaque `tools/call`). Sur un pair distant/WAN, cela triple la latence de chaque appel d'outil.
   - **Optimisation** : construire `Arc<rustls::ClientConfig>` une seule fois au démarrage du `bridge` et maintenir un flux keep-alive (`Connection: keep-alive`) avec reconnexion transparente sur coupure socket.
 

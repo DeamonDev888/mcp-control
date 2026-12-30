@@ -17,6 +17,10 @@
 //!   sans corps, le pont n'écrit rien.
 //! - Un refus d'identité (401) devient une erreur JSON-RPC `-32023` explicite
 //!   qui dit quoi faire (`mcp-control auth pair <url>`), jamais un silence.
+//! - Les requêtes en attente simultanée partent en parallèle, chacune sur sa
+//!   connexion (`connexion.rs`) : les réponses sortent dans l'ordre où elles
+//!   arrivent, reliées à leur requête par l'`id`. `initialize` et les
+//!   notifications sont traités seuls, avant de lire la ligne suivante.
 //! - Aucun secret n'est journalisé : ni clé, ni nonce, ni signature.
 //!
 //! La clé privée du client n'est **jamais** lue depuis `config.json` : elle
@@ -25,12 +29,21 @@
 //! fichier d'épinglage `auth/clients/<keyid>.pin.json` écrit par
 //! `auth pair`.
 
+mod connexion;
+
+use crate::types::lockv;
+use connexion::{Cible, Reserve};
 use litemcp::auth::sign::{RequestToSign, Signer};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+
+/// Requêtes relayées en même temps ; au-delà, la lecture de stdin attend. Reste
+/// sous le plafond du moteur (16 connexions par adresse hors loopback).
+const PARALLELES_MAX: usize = 8;
+const MAX_BRIDGE_LINE: usize = 32 * 1024 * 1024;
 
 pub const USAGE: &str = "mcp-control bridge [--url http(s)://127.0.0.1:<port>[/mcp/s/<id>]]\n\
   parle MCP sur stdin/stdout et relaie vers /mcp (ou /mcp/s/<id> en mode\n\
@@ -157,7 +170,7 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     }
-    let (mut identite, mut tls_fp) = match identite_locale(is_https, &host, port, &target_path) {
+    let (identite, tls_fp) = match identite_locale(is_https, &host, port, &target_path) {
         Ok(v) => v,
         Err(message) => {
             eprintln!("{message}");
@@ -180,101 +193,190 @@ pub fn run(args: &[String]) -> i32 {
         "bridge : stdio → {scheme}://{authority}{target_path} (keyid {})",
         identite.keyid
     );
-    const MAX_BRIDGE_LINE: usize = 32 * 1024 * 1024;
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut sortie = std::io::stdout().lock();
+    let pont = Arc::new(Pont {
+        is_https,
+        host,
+        port,
+        authority,
+        target_path,
+        pair_url,
+        acces: Mutex::new(Arc::new((identite, tls_fp))),
+        reserve: Reserve::default(),
+    });
+    relayer(&pont, &mut std::io::stdin().lock(), std::io::stdout());
+    0
+}
+
+/// Ce que partagent tous les messages d'un pont.
+struct Pont {
+    is_https: bool,
+    host: String,
+    port: u16,
+    authority: String,
+    target_path: String,
+    pair_url: String,
+    /// Identité et empreinte TLS courantes, remplacées ensemble après un 401.
+    acces: Mutex<Arc<(Identite, String)>>,
+    reserve: Reserve,
+}
+
+impl Pont {
+    /// Relaie un message et rend la ligne à écrire, s'il y en a une.
+    fn traiter(&self, v: &Value) -> Option<String> {
+        let acces = Arc::clone(&lockv(&self.acces));
+        let (reponse, got_401) = traiter_message(self, &acces, v);
+        if !got_401 {
+            return reponse;
+        }
+        // GW-C04 : si la clé a été tournée/ré-appairée sur disque, recharger
+        // une fois et retenter la requête avant de remonter 401.
+        match self.recharger_identite(&acces.0.keyid) {
+            Some(neuf) => traiter_message(self, &neuf, v).0,
+            None => reponse,
+        }
+    }
+
+    /// Identité différente de `refusee`, relue sur disque sauf si un autre
+    /// message vient de le faire.
+    fn recharger_identite(&self, refusee: &str) -> Option<Arc<(Identite, String)>> {
+        let mut acces = lockv(&self.acces);
+        if acces.0.keyid == refusee {
+            let (identite, fp) =
+                identite_locale(self.is_https, &self.host, self.port, &self.target_path).ok()?;
+            if identite.keyid == refusee {
+                return None;
+            }
+            eprintln!(
+                "bridge : identité rechargée après 401 ({refusee} → {})",
+                identite.keyid
+            );
+            let fp = if fp.is_empty() { acces.1.clone() } else { fp };
+            *acces = Arc::new((identite, fp));
+        }
+        Some(Arc::clone(&acces))
+    }
+}
+
+/// Sortie JSON-RPC : une ligne entière à la fois, quel que soit le fil.
+struct Sortie<W> {
+    flux: Mutex<W>,
+    /// Le client ne lit plus : inutile de continuer.
+    rompue: AtomicBool,
+}
+
+impl<W: Write> Sortie<W> {
+    fn ligne(&self, texte: &str) {
+        let mut flux = lockv(&self.flux);
+        if writeln!(flux, "{texte}").is_err() {
+            self.rompue.store(true, Ordering::Relaxed);
+        }
+        let _ = flux.flush();
+    }
+}
+
+/// Compteur borné des requêtes en cours.
+#[derive(Default)]
+struct EnCours {
+    nombre: Mutex<usize>,
+    libere: Condvar,
+}
+
+/// Une place occupée ; rendue même si le fil panique.
+struct Place(Arc<EnCours>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *lockv(&self.0.nombre) -= 1;
+        self.0.libere.notify_all();
+    }
+}
+
+impl EnCours {
+    fn attendre_sous(&self, plafond: usize) -> std::sync::MutexGuard<'_, usize> {
+        self.libere
+            .wait_while(lockv(&self.nombre), |n| *n >= plafond)
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn occuper(self: &Arc<Self>) -> Place {
+        *self.attendre_sous(PARALLELES_MAX) += 1;
+        Place(Arc::clone(self))
+    }
+}
+
+/// Boucle du pont : lit `entree` jusqu'à sa fin, puis attend les réponses des
+/// requêtes encore en cours.
+fn relayer<W: Write + Send + 'static>(pont: &Arc<Pont>, entree: &mut impl BufRead, sortie: W) {
+    let sortie = Arc::new(Sortie {
+        flux: Mutex::new(sortie),
+        rompue: AtomicBool::new(false),
+    });
+    let en_cours = Arc::new(EnCours::default());
     let mut buf: Vec<u8> = Vec::new();
-    loop {
+    while !sortie.rompue.load(Ordering::Relaxed) {
         buf.clear();
-        let n = match reader
+        let n = match entree
             .by_ref()
             .take((MAX_BRIDGE_LINE + 1) as u64)
             .read_until(b'\n', &mut buf)
         {
-            Ok(0) => break,
+            Ok(0) | Err(_) => break,
             Ok(n) => n,
-            Err(_) => break,
         };
         if n > MAX_BRIDGE_LINE {
             // GW-C04 : purger le reste de la ligne surdimensionnée sans OOM.
             let mut drain = [0u8; 4096];
             loop {
-                match reader.read(&mut drain) {
+                match entree.read(&mut drain) {
                     Ok(0) | Err(_) => break,
                     Ok(k) if drain[..k].contains(&b'\n') => break,
                     Ok(_) => {}
                 }
             }
-            let err = erreur_json(
+            sortie.ligne(&erreur_json(
                 &Value::Null,
                 -32700,
                 "message JSON-RPC trop volumineux (> 32 Mio)",
                 None,
-            );
-            if writeln!(sortie, "{err}").is_err() {
-                return 0;
-            }
-            let _ = sortie.flush();
+            ));
             continue;
         }
         let ligne = String::from_utf8_lossy(&buf);
         if ligne.trim().is_empty() {
             continue;
         }
-        let (reponse, got_401) = traiter_ligne_avec_statut(
-            &ligne,
-            &identite,
-            is_https,
-            tls_fp.as_str(),
-            &host,
-            port,
-            &authority,
-            &target_path,
-            &pair_url,
-        );
-        let reponse = if got_401 {
-            // GW-C04 : si la clé a été tournée/ré-appairée sur disque, recharger
-            // une fois et retenter la requête avant de remonter 401.
-            if let Ok((new_id, new_fp)) = identite_locale(is_https, &host, port, &target_path) {
-                if new_id.keyid != identite.keyid {
-                    eprintln!(
-                        "bridge : identité rechargée après 401 ({} → {})",
-                        identite.keyid, new_id.keyid
-                    );
-                    identite = new_id;
-                    if !new_fp.is_empty() {
-                        tls_fp = new_fp;
-                    }
-                    traiter_ligne_avec_statut(
-                        &ligne,
-                        &identite,
-                        is_https,
-                        tls_fp.as_str(),
-                        &host,
-                        port,
-                        &authority,
-                        &target_path,
-                        &pair_url,
-                    )
-                    .0
-                } else {
-                    reponse
-                }
-            } else {
-                reponse
-            }
-        } else {
-            reponse
+        let Ok(v) = serde_json::from_str::<Value>(&ligne) else {
+            eprintln!("bridge : ligne d'entrée illisible (JSON attendu) — erreur -32700 rendue");
+            sortie.ligne(&erreur_json(&Value::Null, -32700, "parse error", None));
+            continue;
         };
-        if let Some(texte) = reponse {
-            if writeln!(sortie, "{texte}").is_err() {
-                return 0;
+        let v = Arc::new(v);
+        let traiter = {
+            let (pont, sortie, v) = (Arc::clone(pont), Arc::clone(&sortie), Arc::clone(&v));
+            move || {
+                if let Some(texte) = pont.traiter(&v) {
+                    sortie.ligne(&texte);
+                }
             }
-            let _ = sortie.flush();
+        };
+        // L'ordre compte pour `initialize` et les notifications.
+        if v.get("id").is_none() || v["method"] == "initialize" {
+            traiter();
+            continue;
+        }
+        let place = en_cours.occuper();
+        let sur_un_fil = traiter.clone();
+        let lance = std::thread::Builder::new().spawn(move || {
+            let _place = place;
+            sur_un_fil();
+        });
+        if lance.is_err() {
+            traiter();
         }
     }
-    0
+    if !sortie.rompue.load(Ordering::Relaxed) {
+        drop(en_cours.attendre_sous(1));
+    }
 }
 
 fn option_url(args: &[String]) -> Result<Option<String>, String> {
@@ -473,7 +575,7 @@ pub(crate) fn construire_requete(
         return Err("invalid request: méthode MCP non signable");
     }
     let mut requete =
-        format!("POST {target_path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+        format!("POST {target_path} HTTP/1.1\r\nHost: {authority}\r\nConnection: keep-alive\r\n");
     for (n, valeur) in entetes
         .iter()
         .map(|(n, v)| (n.as_str(), v.as_str()))
@@ -486,54 +588,11 @@ pub(crate) fn construire_requete(
     Ok(requete)
 }
 
-#[allow(clippy::too_many_arguments, dead_code)]
-fn traiter_ligne(
-    ligne: &str,
-    identite: &Identite,
-    is_https: bool,
-    tls_fp: &str,
-    host: &str,
-    port: u16,
-    authority: &str,
-    target_path: &str,
-    url: &str,
-) -> Option<String> {
-    traiter_ligne_avec_statut(
-        ligne,
-        identite,
-        is_https,
-        tls_fp,
-        host,
-        port,
-        authority,
-        target_path,
-        url,
-    )
-    .0
-}
-
-#[allow(clippy::too_many_arguments)]
-fn traiter_ligne_avec_statut(
-    ligne: &str,
-    identite: &Identite,
-    is_https: bool,
-    tls_fp: &str,
-    host: &str,
-    port: u16,
-    authority: &str,
-    target_path: &str,
-    url: &str,
+fn traiter_message(
+    pont: &Pont,
+    (identite, tls_fp): &(Identite, String),
+    v: &Value,
 ) -> (Option<String>, bool) {
-    let v: Value = match serde_json::from_str(ligne) {
-        Ok(v) => v,
-        Err(_) => {
-            eprintln!("bridge : ligne d'entrée illisible (JSON attendu) — erreur -32700 rendue");
-            return (
-                Some(erreur_json(&Value::Null, -32700, "parse error", None)),
-                false,
-            );
-        }
-    };
     let est_notification = v.get("id").is_none();
     let id = v.get("id").cloned().unwrap_or(Value::Null);
     let Some(methode) = v.get("method").and_then(|m| m.as_str()) else {
@@ -543,7 +602,8 @@ fn traiter_ligne_avec_statut(
             false,
         );
     };
-    let requete = match construire_requete(identite, authority, target_path, &v, methode) {
+    let requete = match construire_requete(identite, &pont.authority, &pont.target_path, v, methode)
+    {
         Ok(r) => r,
         Err(msg) => {
             eprintln!("bridge : requête non signable ({msg})");
@@ -554,24 +614,23 @@ fn traiter_ligne_avec_statut(
         }
     };
 
-    let (statut, entete_reponse, corps_reponse) =
-        match envoyer(is_https, tls_fp, host, port, requete.as_bytes()) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("bridge : {e}");
-                return (
-                    (!est_notification).then(|| {
-                        erreur_json(
-                            &id,
-                            -32603,
-                            &format!("moteur injoignable ({e}) — MCP Control est-il lancé ?"),
-                            None,
-                        )
-                    }),
-                    false,
-                );
-            }
-        };
+    let (statut, entete_reponse, corps_reponse) = match envoyer(pont, tls_fp, requete.as_bytes()) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bridge : {e}");
+            return (
+                (!est_notification).then(|| {
+                    erreur_json(
+                        &id,
+                        -32603,
+                        &format!("moteur injoignable ({e}) — MCP Control est-il lancé ?"),
+                        None,
+                    )
+                }),
+                false,
+            );
+        }
+    };
     match statut {
         // Notification (pas d'id) : 202 sans corps, rien à rendre.
         202 if corps_reponse.trim().is_empty() => (None, false),
@@ -584,7 +643,8 @@ fn traiter_ligne_avec_statut(
                         &id,
                         -32023,
                         &format!(
-                            "non autorisé — ré-appaire ce poste : mcp-control auth pair {url}"
+                            "non autorisé — ré-appaire ce poste : mcp-control auth pair {}",
+                            pont.pair_url
                         ),
                         Some("unauthenticated"),
                     )
@@ -636,55 +696,28 @@ fn traiter_ligne_avec_statut(
     }
 }
 
-/// Requête HTTP/1.1 minimale (en clair en loopback ou TLS 1.3 + `PinnedServer`
-/// si `is_https`), une connexion par message (`Connection: close`).
-fn envoyer(
-    is_https: bool,
-    tls_fp: &str,
-    host: &str,
-    port: u16,
-    requete: &[u8],
-) -> Result<(u16, String, String), String> {
-    let data = if is_https {
-        let timeout = Duration::from_secs(60);
-        let max = 64 * 1024 * 1024;
-        let (raw, _) = if tls_fp.trim().is_empty() {
-            crate::auth::tofu::https_exchange_unpinned(host, port, requete, timeout, max)?
-        } else {
-            let pin = Some(tls_fp.trim());
-            crate::auth::net::https_exchange_raw(host, port, requete, timeout, pin, max)?
-        };
-        raw
+/// Un échange HTTP/1.1 (en clair en loopback, sinon TLS 1.3 + `PinnedServer`),
+/// sur une connexion gardée ouverte quand le moteur l'accepte.
+fn envoyer(pont: &Pont, tls_fp: &str, requete: &[u8]) -> Result<(u16, String, String), String> {
+    let tls_fp = tls_fp.trim();
+    let data = if pont.is_https && tls_fp.is_empty() {
+        crate::auth::tofu::https_exchange_unpinned(
+            &pont.host,
+            pont.port,
+            requete,
+            std::time::Duration::from_secs(60),
+            64 * 1024 * 1024,
+        )?
+        .0
     } else {
-        let clean_host = host.trim().trim_start_matches('[').trim_end_matches(']');
-        let addr = (clean_host, port)
-            .to_socket_addrs()
-            .map_err(|e| format!("résolution {host}:{port} impossible : {e}"))?
-            .next()
-            .ok_or_else(|| format!("aucune adresse pour {host}:{port}"))?;
-        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
-            .map_err(|e| format!("connexion {host}:{port} impossible : {e}"))?;
-        let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
-        s.write_all(requete)
-            .map_err(|e| format!("envoi impossible : {e}"))?;
-        let mut data = Vec::new();
-        let mut tmp = [0u8; 16384];
-        loop {
-            match s.read(&mut tmp) {
-                Ok(0) => break,
-                Ok(n) => data.extend_from_slice(&tmp[..n]),
-                Err(e) => return Err(format!("lecture impossible : {e}")),
-            }
-            if data.len() > 64 * 1024 * 1024 {
-                break;
-            }
-        }
-        data
+        let cible = Cible {
+            is_https: pont.is_https,
+            tls_fp,
+            host: &pont.host,
+            port: pont.port,
+        };
+        pont.reserve.echanger(&cible, requete)?
     };
-    if data.is_empty() {
-        return Err(format!("{host}:{port} a fermé sans répondre"));
-    }
     let texte = String::from_utf8_lossy(&data).to_string();
     let (entete, corps) = texte.split_once("\r\n\r\n").unwrap_or((&texte, ""));
     let statut = entete
@@ -712,6 +745,9 @@ fn erreur_json(id: &Value, code: i64, message: &str, raison: Option<&str>) -> St
     }
     json!({ "jsonrpc": "2.0", "id": id, "error": err }).to_string()
 }
+
+#[cfg(test)]
+mod connexion_tests;
 
 #[cfg(test)]
 mod tests {

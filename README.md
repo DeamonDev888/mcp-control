@@ -206,13 +206,13 @@ Avec une URL locale explicite (port personnalisé ou pont hybride vers un serveu
 
 ### 3. Droits et confirmation humaine
 
-Tu peux alors demander à ton assistant « montre-moi mes serveurs MCP », « relance tel serveur », « installe le serveur Context7 de la boutique » ou « appelle l'outil X du serveur Y ». Les 30 outils sont répartis en trois droits explicites (plus la ressource en lecture seule `mcp-control://swarm`) :
+Tu peux alors demander à ton assistant « montre-moi mes serveurs MCP », « relance tel serveur », « installe le serveur Context7 de la boutique » ou « appelle l'outil X du serveur Y ». Les 30 outils sont répartis en trois droits explicites (plus des ressources en lecture seule `mcp-control://…`) :
 
 | Droit | Outils | Ce que l'assistant peut faire |
 |---|---|---|
 | **`lecture`** | 10 | Lister les serveurs et leur état, lire le détail, les outils, le journal, l'historique des crashs, les pairs, le catalogue de la boutique et les réglages (sans secrets) |
-| **`pilotage`** | 10 | Rafraîchir, scanner les ports ou le réseau, découvrir les pairs, réordonner, couper un outil, arrêter ou retirer un serveur |
-| **`execution`** | 10 | Ajouter ou démarrer un serveur, modifier une commande de lancement, régler l'autoboot, importer une config, installer depuis la boutique, `ssh_*`, relayer un appel (`call_server_tool`) |
+| **`pilotage`** | 10 | Rafraîchir, scanner les ports ou le réseau, découvrir les pairs, réordonner, changer l'hôte d'un serveur, couper un outil, arrêter ou retirer un serveur, oublier une machine SSH |
+| **`execution`** | 10 | Ajouter ou démarrer un serveur, modifier une commande de lancement, régler l'autoboot, importer une config, installer depuis la boutique, enregistrer ou explorer une machine SSH, relayer un appel (`call_server_tool`) |
 
 - **Confirmation humaine** : tout appel d'outil `execution` (ainsi que `tools/call`, `resources/read` et `prompts/get` sur le pont hybride `/mcp/s/<id>`) est bloqué tant que tu ne l'as pas approuvé dans **Accès → Confirmations** (*Une fois*, *Permis 10 min* ou *Refuser*), avec affichage du programme et des arguments exacts (liés par SHA-256).
 - **Séparation `admin`** : les réglages sensibles (appairage, révocation de clés, exposition au réseau, webhook, réinitialisations, `server_pair`, actions `swarm_*`) ne sont **jamais** exposés sur `/mcp` : ils restent réservés à la fenêtre locale.
@@ -273,7 +273,7 @@ Spécification complète : [docs/auth.md](docs/auth.md).
 
 - Un serveur WebSocket est seulement détecté : il ne passe jamais UP et ne peut pas être relayé.
 - Le webhook de notification n'accepte que des URL `http://`.
-- Le relais `call_server_tool` couvre les serveurs HTTP détectés UP et les serveurs stdio locaux (via le pont hybride), mais pas les serveurs joints uniquement par SSH.
+- Le relais `call_server_tool` couvre les serveurs UP : HTTP, stdio locaux, et HTTP joints par SSH sur une machine enregistrée. Un serveur stdio distant n'est pas relayé.
 - Les réponses du serveur MCP Control sur `/mcp` ne sont pas signées individuellement : leur intégrité repose sur le transport (loopback ou TLS 1.3 épinglé hors loopback).
 - `config.json` vit à côté de l'exécutable (ou dans le dossier de données applicatives de l'utilisateur en release) ; la variable d'environnement `MCC_CONFIG` permet de le placer ailleurs.
 
