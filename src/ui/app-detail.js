@@ -913,6 +913,7 @@ function goHome() {
 
 function select(id, opts) {
   if (!id) { goHome(); return; }
+  replierExplorateurEtroit();
   const s = byId(id);
   if (!(opts && opts.fromHistory) && s && isSwarmServer(s) && typeof swarmPushNav === 'function') {
     swarmPushNav();

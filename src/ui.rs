@@ -3122,6 +3122,41 @@ mod tests {
         );
     }
 
+    /// Un texte indicatif disparaît à la saisie : il ne tient pas lieu de nom. Tout champ
+    /// de l'onglet Swarm porte donc un `aria-label` ou un `<label for>`.
+    #[test]
+    fn champs_swarm_ont_un_nom_accessible() {
+        let mut vus = 0;
+        for balise in ["<input ", "<textarea "] {
+            for morceau in SWARM_JS.split(balise).skip(1) {
+                let champ = morceau.split('\n').next().unwrap_or("");
+                let Some(id) = champ
+                    .strip_prefix("id=\"")
+                    .and_then(|r| r.split('"').next())
+                else {
+                    continue;
+                };
+                if !champ.contains("placeholder=") {
+                    continue;
+                }
+                vus += 1;
+                assert!(
+                    champ.contains("aria-label=") || SWARM_JS.contains(&format!("for=\"{id}\"")),
+                    "champ sans nom accessible : #{id}"
+                );
+            }
+        }
+        assert!(vus > 30, "analyse des champs cassée ({vus} vus)");
+    }
+
+    /// Sur téléphone, l'explorateur ouvert couvre l'écran : choisir un élément le replie.
+    #[test]
+    fn explorateur_se_replie_sur_ecran_etroit() {
+        assert!(APP_CSS.contains("#explorer:not(.collapsed)~*{display:none}"));
+        assert!(fn_body(APP_JS, "select").contains("replierExplorateurEtroit()"));
+        assert!(fn_body(SWARM_JS, "openSwarmView").contains("replierExplorateurEtroit()"));
+    }
+
     #[test]
     fn onglet_swarm_propose_installation_si_absent() {
         let table = act_table();

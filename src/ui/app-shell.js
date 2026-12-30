@@ -8,6 +8,15 @@ function toggleExplorer() {
   if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
   try { localStorage.setItem('mcc.explorer.collapsed', collapsed ? '1' : '0'); } catch (e) {}
 }
+// Téléphone : l'explorateur couvre tout l'écran, on le replie pour montrer ce qui vient
+// d'être choisi. La préférence enregistrée n'est pas touchée.
+function replierExplorateurEtroit() {
+  if (window.innerWidth > 600) return;
+  const expl = document.getElementById('explorer');
+  const btn = document.getElementById('tbExplToggle');
+  if (expl) expl.classList.add('collapsed');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
 (function () {
   const grip = document.getElementById('grip'), expl = document.getElementById('explorer');
   if (!grip || !expl) return;

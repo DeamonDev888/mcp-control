@@ -266,6 +266,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function openSwarmView(subTab, focusTarget, instId) {
+  if (subTab || instId) replierExplorateurEtroit();
   closeDiscoverMenu();
   ctxClose(false);
   selectedId = null;
@@ -1554,8 +1555,8 @@ function renderResBridgeDrawer(serverId, port) {
       </div>
     </div>
     <div class="sw-toolbar">
-      <input id="swBrMsg_${esc(serverId)}" placeholder="Message HTTP POST /send&hellip;">
-      <input id="swBrTok_${esc(serverId)}" type="password" placeholder="Token SWARM (opt.)">
+      <input id="swBrMsg_${esc(serverId)}" aria-label="Message HTTP POST /send" placeholder="Message HTTP POST /send&hellip;">
+      <input id="swBrTok_${esc(serverId)}" aria-label="Token SWARM" type="password" placeholder="Token SWARM (opt.)">
       <label class="sw-check"><input type="checkbox" id="swBrAsync_${esc(serverId)}" checked> async (202)</label>
       <button type="button" class="primary" data-act="swarm-bridge-send" data-id="${esc(serverId)}" data-port="${esc(String(port))}">Envoyer /send</button>
       ${b.lastTurnId ? `<button type="button" data-act="swarm-bridge-turn" data-id="${esc(serverId)}" data-port="${esc(String(port))}" data-turn="${esc(b.lastTurnId)}">Lire /turn/${esc(b.lastTurnId)}</button>` : ''}
@@ -1605,7 +1606,7 @@ function renderResMemoryDrawer(serverId) {
       <button type="button" data-act="swarm-res-mem-toggle" data-id="${esc(serverId)}">Fermer</button>
     </div>
     <div class="sw-toolbar">
-      <input id="swMemQuery_${esc(serverId)}" placeholder="Mots-cl&eacute;s&hellip;" value="${esc(mem.query || '')}">
+      <input id="swMemQuery_${esc(serverId)}" aria-label="Mots-cl&eacute;s" placeholder="Mots-cl&eacute;s&hellip;" value="${esc(mem.query || '')}">
       <select id="swMemScope_${esc(serverId)}" aria-label="Port&eacute;e m&eacute;moire">
         <option value="self"${mem.scope === 'swarm' ? '' : ' selected'}>Agent (self)</option>
         <option value="swarm"${mem.scope === 'swarm' ? ' selected' : ''}>Essaim (swarm)</option>
@@ -1614,8 +1615,8 @@ function renderResMemoryDrawer(serverId) {
     </div>
     ${hitsHtml}
     <div class="sw-toolbar">
-      <input id="swMemText_${esc(serverId)}" placeholder="M&eacute;moriser un fait (aucun secret)&hellip;">
-      <input id="swMemTags_${esc(serverId)}" placeholder="tags (opt. a,b)">
+      <input id="swMemText_${esc(serverId)}" aria-label="M&eacute;moriser un fait" placeholder="M&eacute;moriser un fait (aucun secret)&hellip;">
+      <input id="swMemTags_${esc(serverId)}" aria-label="&Eacute;tiquettes" placeholder="tags (opt. a,b)">
       <button type="button" class="primary" data-act="swarm-res-mem-store" data-id="${esc(serverId)}">M&eacute;moriser</button>
     </div>
   </div>`;
@@ -3523,7 +3524,7 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
           <option value=""${!curMode ? ' selected' : ''}>Mode : d&eacute;faut</option>
           ${SWARM_AGY_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${curMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
         </select>
-        <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(curAccount)}">
+        <input id="swQuickAgyAccount" aria-label="Compte AGY_ACCOUNT" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(curAccount)}">
         <button type="button" data-act="swarm-cfg-set-agy-profile">Appliquer profil agy</button>
       </div>`
     : '';
@@ -3538,8 +3539,8 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
           <option value=""${!curOcVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
           ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${curOcVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
         </select>
-        <input id="swQuickOcAgent" placeholder="Agent OpenCode (build/plan)" value="${esc(curOcAgent)}">
-        <input id="swQuickOcFallback" placeholder="Fallback models (virgules)" value="${esc(curOcFallback)}">
+        <input id="swQuickOcAgent" aria-label="Agent OpenCode" placeholder="Agent OpenCode (build/plan)" value="${esc(curOcAgent)}">
+        <input id="swQuickOcFallback" aria-label="Fallback models" placeholder="Fallback models (virgules)" value="${esc(curOcFallback)}">
         <button type="button" data-act="swarm-cfg-set-opencode-profile">Appliquer profil OpenCode</button>
       </div>`
     : '';
@@ -3556,9 +3557,9 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     : '';
   const schedRow = activeRunner !== 'hermes'
     ? `<div class="sw-quick-sched">
-        <input id="swQuickSchedEvery" placeholder="Cycle (5m, 1h)" value="${esc((sched && sched.every) || '')}">
-        <input id="swQuickSchedWin" placeholder="Fen&ecirc;tre 09:00-18:00" value="${esc((sched && sched.window) || '')}">
-        <input id="swQuickSchedPrompt" placeholder="Prompt planifi&eacute; (from: schedule)&hellip;" value="${esc((sched && sched.prompt) || '')}">
+        <input id="swQuickSchedEvery" aria-label="Cycle" placeholder="Cycle (5m, 1h)" value="${esc((sched && sched.every) || '')}">
+        <input id="swQuickSchedWin" aria-label="Fen&ecirc;tre 09:00-18:00" placeholder="Fen&ecirc;tre 09:00-18:00" value="${esc((sched && sched.window) || '')}">
+        <input id="swQuickSchedPrompt" aria-label="Prompt planifi&eacute;" placeholder="Prompt planifi&eacute; (from: schedule)&hellip;" value="${esc((sched && sched.prompt) || '')}">
         <button type="button" data-act="swarm-cfg-set-sched">Planifier</button>
         ${sched ? '<button type="button" class="danger" data-act="swarm-cfg-clr-sched">Retirer</button>' : '<span></span>'}
       </div>`
@@ -3567,15 +3568,15 @@ function renderSwarmQuickCfg(filesMap, activeRunner, isReadOnly, fallbackModel) 
     ${quickModelDatalist}
     <div class="sw-logs-head"><span>Param&egrave;tres rapides (${esc(activeRunner)})</span></div>
     <div class="sw-quick-row">
-      <input id="swQuickModel" list="swQuickModelPresets" placeholder="Mod&egrave;le IA (ex. ${esc(quickModels.slice(0, 2).join(', '))})" value="${esc(curModel)}">
+      <input id="swQuickModel" aria-label="Mod&egrave;le IA" list="swQuickModelPresets" placeholder="Mod&egrave;le IA (ex. ${esc(quickModels.slice(0, 2).join(', '))})" value="${esc(curModel)}">
       <button type="button" data-act="swarm-cfg-set-model">Appliquer mod&egrave;le</button>
     </div>
     ${agyQuickRow}
     ${ocQuickRow}
     ${acQuickRow}
     <div class="sw-quick-env">
-      <input id="swQuickEnvK" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
-      <input id="swQuickEnvV" type="password" placeholder="Valeur secr&egrave;te (jamais lue en clair)">
+      <input id="swQuickEnvK" aria-label="Cl&eacute; ENV" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
+      <input id="swQuickEnvV" aria-label="Valeur secr&egrave;te" type="password" placeholder="Valeur secr&egrave;te (jamais lue en clair)">
       <button type="button" data-act="swarm-cfg-set-env">Poser ENV</button>
     </div>
     ${schedRow}
@@ -3906,12 +3907,12 @@ function renderSwarmAgentWorkspace(opts) {
             <option value=""${!model.ocVariant ? ' selected' : ''}>Variante : d&eacute;faut</option>
             ${['minimal', 'low', 'medium', 'high', 'max', 'xhigh'].map(lv => `<option value="${lv}"${model.ocVariant === lv ? ' selected' : ''}>variant : ${lv}</option>`).join('')}
           </select>
-          <input id="swQuickOcAgent" placeholder="Agent OpenCode (--agent, ex. build)" value="${esc(model.ocAgent)}">
-          <input id="swQuickOcAttach" placeholder="Serveur --attach (opt.)" value="${esc(model.ocAttach)}">
+          <input id="swQuickOcAgent" aria-label="Agent OpenCode" placeholder="Agent OpenCode (--agent, ex. build)" value="${esc(model.ocAgent)}">
+          <input id="swQuickOcAttach" aria-label="Serveur --attach" placeholder="Serveur --attach (opt.)" value="${esc(model.ocAttach)}">
           <button type="button" data-act="swarm-cfg-set-opencode-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil OpenCode</button>
         </div>
         <div class="sw-quick-agy-adv">
-          <input id="swQuickOcFallback" placeholder="Mod&egrave;les fallback anti-429 (ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free)" value="${esc(model.ocFallbackModels)}">
+          <input id="swQuickOcFallback" aria-label="Mod&egrave;les fallback anti-429" placeholder="Mod&egrave;les fallback anti-429 (ex. opencode/kimi-k2.5-free, opencode/x-preview-f-free)" value="${esc(model.ocFallbackModels)}">
         </div>
         <div class="sw-agy-flags">
           <label class="sw-check"><input type="checkbox" id="swQuickOcAutoApprove"${model.ocAutoApprove !== false ? ' checked' : ''}><span>Auto-approuver les outils en mode headless (<code>permission: allow</code>)</span></label>
@@ -3929,14 +3930,14 @@ function renderSwarmAgentWorkspace(opts) {
             <option value=""${!model.agyMode ? ' selected' : ''}>Mode : d&eacute;faut</option>
             ${SWARM_AGY_MODES.map(([id, lbl]) => `<option value="${esc(id)}"${model.agyMode === id ? ' selected' : ''}>mode : ${esc(lbl)}</option>`).join('')}
           </select>
-          <input id="swQuickAgyAccount" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(model.agyAccount)}">
+          <input id="swQuickAgyAccount" aria-label="Compte AGY_ACCOUNT" placeholder="Compte AGY_ACCOUNT (opt.)" value="${esc(model.agyAccount)}">
           <button type="button" data-act="swarm-cfg-set-agy-profile" ${isGlobalRo ? 'disabled' : ''}>Appliquer profil agy</button>
         </div>
         <div class="sw-quick-agy-adv">
-          <input id="swQuickAgyProject" placeholder="Projet (--project)" value="${esc(model.agyProject)}">
-          <input id="swQuickAgyAgent" placeholder="Agent natif (--agent)" value="${esc(model.agyAgent)}">
-          <input id="swQuickAgyPrintTimeout" placeholder="Timeout tour (--print-timeout)" value="${esc(model.agyPrintTimeout)}">
-          <input id="swQuickAgyAddDirs" placeholder="Dossiers (--add-dir, virgules)" value="${esc(model.agyAddDirs)}">
+          <input id="swQuickAgyProject" aria-label="Projet" placeholder="Projet (--project)" value="${esc(model.agyProject)}">
+          <input id="swQuickAgyAgent" aria-label="Agent natif" placeholder="Agent natif (--agent)" value="${esc(model.agyAgent)}">
+          <input id="swQuickAgyPrintTimeout" aria-label="Timeout tour" placeholder="Timeout tour (--print-timeout)" value="${esc(model.agyPrintTimeout)}">
+          <input id="swQuickAgyAddDirs" aria-label="Dossiers" placeholder="Dossiers (--add-dir, virgules)" value="${esc(model.agyAddDirs)}">
         </div>
         <div class="sw-agy-flags">
           <label class="sw-agy-chk" for="swQuickAgySkipPerms"><input type="checkbox" id="swQuickAgySkipPerms"${model.agySkipPermissions ? ' checked' : ''}><span>Auto-approuver (<code>--dangerously-skip-permissions</code>)</span></label>
@@ -4046,9 +4047,9 @@ function renderSwarmAgentWorkspace(opts) {
 
   const schedRow = activeRunner !== 'hermes'
     ? `<div class="sw-quick-sched">
-        <input id="swQuickSchedEvery" placeholder="Cycle (5m, 1h)" value="${esc((model.schedule && model.schedule.every) || '')}">
-        <input id="swQuickSchedWin" placeholder="Fen&ecirc;tre 09:00-18:00" value="${esc((model.schedule && model.schedule.window) || '')}">
-        <input id="swQuickSchedPrompt" placeholder="Prompt planifi&eacute; (from: schedule)&hellip;" value="${esc((model.schedule && model.schedule.prompt) || '')}">
+        <input id="swQuickSchedEvery" aria-label="Cycle" placeholder="Cycle (5m, 1h)" value="${esc((model.schedule && model.schedule.every) || '')}">
+        <input id="swQuickSchedWin" aria-label="Fen&ecirc;tre 09:00-18:00" placeholder="Fen&ecirc;tre 09:00-18:00" value="${esc((model.schedule && model.schedule.window) || '')}">
+        <input id="swQuickSchedPrompt" aria-label="Prompt planifi&eacute;" placeholder="Prompt planifi&eacute; (from: schedule)&hellip;" value="${esc((model.schedule && model.schedule.prompt) || '')}">
         <button type="button" data-act="swarm-cfg-set-sched" ${isGlobalRo ? 'disabled' : ''}>Planifier</button>
         ${model.schedule ? `<button type="button" class="danger" data-act="swarm-cfg-clr-sched" ${isGlobalRo ? 'disabled' : ''}>Retirer</button>` : '<span></span>'}
       </div>`
@@ -4076,7 +4077,7 @@ function renderSwarmAgentWorkspace(opts) {
       <div class="sw-panel-body">
         <datalist id="swQuickModelPresets">${quickModels.map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist>
         <div class="sw-quick-row">
-          <input id="swQuickModel" list="swQuickModelPresets" placeholder="Mod&egrave;le IA (ex. ${esc(quickModels.slice(0, 2).join(', '))})" value="${esc(model.model)}">
+          <input id="swQuickModel" aria-label="Mod&egrave;le IA" list="swQuickModelPresets" placeholder="Mod&egrave;le IA (ex. ${esc(quickModels.slice(0, 2).join(', '))})" value="${esc(model.model)}">
           <button type="button" class="primary" data-act="swarm-cfg-set-model" ${isGlobalRo ? 'disabled' : ''}>Appliquer mod&egrave;le</button>
         </div>
         <div class="sw-preset-row">${modelPresetsHtml}</div>
@@ -4122,8 +4123,8 @@ function renderSwarmAgentWorkspace(opts) {
       ${['ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'DISCORD_BOT_TOKEN'].map(k => `<button type="button" class="sw-preset-chip" data-act="swarm-preset-env" data-key="${esc(k)}">${esc(k)}</button>`).join('')}
     </div>
     <div class="sw-quick-env">
-      <input id="swQuickEnvK" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
-      <input id="swQuickEnvV" type="password" placeholder="Valeur secr&egrave;te (jamais lue en clair)">
+      <input id="swQuickEnvK" aria-label="Cl&eacute; ENV" placeholder="Cl&eacute; ENV (ex. DISCORD_BOT_TOKEN)">
+      <input id="swQuickEnvV" aria-label="Valeur secr&egrave;te" type="password" placeholder="Valeur secr&egrave;te (jamais lue en clair)">
       <button type="button" data-act="swarm-cfg-set-env" ${isGlobalRo ? 'disabled' : ''}>Poser ENV</button>
     </div>
     ${schedRow}
@@ -4145,7 +4146,7 @@ function renderSwarmAgentWorkspace(opts) {
     </div>
     <div class="sw-panel-body">
       <div class="sw-field">
-        <textarea id="swPromptEditor" class="sw-editor-lg" placeholder="D&eacute;finissez le persona, les r&egrave;gles, les outils autoris&eacute;s et le format de sortie de l'agent&hellip;" ${isGlobalRo ? 'disabled' : ''}>${esc(model.promptText)}</textarea>
+        <textarea id="swPromptEditor" aria-label="Consigne de l'agent (prompt.md)" class="sw-editor-lg" placeholder="D&eacute;finissez le persona, les r&egrave;gles, les outils autoris&eacute;s et le format de sortie de l'agent&hellip;" ${isGlobalRo ? 'disabled' : ''}>${esc(model.promptText)}</textarea>
       </div>
       <div class="sw-toolbar">
         <button type="button" class="primary" data-act="swarm-save-prompt" ${isGlobalRo ? 'disabled' : ''}>${ic('check')} Enregistrer le prompt</button>
@@ -4192,7 +4193,7 @@ function renderSwarmAgentWorkspace(opts) {
       ${hermesSkillInfo}
       ${skillAddBox}
       <div class="sw-field">
-        <textarea id="swSkillEditor" class="sw-editor-lg" placeholder="Contenu Markdown (et frontmatter YAML optionnel) de skill.md&hellip;" ${isGlobalRo ? 'disabled' : ''}>${esc(model.skillText)}</textarea>
+        <textarea id="swSkillEditor" aria-label="Contenu Markdown de skill.md" class="sw-editor-lg" placeholder="Contenu Markdown (et frontmatter YAML optionnel) de skill.md&hellip;" ${isGlobalRo ? 'disabled' : ''}>${esc(model.skillText)}</textarea>
       </div>
       <div class="sw-toolbar">
         <button type="button" class="primary" data-act="swarm-save-skill" ${isGlobalRo ? 'disabled' : ''}>${ic('check')} Enregistrer skill.md</button>
@@ -4475,9 +4476,9 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
         <textarea id="swAskPrompt" placeholder="Votre message pour l'agent&hellip;" ${targetOpts.length ? '' : 'disabled'}></textarea>
       </div>
       <div class="sw-toolbar">
-        ${isArchMode ? `${swarmRunnerDatalist()}${swarmRunnerInput('id="swAskRunner" aria-label="Runner arch&eacute;type"', 'claude')}<select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
-        <input id="swAskModel" placeholder="mod&egrave;le (opt.)" ${targetOpts.length ? '' : 'disabled'}>
-        ${(isInstMode || isArchMode) ? `<input id="swAskPath" placeholder="Dossier de travail (optionnel)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Faire relire le r&eacute;sultat</label>` : ''}
+        ${isArchMode ? `${swarmRunnerDatalist()}${swarmRunnerInput('id="swAskRunner" aria-label="Runner arch&eacute;type"', 'claude')}<select id="swAskArch" aria-label="Arch&eacute;type">${archOpts}</select>` : `<input id="swAskFrom" aria-label="Exp&eacute;diteur" placeholder="from (ex. mcp-control)" value="mcp-control" ${targetOpts.length ? '' : 'disabled'}>`}
+        <input id="swAskModel" aria-label="Mod&egrave;le" placeholder="mod&egrave;le (opt.)" ${targetOpts.length ? '' : 'disabled'}>
+        ${(isInstMode || isArchMode) ? `<input id="swAskPath" aria-label="Dossier de travail" placeholder="Dossier de travail (optionnel)" ${targetOpts.length ? '' : 'disabled'}><label class="sw-check"><input type="checkbox" id="swAskVerify"> Faire relire le r&eacute;sultat</label>` : ''}
         <button type="button" class="primary" data-act="swarm-send-ask" data-target="${esc(swarmConsoleTarget)}" ${targetOpts.length ? '' : 'disabled'}>${ic('play')} Envoyer</button>
         <button type="button" data-act="swarm-clear-feed" data-target="${esc(swarmConsoleTarget)}">Effacer vue</button>
       </div>
@@ -4534,9 +4535,9 @@ function renderSwarmRunsTab(insts, agents, jobs) {
   const parRows = swarmParallelDraft.map((row, idx) => `<div class="sw-par-row">
     <span class="sw-par-idx">#${idx + 1}</span>
     ${swarmRunnerInput(`class="sw-par-runner" data-idx="${idx}" aria-label="Runner t&acirc;che ${idx + 1}"`, row.runner)}
-    <input class="sw-par-agent" data-idx="${idx}" list="swKnownAgentsList" placeholder="agent (opt.)" value="${esc(row.agentName || '')}">
-    <input class="sw-par-model" data-idx="${idx}" placeholder="mod&egrave;le (opt.)" value="${esc(row.model || '')}">
-    <input class="sw-par-prompt" data-idx="${idx}" placeholder="Prompt pour la t&acirc;che #${idx + 1}&hellip;" value="${esc(row.prompt || '')}">
+    <input class="sw-par-agent" aria-label="Agent t&acirc;che ${idx + 1}" data-idx="${idx}" list="swKnownAgentsList" placeholder="agent (opt.)" value="${esc(row.agentName || '')}">
+    <input class="sw-par-model" aria-label="Mod&egrave;le t&acirc;che ${idx + 1}" data-idx="${idx}" placeholder="mod&egrave;le (opt.)" value="${esc(row.model || '')}">
+    <input class="sw-par-prompt" aria-label="Prompt t&acirc;che ${idx + 1}" data-idx="${idx}" placeholder="Prompt pour la t&acirc;che #${idx + 1}&hellip;" value="${esc(row.prompt || '')}">
     <button type="button" class="danger" data-act="swarm-par-del" data-idx="${idx}" aria-label="Retirer la t&acirc;che ${idx + 1}" ${swarmParallelDraft.length <= 1 ? 'disabled' : ''}>&times;</button>
   </div>`).join('');
 
@@ -4589,12 +4590,12 @@ function renderSwarmRunsTab(insts, agents, jobs) {
       </div>
       <div class="sw-bg-row">
         ${swarmRunnerInput('id="swBgRunner" aria-label="Runner arri&egrave;re-plan"', 'claude')}
-        <input id="swBgAgent" list="swKnownAgentsList" placeholder="agent (opt.)">
+        <input id="swBgAgent" aria-label="Agent arri&egrave;re-plan" list="swKnownAgentsList" placeholder="agent (opt.)">
         <select id="swBgArch" aria-label="Arch&eacute;type arri&egrave;re-plan">
           <option value="">sans arch&eacute;type</option>
           ${SWARM_CLASSES.map(([id, lbl]) => `<option value="${esc(id)}">${esc(lbl.split(' ')[0])}</option>`).join('')}
         </select>
-        <input id="swBgPrompt" placeholder="Instruction &agrave; ex&eacute;cuter en arri&egrave;re-plan (Entr&eacute;e pour lancer)&hellip;">
+        <input id="swBgPrompt" aria-label="Instruction arri&egrave;re-plan" placeholder="Instruction &agrave; ex&eacute;cuter en arri&egrave;re-plan (Entr&eacute;e pour lancer)&hellip;">
         <button type="button" class="primary" data-act="swarm-bg-run" ${upInsts.length ? '' : 'disabled'}>${ic('play')} Lancer</button>
       </div>
       <div class="sw-toolbar sw-bg-opts">
@@ -4895,8 +4896,8 @@ function renderSwarmDetailChat(s) {
         <textarea id="swAskPrompt" placeholder="Tapez votre message&hellip;"></textarea>
       </div>
       <div class="sw-toolbar">
-        <input id="swAskFrom" placeholder="from (ex. mcp-control)" value="mcp-control">
-        <input id="swAskModel" placeholder="mod&egrave;le (optionnel)">
+        <input id="swAskFrom" aria-label="Exp&eacute;diteur" placeholder="from (ex. mcp-control)" value="mcp-control">
+        <input id="swAskModel" aria-label="Mod&egrave;le" placeholder="mod&egrave;le (optionnel)">
         <button type="button" class="primary" data-act="swarm-send-ask" data-target="${esc(target)}" ${s.state === 'UP' ? '' : 'disabled'}>Envoyer</button>
         <button type="button" data-act="swarm-clear-feed" data-target="${esc(target)}">Effacer vue</button>
       </div>
@@ -7607,7 +7608,7 @@ function renderSwarmHarnessLoginBox(harness) {
       </div>`;
   const codeRow = (!isDone && st.session_id)
     ? `<div class="sw-toolbar sw-login-bar">
-        <input id="swLoginCode_${esc(harness)}" type="text" autocomplete="off" placeholder="Coller le code / URL de retour OAuth (si demand\u00e9)" class="sw-login-code" />
+        <input id="swLoginCode_${esc(harness)}" aria-label="Coller le code / URL de retour OAuth" type="text" autocomplete="off" placeholder="Coller le code / URL de retour OAuth (si demand\u00e9)" class="sw-login-code" />
         <button type="button" class="primary" data-act="swarm-harness-login-code" data-harness="${esc(harness)}">Valider code</button>
         <button type="button" data-act="swarm-harness-login-poll" data-harness="${esc(harness)}">${ic('refresh')} V&eacute;rifier statut</button>
         <button type="button" data-act="swarm-harness-login-cancel" data-harness="${esc(harness)}">Annuler</button>

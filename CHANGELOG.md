@@ -3,6 +3,8 @@
 ### Corrigé
 
 - **Passerelle `/mcp/s/<id>`** : un serveur stdio qui propose des ressources ou des prompts les annonce désormais à `initialize` ; les clients conformes ne les voyaient pas.
+- **Interface sur téléphone** : l'explorateur ouvert prend tout l'écran et se replie dès qu'on choisit un serveur, au lieu d'écraser le contenu ; les réglages passent sur une colonne.
+- **Accessibilité** : chaque champ de l'onglet Swarm a un nom lu par les lecteurs d'écran, et les boutons des lignes de serveurs atteignent 24 px.
 
 ## [0.8.82] - 2026-12-29
 

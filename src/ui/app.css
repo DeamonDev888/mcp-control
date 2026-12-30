@@ -644,7 +644,7 @@ body.dead .tile .n{color:var(--t4)}
 #toast.err{border-color:var(--bad-line);border-left:3px solid var(--bad);background:var(--toast-err-bg);color:var(--bad-ink)}
 
 /* Boutons de ligne compacts */
-.rowbtn{display:inline-flex;align-items:center;justify-content:center;height:1.25rem;min-height:1.25rem;min-width:1.25rem;
+.rowbtn{display:inline-flex;align-items:center;justify-content:center;height:1.5rem;min-height:1.5rem;min-width:1.5rem;
   padding:0 0.25rem;background:var(--btn-bg);border:1px solid var(--border-ctl);border-radius:var(--r1);color:var(--t3);
   font:0.625rem/1 var(--mono);flex-shrink:0;box-shadow:none}
 .rowbtn:hover:not(:disabled){color:var(--accent);border-color:var(--accent);background:var(--hover)}
@@ -1706,6 +1706,12 @@ form label{font-size:0.75rem;color:var(--t3);display:block;margin-bottom:0.3125r
 }
 @media (max-width:600px){
   .tiles{grid-template-columns:minmax(0,1fr)}
+  /* Téléphone : l'explorateur ouvert prend toute la largeur au lieu d'écraser le contenu
+     (il se replie seul dès qu'on choisit un élément, voir replierExplorateurEtroit). */
+  #explorer,#explorer[data-w]{width:100%;border-right:0}
+  #explorer:not(.collapsed)~*{display:none}
+  .set-row{flex-direction:column;align-items:stretch}
+  .set-ctrl{max-width:100%;flex-wrap:wrap}
 }
 @media (max-width:480px){
   #titlebar .logo .wordmark{display:none}
