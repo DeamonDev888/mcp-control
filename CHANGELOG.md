@@ -3,6 +3,15 @@
 ### Corrigé
 
 - **Passerelle `/mcp/s/<id>`** : un serveur stdio qui propose des ressources ou des prompts les annonce désormais à `initialize` ; les clients conformes ne les voyaient pas.
+- **Pont `mcp-control bridge`** : une réponse coupée en route devient une erreur JSON-RPC, au lieu d'un texte tronqué quand la connexion est en clair.
+
+### Performance
+
+- **Pont `mcp-control bridge`** : la connexion au moteur reste ouverte entre deux messages, sans nouvelle poignée de main TLS à chaque appel. Une requête déjà partie n'est jamais renvoyée. Le moteur garde ouvertes les seules connexions de clients signés : 60 s au repos, 8 par adresse, 16 au total.
+
+### Modifié
+
+- **Pont `mcp-control bridge`** : jusqu'à 8 requêtes sont relayées en même temps ; un appel lent ne bloque plus les suivants. Les réponses peuvent donc sortir dans un autre ordre, reliées par leur `id`.
 
 ## [0.8.82] - 2026-12-29
 

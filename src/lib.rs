@@ -44,6 +44,14 @@ const MAX_CONNS_PER_ADDR: usize = 16;
 /// est fermée. L'ancien read timeout de 30 s se réarmait à chaque octet reçu —
 /// un client muet-lent monopolisait un thread indéfiniment (slowloris).
 const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
+/// Repos toléré entre deux requêtes d'une connexion gardée ouverte : au-delà,
+/// elle est fermée. Dès le premier octet, `REQUEST_DEADLINE` s'applique.
+const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(60);
+/// Connexions gardées ouvertes, au total et par adresse (loopback compris).
+/// Nettement sous `MAX_CONNS` et `MAX_CONNS_PER_ADDR` : une connexion au repos
+/// ne doit pas empêcher d'en ouvrir une autre.
+const KEEP_ALIVE_MAX: usize = 16;
+const KEEP_ALIVE_MAX_PER_ADDR: usize = 8;
 /// CSP de la page UI (servie en en-tête HTTP par CE serveur — le webview Tauri
 /// charge une URL externe, la config `csp` de tauri.conf.json ne s'y applique
 /// pas). Lot S2 : plus AUCUN script ni style en ligne — la page ne porte que
@@ -179,6 +187,39 @@ fn admit_conn(peer_ip: Option<IpAddr>) -> Result<ConnGuard, &'static str> {
         lan: true,
         addr: Some(addr),
     })
+}
+
+fn keep_alive_slots() -> &'static Mutex<HashMap<IpAddr, usize>> {
+    static SLOTS: std::sync::OnceLock<Mutex<HashMap<IpAddr, usize>>> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Droit de garder une connexion ouverte, rendu à sa fermeture.
+struct KeepAliveSlot(IpAddr);
+
+impl KeepAliveSlot {
+    fn acquire(addr: IpAddr) -> Option<Self> {
+        let mut m = lockv(keep_alive_slots());
+        let total: usize = m.values().sum();
+        let mine = m.get(&addr).copied().unwrap_or(0);
+        if total >= KEEP_ALIVE_MAX || mine >= KEEP_ALIVE_MAX_PER_ADDR {
+            return None;
+        }
+        m.insert(addr, mine + 1);
+        Some(Self(addr))
+    }
+}
+
+impl Drop for KeepAliveSlot {
+    fn drop(&mut self) {
+        let mut m = lockv(keep_alive_slots());
+        if let Some(c) = m.get_mut(&self.0) {
+            *c -= 1;
+            if *c == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
 }
 
 /// Réponse de refus explicite (503) écrite directement par la boucle d'accept,
@@ -1681,6 +1722,41 @@ impl ConnStream {
         }
     }
 
+    /// Vide les tampons sans annoncer la fin de la session TLS (`flush` envoie
+    /// `close_notify`).
+    fn flush_open(&mut self) -> std::io::Result<()> {
+        match self {
+            ConnStream::Plain(s) => s.flush(),
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(s) => s.flush(),
+        }
+    }
+
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            ConnStream::Plain(s) => s,
+            #[cfg(feature = "tls")]
+            ConnStream::Tls(s) => &s.sock,
+        }
+    }
+
+    /// Attend la requête suivante d'une connexion gardée ouverte. `false` :
+    /// rien reçu dans le délai, ou client parti.
+    fn wait_next_request(&mut self, idle: Duration) -> bool {
+        #[cfg(feature = "tls")]
+        if let ConnStream::Tls(s) = self {
+            // Octets déjà déchiffrés : le socket, lui, peut rester muet.
+            if s.conn
+                .process_new_packets()
+                .is_ok_and(|io| io.plaintext_bytes_to_read() > 0)
+            {
+                return true;
+            }
+        }
+        let tcp = self.tcp();
+        tcp.set_read_timeout(Some(idle)).is_ok() && tcp.peek(&mut [0u8; 1]).is_ok_and(|n| n > 0)
+    }
+
     /// Fermeture propre après un rejet anticipé (RFC 9112 §9.6) : envoie FIN
     /// côté écriture puis draine brièvement les octets entrants (borné à 200 ms
     /// et 4 Mio) afin qu'un RST TCP sous Windows n'efface pas la réponse `413`
@@ -1776,13 +1852,45 @@ pub(crate) fn handle_conn(tcp_stream: TcpStream, state: Arc<AppState>, guard: Co
     );
 }
 
+/// Sert les requêtes d'une connexion : une seule, sauf si `serve_request`
+/// accorde de la garder ouverte.
 fn handle_conn_stream(
     mut stream: ConnStream,
     peer_ip: Option<IpAddr>,
     peer_is_loopback: bool,
-    deadline: Instant,
+    mut deadline: Instant,
     state: Arc<AppState>,
 ) {
+    let mut slot = None;
+    while serve_request(
+        &mut stream,
+        peer_ip,
+        peer_is_loopback,
+        deadline,
+        &state,
+        &mut slot,
+    ) {
+        if !stream.wait_next_request(KEEP_ALIVE_IDLE) {
+            let _ = stream.flush();
+            return;
+        }
+        deadline = Instant::now() + REQUEST_DEADLINE;
+    }
+}
+
+/// Lit une requête et écrit sa réponse. `true` : la connexion reste ouverte.
+///
+/// Réservé aux clients **authentifiés** de `/mcp` qui le demandent (`Connection:
+/// keep-alive`, signature acceptée), dans la limite de `KeepAliveSlot`. L'accès
+/// reste contrôlé à chaque requête : la connexion elle-même ne donne aucun droit.
+fn serve_request(
+    stream: &mut ConnStream,
+    peer_ip: Option<IpAddr>,
+    peer_is_loopback: bool,
+    deadline: Instant,
+    state: &Arc<AppState>,
+    slot: &mut Option<KeepAliveSlot>,
+) -> bool {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 16384];
     let mut head_end = None;
@@ -1810,7 +1918,7 @@ fn handle_conn_stream(
     }
     let head_end = match head_end {
         Some(p) => p,
-        None => return,
+        None => return false,
     };
     let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
     let mut lines = head.split("\r\n");
@@ -1835,7 +1943,7 @@ fn handle_conn_stream(
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
-                return;
+                return false;
             }
             headers.push((raw_name.to_ascii_lowercase(), value.trim().to_string()));
         }
@@ -1865,7 +1973,7 @@ fn handle_conn_stream(
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
                     let _ = stream.write_all(resp.as_bytes());
                     let _ = stream.flush();
-                    return;
+                    return false;
                 }
             }
         }
@@ -1881,7 +1989,7 @@ fn handle_conn_stream(
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.write_all(resp.as_bytes());
         stream.finish_early_reject();
-        return;
+        return false;
     }
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < content_length {
@@ -1911,7 +2019,7 @@ fn handle_conn_stream(
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.write_all(resp.as_bytes());
         stream.finish_early_reject();
-        return;
+        return false;
     }
     if body.len() < content_length {
         let j = serde_json::json!({"ok": false, "error": "corps HTTP incomplet"}).to_string();
@@ -1924,8 +2032,10 @@ fn handle_conn_stream(
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.write_all(resp.as_bytes());
         let _ = stream.flush();
-        return;
+        return false;
     }
+    // Octets au-delà du corps annoncé : la suite du flux n'est plus fiable.
+    let exact = body.len() == content_length;
     body.truncate(content_length);
 
     // contrôle d'accès (session locale, code hérité, Origin, Host, cadrage) puis
@@ -1999,7 +2109,7 @@ fn handle_conn_stream(
     };
     if let (Some(motif), true) = (legacy_reason, usage_legacy) {
         manage::add_log(
-            &state,
+            state,
             "warn",
             &format!(
                 "[auth] {motif} : accès en LECTURE SEULE sur {bare_route} — client hérité, migrer vers un client appairé (docs/auth.md §10)"
@@ -2032,7 +2142,7 @@ fn handle_conn_stream(
                         .iter()
                         .any(|a| a.to_ascii_lowercase() == host_only)
                 });
-            if host_inconnu && rafraichir_hosts_sur_host_inconnu(&state) {
+            if host_inconnu && rafraichir_hosts_sur_host_inconnu(state) {
                 let (hosts_frais, origins_fraiches) = (
                     lockv(&state.allowed_hosts).clone(),
                     lockv(&state.allowed_origins).clone(),
@@ -2121,14 +2231,14 @@ fn handle_conn_stream(
                             )
                         } else {
                             gateway::serve_hybrid_stdio(
-                                &state, sid, &method, &path, &headers, &body, legacy_ok, peer_ip,
+                                state, sid, &method, &path, &headers, &body, legacy_ok, peer_ip,
                             )
                         }
                     } else {
                         gateway::serve(&method, &path, &headers, &body, legacy_ok, peer_ip)
                     };
                     crate::audit::note_http(
-                        &state,
+                        state,
                         &headers,
                         &method,
                         reply.status,
@@ -2153,7 +2263,7 @@ fn handle_conn_stream(
                 .find(|(n, _)| n == "if-none-match")
                 .map(|(_, v)| v.as_str());
             route_peer_session_cond(
-                &state,
+                state,
                 &method,
                 &path,
                 &body,
@@ -2209,13 +2319,37 @@ fn handle_conn_stream(
             resp.push_str(&format!("Access-Control-Allow-Origin: {}\r\n", o));
         }
     }
-    resp.push_str("Connection: close\r\n\r\n");
+    let asked = headers.iter().filter(|(n, _)| n == "connection").count() == 1
+        && headers
+            .iter()
+            .any(|(n, v)| n == "connection" && v.eq_ignore_ascii_case("keep-alive"));
+    let keep_open =
+        asked && exact && is_mcp_route && signature_presente && matches!(status, 200 | 202) && {
+            if slot.is_none() {
+                *slot = peer_ip.and_then(KeepAliveSlot::acquire);
+            }
+            slot.is_some()
+        };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    if keep_open {
+        resp.push_str(&format!(
+            "Connection: keep-alive\r\nKeep-Alive: timeout={}\r\n\r\n",
+            KEEP_ALIVE_IDLE.as_secs()
+        ));
+        // En-tête et corps en une seule écriture, sans Nagle : sur une connexion
+        // gardée, la seconde attendrait l'accusé de réception de la première.
+        let _ = stream.tcp().set_nodelay(true);
+        let mut out = resp.into_bytes();
+        out.extend_from_slice(&payload);
+        return stream.write_all(&out).is_ok() && stream.flush_open().is_ok();
+    }
+    resp.push_str("Connection: close\r\n\r\n");
     let _ = stream.write_all(resp.as_bytes());
     if status != 304 && !payload.is_empty() {
         let _ = stream.write_all(&payload);
     }
     let _ = stream.flush();
+    false
 }
 
 /// Asset UI pré-versionné + ETag stable dérivé de la version et du contenu du binaire.

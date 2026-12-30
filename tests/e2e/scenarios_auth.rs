@@ -2150,7 +2150,7 @@ fn pont_stdio_pilote_le_gateway_sans_cle_et_stdout_jsonrpc_seul() {
         4,
         "4 réponses attendues (notification muette) sur stdout :\n{stdout_txt}"
     );
-    let parsed: Vec<Value> = lignes
+    let mut parsed: Vec<Value> = lignes
         .iter()
         .map(|l| {
             let v: Value = serde_json::from_str(l)
@@ -2159,6 +2159,9 @@ fn pont_stdio_pilote_le_gateway_sans_cle_et_stdout_jsonrpc_seul() {
             v
         })
         .collect();
+    // Requêtes envoyées sans attendre : les réponses sortent dans l'ordre où
+    // elles arrivent, reliées par leur `id`.
+    parsed.sort_by_key(|v| v["id"].as_u64());
     assert_eq!(parsed[0]["id"], json!(1));
     assert!(
         parsed[0].get("result").is_some(),

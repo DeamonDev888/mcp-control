@@ -210,7 +210,7 @@ Légende :
 
 ### 3.2 Optimisations (`GW-O*`)
 
-- [ ] **[GW-O01] [P1 · M] Réutiliser une connexion HTTP/TLS keep-alive et `Arc<rustls::ClientConfig>` dans `mcp-control bridge`**
+- [x] **[GW-O01] [P1 · M] Réutiliser une connexion HTTP/TLS keep-alive et `Arc<rustls::ClientConfig>` dans `mcp-control bridge`**
   - **Constat** : `src/bridge.rs:526-570` ouvre une nouvelle socket TCP et reconstruit un `rustls::ClientConfig` complet + handshake TLS 1.3 (`src/auth/net.rs:460-472`) **à chaque message JSON-RPC** (`initialize`, `notifications/initialized`, `tools/list`, chaque `tools/call`). Sur un pair distant/WAN, cela triple la latence de chaque appel d'outil.
   - **Optimisation** : construire `Arc<rustls::ClientConfig>` une seule fois au démarrage du `bridge` et maintenir un flux keep-alive (`Connection: keep-alive`) avec reconnexion transparente sur coupure socket.
 
