@@ -24,6 +24,10 @@ const tool = (name, description, props) => ({ name, description,
 const FAKES = [
   { label: 'notes', port: 18787, name: 'notes-litemcp', version: '1.4.2', tools: [
     tool('note_create', 'Crée une note', { titre: 'string', texte: 'string' }), tool('note_search', 'Cherche dans les notes', { requete: 'string', limite: 'integer' }),
+    { name: 'note_publish', description: 'Publie une note vers un canal', inputSchema: { type: 'object', required: ['id', 'canal'], properties: {
+      id: { type: 'string', description: 'Identifiant de la note' }, canal: { type: 'string', enum: ['equipe', 'public', 'prive'], description: 'Où publier' },
+      notifier: { type: 'boolean', default: true, description: 'Prévenir les abonnés' }, priorite: { type: 'integer', default: 2 },
+      etiquettes: { type: 'array', items: { type: 'string' } }, message: { type: 'string', description: 'Texte d’accompagnement' } } } },
     tool('note_read', 'Lit une note', { id: 'string' }), tool('note_update', 'Modifie une note', { id: 'string', texte: 'string' }),
     tool('note_delete', 'Supprime une note', { id: 'string' }), tool('note_tags', 'Liste les étiquettes', {}), tool('note_export', 'Exporte en Markdown', { dossier: 'string' })] },
   { label: 'meteo', port: 18001, name: 'fastmcp-python', version: '2.1.0', n: ['previsions', 'alertes', 'vent', 'marees', 'uv'] },

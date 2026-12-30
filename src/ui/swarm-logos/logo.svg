@@ -422,4 +422,4 @@
     <line class="fx-stinger-pulse" x1="138" y1="266" x2="114" y2="287" stroke="#ECFEFF" stroke-width="2.4" stroke-linecap="round" shape-rendering="geometricPrecision"/>
   </g>
   <rect x="2" y="2" width="316" height="316" rx="48" fill="none" stroke="#1E293B" stroke-width="4" shape-rendering="geometricPrecision"/>
-</svg>
+<style>@media (max-width:96px),(prefers-reduced-motion:reduce){*{animation:none!important}}</style></svg>

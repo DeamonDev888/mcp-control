@@ -451,41 +451,15 @@ function renderToolPanelHtml(s, t, expKey, panelId) {
   const schema = t.input_schema || null;
   const schemaJson = schema ? JSON.stringify(schema, null, 2) : null;
   const canRun = s.state === 'UP' && (s.transport === 'http' || s.transport === 'stdio') && (!s.locked || s.paired) && !t.disabled;
-  const draft = toolArgsDraft.has(expKey)
-    ? toolArgsDraft.get(expKey)
-    : JSON.stringify(buildArgsTemplate(schema), null, 2);
-  const st = toolTestState.get(expKey) || null;
-  let resHtml = '';
-  if (st) {
-    if (st.loading) {
-      resHtml = `<div class="tool-res" aria-busy="true"><div class="tool-res-head"><span class="spin">${ic('refresh')}</span><span>Ex&eacute;cution en cours&hellip;</span></div></div>`;
-    } else if (st.error) {
-      resHtml = `<div class="tool-res"><div class="tool-res-head"><span class="tool-res-err">Erreur</span><button type="button" class="copy-btn" data-act="copy-tool-res" data-id="${esc(s.id)}" data-tool="${esc(t.name)}">${ic('copy')}<span>Copier le r&eacute;sultat</span></button></div><pre>${escPre(st.error)}</pre></div>`;
-    } else if (st.result !== undefined) {
-      const isErr = !!(st.result && st.result.isError);
-      const badge = isErr ? '<span class="tool-res-err">isError: true</span>' : '<span class="tool-res-ok">OK</span>';
-      const ms = st.elapsed_ms != null ? `<span>${esc(String(st.elapsed_ms))} ms</span>` : '';
-      const raw = JSON.stringify(st.result, null, 2);
-      resHtml = `<div class="tool-res"><div class="tool-res-head">${badge}${ms}<button type="button" class="copy-btn" data-act="copy-tool-res" data-id="${esc(s.id)}" data-tool="${esc(t.name)}">${ic('copy')}<span>Copier le r&eacute;sultat</span></button></div><pre>${hlJson(raw)}</pre></div>`;
-    }
-  }
-  const whyDisabled = t.disabled ? 'Outil d&eacute;sactiv&eacute; &mdash; r&eacute;active-le pour le tester.'
-    : (s.locked && !s.paired) ? 'Serveur verrouill&eacute; : appaire-le d\u2019abord pour tester ses outils.'
+  const whyDisabled = t.disabled ? 'Outil d&eacute;sactiv&eacute; &mdash; r&eacute;activez-le pour le tester.'
+    : (s.locked && !s.paired) ? 'Serveur verrouill&eacute; : appairez-le d\u2019abord pour tester ses outils.'
     : s.state !== 'UP' ? 'Serveur hors ligne (UP requis pour ex&eacute;cuter un outil).'
     : 'Transport non support&eacute; pour l\u2019ex&eacute;cution directe.';
-  const testerHtml = canRun ? `
-    <div class="tool-sec-h"><span>Tester l'outil en direct</span></div>
-    <textarea class="tool-args-ta" rows="5" spellcheck="false" aria-label="Arguments JSON pour ${esc(t.name)}"
-      data-act="tool-args-input" data-id="${esc(s.id)}" data-tool="${esc(t.name)}">${escPre(draft)}</textarea>
-    <div class="tool-actions-bar">
-      <button type="button" class="primary" data-act="tool-run" data-id="${esc(s.id)}" data-tool="${esc(t.name)}" ${st && st.loading ? 'disabled' : ''}>${st && st.loading ? `<span class="spin">${ic('refresh')}</span> Ex&eacute;cution&hellip;` : `${ic('play')} Ex&eacute;cuter`}</button>
-      <button type="button" data-act="tool-args-format" data-id="${esc(s.id)}" data-tool="${esc(t.name)}">Formater</button>
-      <button type="button" data-act="tool-args-reset" data-id="${esc(s.id)}" data-tool="${esc(t.name)}">R&eacute;initialiser</button>
-    </div>
-    ${resHtml}` : `<div class="empty-note">${whyDisabled}</div>`;
+  const testerHtml = canRun ? renderToolTesterHtml(s, t, expKey) : `<div class="empty-note">${whyDisabled}</div>`;
   return `<div id="${esc(panelId || '')}" class="tool-panel">
     <div class="tool-full-desc">${t.desc ? mdInline(t.desc) : '<span class="t3">Aucune description fournie par le serveur.</span>'}</div>
-    <div class="tool-sec-h"><span>Param&egrave;tres</span></div>
+    ${testerHtml}
+    <details class="tool-doc"${canRun ? '' : ' open'}><summary>Sch&eacute;ma et param&egrave;tres</summary>
     ${renderToolParamsHtml(schema)}
     <div class="conf-block">
       <div class="conf-head">
@@ -494,9 +468,9 @@ function renderToolPanelHtml(s, t, expKey, panelId) {
         <button type="button" class="copy-btn" data-act="copy-tool-rpc" data-tool="${esc(t.name)}">${ic('copy')}<span>Copier tools/call</span></button>
         <button type="button" class="copy-btn" data-act="copy-tool-schema" data-tool="${esc(t.name)}">${ic('copy')}<span>Copier sch&eacute;ma</span></button>
       </div>
-      <pre>${schemaJson ? hlJson(schemaJson) : '<span class="tok-p">// Aucun inputSchema retourn&eacute; par ce serveur — clique sur « Sonder » pour rafra&icirc;chir</span>'}</pre>
+      <pre>${schemaJson ? hlJson(schemaJson) : '<span class="tok-p">// Aucun inputSchema retourn&eacute; par ce serveur — cliquez sur « Sonder » pour rafra&icirc;chir</span>'}</pre>
     </div>
-    ${testerHtml}
+    </details>
   </div>`;
 }
 function renderToolsRowsHtml(s) {
@@ -605,64 +579,6 @@ function copyToolResult(id, toolName) {
   const txt = st.error ? String(st.error) : (st.result !== undefined ? JSON.stringify(st.result, null, 2) : '');
   if (txt) copyText(txt);
 }
-function saveToolArgsDraft(el) {
-  if (!el || !el.dataset.id || !el.dataset.tool) return;
-  toolArgsDraft.set(el.dataset.id + '::' + el.dataset.tool, el.value);
-}
-function formatToolArgsDraft(id, toolName) {
-  if (!detailCache || !id || !toolName) return;
-  const expKey = id + '::' + toolName;
-  const t = (detailCache.tools_list || []).find(x => x.name === toolName);
-  const raw = toolArgsDraft.has(expKey)
-    ? toolArgsDraft.get(expKey)
-    : JSON.stringify(buildArgsTemplate(t && t.input_schema), null, 2);
-  try {
-    const parsed = raw.trim() ? JSON.parse(raw) : {};
-    toolArgsDraft.set(expKey, JSON.stringify(parsed, null, 2));
-    refreshToolsBox();
-    toast('JSON format\u00e9', 'ok', 1200);
-  } catch (e) {
-    toast('JSON invalide : ' + e.message, 'err', 3500);
-  }
-}
-function resetToolArgsDraft(id, toolName) {
-  if (!detailCache || !id || !toolName) return;
-  const expKey = id + '::' + toolName;
-  const t = (detailCache.tools_list || []).find(x => x.name === toolName);
-  toolArgsDraft.set(expKey, JSON.stringify(buildArgsTemplate(t && t.input_schema), null, 2));
-  toolTestState.delete(expKey);
-  refreshToolsBox();
-}
-async function runToolTest(id, toolName) {
-  if (!id || !toolName) return;
-  const expKey = id + '::' + toolName;
-  const raw = toolArgsDraft.has(expKey)
-    ? toolArgsDraft.get(expKey)
-    : (() => {
-        const t = detailCache && (detailCache.tools_list || []).find(x => x.name === toolName);
-        return JSON.stringify(buildArgsTemplate(t && t.input_schema), null, 2);
-      })();
-  let parsed;
-  try {
-    parsed = raw.trim() ? JSON.parse(raw) : {};
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Les arguments doivent \u00eatre un objet JSON { ... }.');
-    }
-  } catch (e) {
-    toolTestState.set(expKey, {error: 'JSON invalide : ' + e.message});
-    refreshToolsBox();
-    return;
-  }
-  toolTestState.set(expKey, {loading: true});
-  refreshToolsBox();
-  const j = await postAction({action: 'call_tool', id, tool: toolName, arguments: parsed}, {quiet: true});
-  if (j.ok) {
-    toolTestState.set(expKey, {result: j.result, elapsed_ms: j.elapsed_ms});
-  } else {
-    toolTestState.set(expKey, {error: j.error || 'erreur lors de l\u2019appel'});
-  }
-  refreshToolsBox();
-}
 async function setAllTools(id, enableAll) {
   if (!detailCache || detailCache.id !== id) return;
   const list = (detailCache.tools_list || []).filter(t => enableAll ? t.disabled : !t.disabled);
@@ -687,7 +603,7 @@ function renderDetail() {
   if (aEl && (aEl.id === 'scProgram' || aEl.id === 'scArgs' || aEl.id === 'scWorkdir' || aEl.id === 'toolSearch'
     || aEl.id === 'swAskPrompt' || aEl.id === 'swAskFrom' || aEl.id === 'swAskModel' || aEl.id === 'swCfgEditor'
     || (typeof swarmTypingInView === 'function' && swarmTypingInView())
-    || (aEl.classList && aEl.classList.contains('tool-args-ta')))) return;
+    || (aEl.classList && aEl.classList.contains('tool-args-ta') || aEl.classList.contains('tf-in')))) return;
   const upd = srvUpdateInfo(s);
   const sig = JSON.stringify([s, detailTab, toolSearchQuery, Object.keys(FRAMEWORKS).length, upd.hasUpdate, upd.latestVer, localClientState()]);
   const contentEl = document.getElementById('content');
@@ -867,6 +783,7 @@ function renderDetail() {
   updateToolSearchMeta();
   renderToolsBulkBar();
   restoreFocusIn(contentEl, focusSpec);
+  focusPendingTool();
 }
 
 function goHome() {

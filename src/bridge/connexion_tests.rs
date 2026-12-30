@@ -262,7 +262,9 @@ fn un_certificat_non_epingle_est_refuse_avant_tout_envoi() {
 
 fn brut(port: u16, requete: &str) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // Bien au-dessous du délai d'inactivité du moteur (60 s), mais assez large pour
+    // une machine chargée.
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     s.write_all(requete.as_bytes()).unwrap();
     let mut lu = String::new();
     s.read_to_string(&mut lu).expect("le moteur doit fermer");

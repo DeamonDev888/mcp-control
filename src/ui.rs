@@ -720,6 +720,7 @@ pub const APP_JS: &str = concat!(
     include_str!("ui/app-explorer.js"),
     include_str!("ui/app-badges.js"),
     include_str!("ui/app-detail.js"),
+    include_str!("ui/app-tooltest.js"),
     include_str!("ui/app-menus.js"),
     include_str!("ui/app-actions.js"),
     include_str!("ui/app-settings.js"),
@@ -2278,6 +2279,34 @@ mod tests {
             r#":root[data-theme="light"][data-text-color="emerald"]"#,
         ] {
             assert!(APP_CSS.contains(sel), "APP_CSS doit définir `{sel}`");
+        }
+    }
+
+    #[test]
+    fn logos_swarm_animes_figes_en_petit_format() {
+        // Une animation sans fin dans une image de 40 px est redessinée en continu :
+        // l'onglet Swarm consommait plus d'un cœur au repos.
+        for nom in [
+            "logo",
+            "coordinator",
+            "coder",
+            "explorer",
+            "verifier",
+            "monitor",
+            "trading",
+            "browser",
+            "discord",
+            "whatsapp",
+            "x",
+            "google",
+            "custom",
+        ] {
+            let svg = super::swarm_logo_svg(nom).unwrap_or_else(|| panic!("logo {nom} absent"));
+            assert!(
+                !svg.contains("animation")
+                    || svg.contains("@media (max-width:96px),(prefers-reduced-motion:reduce){*{animation:none!important}}"),
+                "{nom}.svg s'anime même affiché en petit"
+            );
         }
     }
 

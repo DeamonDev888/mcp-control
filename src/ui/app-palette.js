@@ -1,6 +1,6 @@
 // ── Palette de commandes (Ctrl+K) ─────────────────────────────────────────
-// Accès clavier à tout : actions de l'app, serveurs MCP (toutes machines) et
-// agents Swarm. Recherche floue insensible aux accents, résultats groupés,
+// Accès clavier à tout : actions de l'app, serveurs MCP (toutes machines), leurs
+// outils et les agents Swarm. Recherche floue insensible aux accents, résultats groupés,
 // récents mémorisés (localStorage `mcc.cmdpal.recent`, ids seulement).
 const CMDPAL_RECENT_KEY = 'mcc.cmdpal.recent';
 const CMDPAL_MAX = 60;
@@ -73,6 +73,35 @@ function cmdPalRemember(id) {
   } catch (e) {}
 }
 
+/* Les noms d'outils ne sont pas dans /api/state : ils sont lus à l'ouverture de la
+   palette, une fois par serveur tant que son nombre d'outils ne change pas. */
+const cmdPalTools = new Map(); // id serveur -> {n, tools}
+async function cmdPalLoadTools() {
+  const todo = ((state && state.servers) || []).filter(s => s.tools_count > 0
+    && !hiddenServers.has(s.id) && (cmdPalTools.get(s.id) || {}).n !== s.tools_count);
+  if (!todo.length) return;
+  await Promise.all(todo.map(async s => {
+    try {
+      const r = await fetch('/api/detail?id=' + encodeURIComponent(s.id));
+      if (r.ok) cmdPalTools.set(s.id, {n: s.tools_count, tools: (await r.json()).tools_list || []});
+    } catch (e) {}
+  }));
+  const dlg = document.getElementById('cmdPal');
+  if (dlg && dlg.open) { cmdPalItems = cmdPalBuild(); cmdPalRender(); }
+}
+function openTool(id, tool) {
+  if (!byId(id)) return;
+  expandedTools.add(id + '::' + tool);
+  pendingToolFocus = {id, tool};
+  toolSearchQuery = '';
+  if (selectedId === id && detailCache && activeView !== 'swarm') {
+    detailTab = 'outils';
+    _sigDetail = '';
+    renderDetail();
+    return;
+  }
+  select(id, {detailTab: 'outils'});
+}
 /* Catalogue construit à l'ouverture (état courant : serveurs, agents, vue active). */
 function cmdPalBuild() {
   const items = [];
@@ -112,6 +141,20 @@ function cmdPalBuild() {
     });
   });
 
+  servers.forEach(s => {
+    const known = s && cmdPalTools.get(s.id);
+    if (!known || hiddenServers.has(s.id)) return;
+    known.tools.filter(t => !t.disabled).forEach(t => items.push({
+      id: 't:' + s.id + '::' + t.name,
+      group: 'Outils',
+      label: t.name,
+      hint: [s.label || s.id, t.desc].filter(Boolean).join(' · '),
+      icon: 'terminal',
+      run: () => openTool(s.id, t.name),
+      kw: 'outil',
+    }));
+  });
+
   const seen = new Set();
   const insts = (typeof swarmData !== 'undefined' && swarmData && swarmData.instances) || [];
   insts.forEach(inst => (inst.agents || []).forEach(ag => {
@@ -142,7 +185,7 @@ function cmdPalFilter(query) {
       .map(it => Object.assign({}, it, {hits: []}));
     return recent.concat(rest).slice(0, CMDPAL_MAX);
   }
-  const order = {Actions: 0, Agents: 1, Serveurs: 2};
+  const order = {Actions: 0, Agents: 1, Serveurs: 2, Outils: 3};
   const scored = [];
   cmdPalItems.forEach(it => {
     const onLabel = cmdPalScore(it.label, q);
@@ -227,6 +270,7 @@ function openCmdPalette() {
   cmdPalRender();
   dlg.showModal();
   input.focus();
+  cmdPalLoadTools();
 }
 
 function closeCmdPalette() {

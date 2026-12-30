@@ -410,4 +410,4 @@
       <circle cx="108" cy="128" r="3.2" fill="#FEF08A" class="fx-crown-glow"/>
     </g>
   </g>
-</svg>
+<style>@media (max-width:96px),(prefers-reduced-motion:reduce){*{animation:none!important}}</style></svg>

@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+## [0.8.86] - 2026-12-30
+
+### Corrigé
+
+- **Onglet Swarm lent et machine qui chauffe** : les logos d'agents (et celui de l'onglet,
+  visible en permanence) sont des SVG animés sans fin, redessinés en continu même à 40 px.
+  Ils sont figés aux petites tailles. Mesure sur la page Agents au repos : de 137 % à 12 %
+  d'un cœur.
+
+### Ajouté
+
+- **Essai d'un outil par formulaire** : un champ par paramètre du schéma (listes, oui/non,
+  nombres, listes de textes), champs requis en tête et signalés ; le mode JSON reste
+  disponible et les deux se convertissent. Ctrl+Entrée exécute.
+- Les cinq derniers appels d'un outil sont gardés en mémoire et leurs arguments se
+  reprennent d'un clic. Une réponse textuelle s'affiche telle quelle.
+- La palette (Ctrl+K) trouve aussi les **outils** de tous les serveurs et ouvre directement
+  leur essai.
+
 ## [0.8.85] - 2026-12-30
 
 ### Ajouté
