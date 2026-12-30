@@ -2,10 +2,12 @@
 
 ### Ajouté
 
+- **`mcp-control auth rotate [url]`** : remplace la clé d'un client appairé par une neuve, sans nouvelle approbation et avec les mêmes droits. L'ancienne reste valable tant que la nouvelle n'a pas servi, puis elle est refusée. Une coupure en cours de route laisse une clé utilisable. Les anciens fichiers `.pin.json` du même serveur sont retirés.
 - **Variables d'environnement d'un serveur installé** : la fenêtre de configuration permet aussi d'en supprimer une. Les valeurs enregistrées ne sont jamais renvoyées à l'interface ; un champ laissé vide garde la sienne.
 
 ### Corrigé
 
+- **Rotation d'une clé depuis l'écran « Accès »** : la nouvelle clé garde la date d'expiration de l'ancienne ; elle la perdait.
 - **Action `set_env`** : une valeur qui n'est pas du texte, une liste `unset` mal formée ou un serveur HTTP sans commande de lancement sont refusés au lieu d'être ignorés en silence.
 - **Passerelle `/mcp/s/<id>`** : un serveur stdio qui propose des ressources ou des prompts les annonce désormais à `initialize` ; les clients conformes ne les voyaient pas.
 

@@ -251,10 +251,28 @@ pub fn load_or_create_server_checked(
     })
 }
 
+/// Trousseau en mémoire des tests unitaires : un service `mem:…` éprouve ce chemin
+/// sans jamais écrire dans le gestionnaire d'identifiants de l'utilisateur.
+#[cfg(test)]
+fn trousseau_memoire(
+    service: &str,
+) -> Option<std::sync::MutexGuard<'static, std::collections::HashMap<String, String>>> {
+    static M: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(Default::default);
+    service
+        .starts_with("mem:")
+        .then(|| M.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
 /// Range la clé privée d'un client SORTANT (résultat de `auth pair`) au
 /// trousseau, compte `client-<hôte>:<port>` (§9). Le repli fichier est la
 /// responsabilité de l'appelant, qui connaît le `keyid`.
 pub fn store_client_key(service: &str, account: &str, block: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(mut m) = trousseau_memoire(service) {
+        m.insert(format!("{service}/{account}"), block.to_string());
+        return Ok(());
+    }
     keyring_write(service, account, block)
 }
 
@@ -262,6 +280,10 @@ pub fn store_client_key(service: &str, account: &str, block: &str) -> Result<(),
 /// `Ok(None)` = aucune entrée ; `Err` = trousseau indisponible — l'appelant
 /// bascule alors sur le repli fichier `auth/clients/<keyid>.key`.
 pub fn load_client_key(service: Option<&str>, account: &str) -> Result<Option<String>, String> {
+    #[cfg(test)]
+    if let Some((svc, m)) = service.and_then(|s| Some((s, trousseau_memoire(s)?))) {
+        return Ok(m.get(&format!("{svc}/{account}")).cloned());
+    }
     match service {
         Some(svc) => keyring_read(svc, account),
         None => Ok(None),
@@ -271,6 +293,11 @@ pub fn load_client_key(service: Option<&str>, account: &str) -> Result<Option<St
 /// Supprime la clé privée d'un client sortant du trousseau OS (best-effort :
 /// ignore une entrée absente ou un trousseau indisponible).
 pub fn delete_client_key(service: Option<&str>, account: &str) {
+    #[cfg(test)]
+    if let Some((svc, mut m)) = service.and_then(|s| Some((s, trousseau_memoire(s)?))) {
+        m.remove(&format!("{svc}/{account}"));
+        return;
+    }
     #[cfg(feature = "keyring")]
     if let Some(svc) = service {
         if let Ok(entry) = keyring_entry(svc, account) {

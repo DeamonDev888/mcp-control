@@ -4,6 +4,8 @@
 //!   affiche le CODE DE COMPARAISON, attend l'approbation locale, puis range la
 //!   clé privée au trousseau (repli fichier) et épingle l'identité du serveur.
 //! - `auth list` : clients du moteur local (`client_list`, droit `admin`).
+//! - `auth rotate [url]` : remplace la clé de ce poste par une neuve, sans
+//!   nouvelle approbation (`auth::rotate`).
 //! - `auth revoke <keyid>` : révocation immédiate (`client_revoke`).
 //! - `auth fingerprint` : empreintes de l'identité du serveur, lues dans
 //!   `config.json`. **Aucune clé privée n'est jamais exportée** (§9).
@@ -22,6 +24,7 @@ use crate::auth::secret;
 
 pub const USAGE: &str = "mcp-control auth <commande>\n\
   pair <url>         appairer ce poste avec un moteur MCP Control (http://127.0.0.1:port ou https://hôte:port)\n\
+  rotate [url]       remplacer la clé de ce poste par une neuve, mêmes droits (défaut : moteur local)\n\
   pending            lister les demandes d'appairage en attente sur le moteur local\n\
   approve <pair_id> [droits...]  approuver une demande (défaut : lecture)\n\
   reject <pair_id>   refuser une demande d'appairage en attente\n\
@@ -210,31 +213,6 @@ fn http_with_headers_timeout(
     Ok((status, head.to_string(), corps.to_string()))
 }
 
-/// Requête HTTP minimale (une connexion par appel, `Connection: close`).
-fn http(
-    host: &str,
-    port: u16,
-    method: &str,
-    path: &str,
-    body: Option<&str>,
-) -> Result<(u16, String), String> {
-    let (status, _, corps) = http_with_headers(host, port, method, path, &[], body)?;
-    Ok((status, corps))
-}
-
-fn http_json(
-    host: &str,
-    port: u16,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Result<(u16, Value), String> {
-    let texte = body.map(|b| b.to_string());
-    let (status, corps) = http(host, port, method, path, texte.as_deref())?;
-    let v: Value = serde_json::from_str(&corps).unwrap_or(Value::Null);
-    Ok((status, v))
-}
-
 /// Requête HTTP ou HTTPS (TLS 1.3) pour le protocole d'appairage (`auth pair`).
 /// Renvoie `(statut_http, corps_json, empreinte_tls_observee)`.
 fn pair_http_json(
@@ -246,11 +224,34 @@ fn pair_http_json(
     body: Option<&Value>,
     expected_tls_fp: Option<&str>,
 ) -> Result<(u16, Value, String), String> {
+    let texte = body.map(|b| b.to_string());
+    request_json(
+        is_https,
+        (host, port),
+        method,
+        path,
+        &[],
+        texte.as_deref(),
+        expected_tls_fp,
+    )
+}
+
+/// Même requête, avec un corps déjà sérialisé (il peut être signé) et des
+/// en-têtes en plus.
+fn request_json(
+    is_https: bool,
+    (host, port): (&str, u16),
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    texte: Option<&str>,
+    expected_tls_fp: Option<&str>,
+) -> Result<(u16, Value, String), String> {
     if !is_https {
-        let (status, v) = http_json(host, port, method, path, body)?;
+        let (status, _, corps) = http_with_headers(host, port, method, path, extra_headers, texte)?;
+        let v = serde_json::from_str(&corps).unwrap_or(Value::Null);
         return Ok((status, v, String::new()));
     }
-    let texte = body.map(|b| b.to_string());
     let host_hdr = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -259,14 +260,17 @@ fn pair_http_json(
     let mut req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\nAccept: application/json\r\n"
     );
-    if let Some(ref b) = texte {
+    for (name, value) in extra_headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if let Some(b) = texte {
         req.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
             b.len()
         ));
     }
     req.push_str("\r\n");
-    if let Some(ref b) = texte {
+    if let Some(b) = texte {
         req.push_str(b);
     }
     let (data, observed_fp) = crate::auth::net::https_exchange_raw(
@@ -703,6 +707,88 @@ fn cmd_pair(url: &str) -> i32 {
     );
     println!("Clé privée : {}", range.as_str());
     println!("Serveur épinglé : {} ({})", server_pub, pin_path.display());
+    0
+}
+
+/// `auth rotate [url]` : voir `auth::rotate::tourner`.
+fn cmd_rotate(url: Option<&str>) -> i32 {
+    let echec = |e: String| {
+        eprintln!("auth rotate : {e}");
+        1
+    };
+    let dir = config_dir();
+    let cible = match url {
+        Some(u) => parse_url_scheme(u).map(|(tls, h, p)| (Some(tls), h, p)),
+        None => local_port().map(|p| (None, "127.0.0.1".to_string(), p)),
+    };
+    let (tls_demande, host, port) = match cible {
+        Ok(c) => c,
+        Err(e) => {
+            echec(e);
+            return 2;
+        }
+    };
+    let tls_fp = crate::auth::net::find_existing_pin(&dir, &host, port)
+        .and_then(|p| p["tls_fp"].as_str().map(|s| s.trim().to_string()))
+        .unwrap_or_default();
+    // L'épinglage décide du transport : jamais de repli en clair, jamais de TLS
+    // sans empreinte connue.
+    let is_https = !tls_fp.is_empty();
+    if tls_demande.is_some_and(|t| t != is_https) {
+        return echec(format!(
+            "{host}:{port} n'est pas appairé avec ce schéma d'URL — vérifie l'URL ou relance auth pair"
+        ));
+    }
+    if !is_https && !crate::is_loopback_bind(&host) {
+        return echec("connexion HTTP en clair hors loopback refusée".to_string());
+    }
+    let authority = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut envoyer = |entetes: &[(String, String)], corps: &str| {
+        let refs: Vec<(&str, &str)> = entetes
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        request_json(
+            is_https,
+            (&host, port),
+            "POST",
+            crate::auth::rotate::ROUTE,
+            &refs,
+            Some(corps),
+            is_https.then_some(tls_fp.as_str()),
+        )
+        .map(|(statut, v, _)| (statut, v))
+    };
+    let bilan = match crate::auth::rotate::tourner(
+        &dir,
+        secret::service().as_deref(),
+        &host,
+        port,
+        &authority,
+        &mut envoyer,
+    ) {
+        Ok(b) => b,
+        Err(e) => return echec(format!("{e}. La clé de ce poste n'a pas changé.")),
+    };
+    println!("Nouvelle clé : {} (remplace {})", bilan.keyid, bilan.ancien);
+    println!("Droits inchangés : {}", bilan.droits.join(", "));
+    if !bilan.confirmee {
+        return echec(
+            "le serveur n'a pas confirmé. La nouvelle clé est en place et l'ancienne sera révoquée à sa première requête ; relance la commande pour finir le ménage."
+                .to_string(),
+        );
+    }
+    println!("L'ancienne clé est révoquée.");
+    if bilan.epinglages_retires > 0 {
+        println!(
+            "{} ancien(s) épinglage(s) retiré(s) de ce poste.",
+            bilan.epinglages_retires
+        );
+    }
     0
 }
 
@@ -1188,6 +1274,7 @@ pub fn run(args: &[String]) -> i32 {
                 2
             }
         },
+        Some("rotate") if args.len() <= 2 => cmd_rotate(args.get(1).map(String::as_str)),
         Some("pending") => cmd_pending(),
         Some("approve") => match args.get(1) {
             Some(pair_id) => cmd_approve(pair_id, &args[2..]),

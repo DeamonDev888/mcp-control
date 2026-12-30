@@ -144,12 +144,20 @@ impl RegistryError {
         match self {
             RegistryError::KeyidInvalide => "keyid hors grammaire mcc-",
             RegistryError::CleInvalide => "clé publique invalide",
-            RegistryError::Doublon => "keyid déjà présent au registre",
+            RegistryError::Doublon => "keyid ou clé déjà présent au registre",
             RegistryError::DroitRefuse => "droit inconnu ou réservé (admin)",
             RegistryError::Inconnu => "keyid inconnu",
             RegistryError::DejaRevoque => "clé déjà révoquée",
         }
     }
+}
+
+/// Nouvelle clé proposée par le client lui-même (`auth::rotate`), pas encore
+/// utilisée. Elle n'a aucun droit propre : ce sont ceux de la ligne qui la porte.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRotation {
+    pub keyid: String,
+    pub public_key: String,
 }
 
 /// Une ligne du registre (§3.2) : `created_at`/`last_used_at` comptent pour un
@@ -167,6 +175,7 @@ pub struct ClientRecord {
     pub rotated_to: Option<String>,
     pub paired_from: String,
     pub expires_at: Option<String>,
+    pub pending_rotation: Option<PendingRotation>,
 }
 
 impl ClientRecord {
@@ -189,6 +198,7 @@ impl ClientRecord {
             rotated_to: None,
             paired_from,
             expires_at: None,
+            pending_rotation: None,
         }
     }
 
@@ -241,6 +251,12 @@ impl ClientRecord {
         o.insert("paired_from".into(), json!(self.paired_from));
         if let Some(v) = &self.expires_at {
             o.insert("expires_at".into(), json!(v));
+        }
+        if let Some(p) = &self.pending_rotation {
+            o.insert(
+                "pending_rotation".into(),
+                json!({ "keyid": p.keyid, "public_key": p.public_key }),
+            );
         }
         Value::Object(o)
     }
@@ -306,6 +322,12 @@ impl ClientRecord {
                 .get("expires_at")
                 .and_then(|x| x.as_str())
                 .map(String::from),
+            pending_rotation: v.get("pending_rotation").and_then(|p| {
+                let keyid = p.get("keyid")?.as_str()?.to_string();
+                let public_key = p.get("public_key")?.as_str()?.to_string();
+                decode_public_key(&public_key)?;
+                valid_keyid(&keyid).then_some(PendingRotation { keyid, public_key })
+            }),
         })
     }
 }
@@ -419,7 +441,7 @@ impl AuthState {
         if rec.rights.iter().any(|r| !is_grantable(r)) {
             return Err(RegistryError::DroitRefuse);
         }
-        if self.find(&rec.keyid).is_some() {
+        if self.find(&rec.keyid).is_some() || self.find_pending(&rec.keyid).is_some() {
             return Err(RegistryError::Doublon);
         }
         self.clients.push(rec);
@@ -442,6 +464,7 @@ impl AuthState {
         if !rec.is_active() {
             return Err(RegistryError::DejaRevoque);
         }
+        rec.pending_rotation = None;
         rec.status = "revoked".to_string();
         rec.revoked_at = Some(crate::types::iso_utc(crate::types::now_ts()));
         Ok(())
@@ -463,19 +486,28 @@ impl AuthState {
         if !valid_keyid(&new_keyid) {
             return Err(RegistryError::KeyidInvalide);
         }
-        if self.find(&new_keyid).is_some() {
+        if self.find(&new_keyid).is_some()
+            || self
+                .find_pending(&new_keyid)
+                .is_some_and(|c| c.keyid != keyid)
+        {
             return Err(RegistryError::Doublon);
         }
         if decode_public_key(&public_key).is_none() {
             return Err(RegistryError::CleInvalide);
         }
-        let nouveau = ClientRecord::new(
+        let mut nouveau = ClientRecord::new(
             new_keyid,
             ancien.label.clone(),
             public_key,
             ancien.rights.clone(),
             ancien.paired_from.clone(),
         );
+        // Une clé tournée n'échappe pas à l'échéance de celle qu'elle remplace.
+        nouveau.expires_at = ancien.expires_at.clone();
+        if let Some(old) = self.find_mut(keyid) {
+            old.pending_rotation = None;
+        }
         self.insert(nouveau.clone())?;
         if let Some(old) = self.find_mut(keyid) {
             old.status = "revoked".to_string();
@@ -483,6 +515,79 @@ impl AuthState {
             old.rotated_to = Some(nouveau.keyid.clone());
         }
         Ok(nouveau)
+    }
+
+    /// Client dont la rotation vers `new_keyid` attend sa confirmation.
+    fn find_pending(&self, new_keyid: &str) -> Option<&ClientRecord> {
+        self.clients.iter().find(|c| {
+            c.pending_rotation
+                .as_ref()
+                .is_some_and(|p| p.keyid == new_keyid)
+        })
+    }
+
+    /// Note la nouvelle clé d'un client sans toucher à l'actuelle ; une demande
+    /// plus récente remplace la précédente. Rend les droits du client, inchangés.
+    /// Une clé déjà au registre, même révoquée, est refusée.
+    pub fn propose_rotation(
+        &mut self,
+        keyid: &str,
+        new_keyid: &str,
+        public_key: &str,
+    ) -> Result<Vec<String>, RegistryError> {
+        if !valid_keyid(new_keyid) {
+            return Err(RegistryError::KeyidInvalide);
+        }
+        if decode_public_key(public_key).is_none() {
+            return Err(RegistryError::CleInvalide);
+        }
+        let cle_prise = self.clients.iter().any(|c| {
+            c.public_key == public_key
+                || c.keyid != keyid
+                    && c.pending_rotation
+                        .as_ref()
+                        .is_some_and(|p| p.public_key == public_key)
+        });
+        if cle_prise
+            || self.find(new_keyid).is_some()
+            || self
+                .find_pending(new_keyid)
+                .is_some_and(|c| c.keyid != keyid)
+        {
+            return Err(RegistryError::Doublon);
+        }
+        let rec = self.find_mut(keyid).ok_or(RegistryError::Inconnu)?;
+        if !rec.is_active() {
+            return Err(RegistryError::DejaRevoque);
+        }
+        rec.pending_rotation = Some(PendingRotation {
+            keyid: new_keyid.to_string(),
+            public_key: public_key.to_string(),
+        });
+        Ok(rec.rights.clone())
+    }
+
+    /// La nouvelle clé vient de signer : elle remplace l'ancienne, dont le `keyid`
+    /// est rendu. `None` si aucune rotation n'attend `new_keyid`.
+    pub fn confirm_rotation(&mut self, new_keyid: &str) -> Option<String> {
+        let (ancien, p) = self
+            .find_pending(new_keyid)
+            .and_then(|c| Some((c.keyid.clone(), c.pending_rotation.clone()?)))?;
+        self.rotate(&ancien, p.keyid, p.public_key).ok()?;
+        Some(ancien)
+    }
+
+    /// Ligne qui répond pour `keyid` : la sienne, ou celle du client qui attend la
+    /// confirmation de cette nouvelle clé, avec les mêmes droits et le même état.
+    fn resolve(&self, keyid: &str) -> Option<ClientRecord> {
+        if let Some(rec) = self.find(keyid) {
+            return Some(rec.clone());
+        }
+        let mut rec = self.find_pending(keyid)?.clone();
+        let p = rec.pending_rotation.take()?;
+        rec.keyid = p.keyid;
+        rec.public_key = p.public_key;
+        Some(rec)
     }
 }
 
@@ -532,7 +637,7 @@ impl litemcp::auth::sign::KeyStore for RegistryStore {
         // elle coûte un Ed25519, et la fenêtre locale lit les mêmes réglages.
         let rec = {
             let settings = lockv(&self.state.settings);
-            settings.auth.find(keyid).cloned()
+            settings.auth.resolve(keyid)
         };
         let Some(rec) = rec else {
             verification_fantome();

@@ -2009,8 +2009,17 @@ fn spawn_hidden_cmd(bin: &str) -> Command {
 /// Appaire un poste client via le vrai CLI `mcp-control auth pair` dans un
 /// répertoire isolé (`MCC_CONFIG` + `MCC_KEYRING_SERVICE=""`) et rend son `keyid`.
 fn appairer_cli(e: &Engine, client_cfg: &std::path::Path, rights: &[&str]) -> String {
+    appairer_cli_url(e, e.base_url(), client_cfg, rights)
+}
+
+fn appairer_cli_url(
+    e: &Engine,
+    url: &str,
+    client_cfg: &std::path::Path,
+    rights: &[&str],
+) -> String {
     let enfant = spawn_hidden_cmd(env!("CARGO_BIN_EXE_mcp-control"))
-        .args(["auth", "pair", e.base_url()])
+        .args(["auth", "pair", url])
         .env("MCC_CONFIG", client_cfg)
         .env("MCC_KEYRING_SERVICE", "")
         .stdout(Stdio::piped())
@@ -4187,4 +4196,327 @@ fn r5_cli_auth_list_et_auth_revoke_via_session_locale() {
         apres.status,
         apres.text()
     );
+}
+
+// =====================================================================
+// Rotation de clé : `mcp-control auth rotate` et `POST /auth/rotate`
+// =====================================================================
+
+/// Lance `mcp-control <args>` avec la configuration du poste client de test.
+fn cli_client(client_cfg: &std::path::Path, args: &[&str]) -> std::process::Output {
+    spawn_hidden_cmd(env!("CARGO_BIN_EXE_mcp-control"))
+        .args(args)
+        .env("MCC_CONFIG", client_cfg)
+        .env("MCC_KEYRING_SERVICE", "")
+        .env("MCC_NO_LOCAL_DISCOVERY", "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("lancement du CLI")
+}
+
+/// Clé rangée par le CLI pour `keyid` (repli fichier des tests).
+fn signer_du_poste(client_dir: &std::path::Path, keyid: &str) -> Signer {
+    let bloc = std::fs::read_to_string(
+        client_dir
+            .join("auth")
+            .join("clients")
+            .join(format!("{keyid}.key")),
+    )
+    .expect("clé du poste");
+    Signer::new(SigningKey::import(&bloc).expect("clé lisible")).with_keyid(keyid)
+}
+
+/// Fichiers d'identité du poste client, triés.
+fn identites_du_poste(client_dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(client_dir.join("auth").join("clients"))
+        .expect("dossier des clés du poste")
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+/// `POST /auth/rotate` ; `signer` absent = requête non signée.
+fn post_rotate(e: &Engine, signer: Option<&Signer>, corps: &Value) -> Resp {
+    let authority = format!("127.0.0.1:{}", e.port);
+    let body = corps.to_string();
+    let base = [
+        ("Content-Type", "application/json"),
+        ("Mcp-Method", "auth/rotate"),
+    ];
+    let signes = signer.map(|s| {
+        s.headers(&RequestToSign::new(
+            "POST",
+            "/auth/rotate",
+            &authority,
+            &base,
+            body.as_bytes(),
+        ))
+    });
+    let mut entetes = base.to_vec();
+    if let Some(s) = &signes {
+        entetes.extend(s.iter());
+    }
+    e.send(
+        "127.0.0.1",
+        e.port,
+        "POST",
+        "/auth/rotate",
+        &entetes,
+        Some(body.as_bytes()),
+        SignMode::None,
+    )
+}
+
+fn demande_rotation(keyid: &str, cle: &SigningKey) -> Value {
+    json!({
+        "method": "auth/rotate",
+        "params": {
+            "new_keyid": keyid,
+            "public_key": hex_bytes(&cle.verifying_key().to_bytes()),
+        },
+    })
+}
+
+/// Rotation de bout en bout, un pont ouvert pendant toute l'opération :
+/// - refus : requête non signée, session locale seule, clé inconnue, droits
+///   demandés dans le corps ; aucun ne change le registre ;
+/// - demande interrompue avant la fin, puis redémarrage du moteur : la clé du
+///   poste marche toujours ;
+/// - `auth rotate` : mêmes droits, ancienne clé refusée partout, un seul
+///   épinglage, pont ouvert qui continue avec la nouvelle clé.
+#[test]
+fn rotation_de_cle_bout_en_bout_et_refus() {
+    use std::io::{BufRead as _, Write as _};
+    let _garde = serial_guard();
+    let mut e = engine();
+    let client_dir =
+        std::env::temp_dir().join(format!("mcc-e2e-rotate-{}-{}", std::process::id(), e.port));
+    let _ = std::fs::remove_dir_all(&client_dir);
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let client_cfg = client_dir.join("config.json");
+    std::fs::write(
+        &client_cfg,
+        json!({ "settings": { "ui_port": e.port } }).to_string(),
+    )
+    .unwrap();
+
+    let sans_appairage = cli_client(&client_cfg, &["auth", "rotate", e.base_url()]);
+    assert!(!sans_appairage.status.success(), "rien à tourner sans clé");
+
+    let ancien = appairer_cli(&e, &client_cfg, &["lecture"]);
+    let ancienne = signer_du_poste(&client_dir, &ancien);
+    let liste = |e: &Engine, s: &Signer| {
+        post_mcp_signe(e, s, "127.0.0.1", &corps_tools_list(1), None, None)
+    };
+    assert_eq!(liste(&e, &ancienne).status, 200);
+
+    // --- Refus : rien ne bouge au registre.
+    let avant: Vec<Value> = clients(&e);
+    let cle = SigningKey::generate();
+    let neuf = nouveau_keyid();
+    let demande = demande_rotation(&neuf, &cle);
+    let r = post_rotate(&e, None, &demande);
+    assert_eq!(r.status, 401, "non signée : {}", r.text());
+    assert!(r.header("WWW-Authenticate").is_some());
+    let session = e.send(
+        "127.0.0.1",
+        e.port,
+        "POST",
+        "/auth/rotate",
+        &[
+            ("Content-Type", "application/json"),
+            ("Mcp-Method", "auth/rotate"),
+            ("X-MCC-Session", e.session_secret().unwrap_or("")),
+        ],
+        Some(demande.to_string().as_bytes()),
+        SignMode::Auto,
+    );
+    assert_eq!(
+        session.status, 401,
+        "la session locale n'ouvre pas la route"
+    );
+    let intrus = Signer::new(SigningKey::generate()).with_keyid(ancien.clone());
+    assert_eq!(post_rotate(&e, Some(&intrus), &demande).status, 401);
+    let mut escalade = demande.clone();
+    escalade["params"]["rights"] = json!(["lecture", "pilotage", "execution"]);
+    let r = post_rotate(&e, Some(&ancienne), &escalade);
+    assert_eq!(r.status, 400, "droits demandés : {}", r.text());
+    let mut escalade = demande.clone();
+    escalade["rights"] = json!(["admin"]);
+    assert_eq!(post_rotate(&e, Some(&ancienne), &escalade).status, 400);
+    assert_eq!(e.get("/auth/rotate").status, 405);
+    let droits = |v: &[Value]| -> Vec<(Value, Value, Value)> {
+        v.iter()
+            .map(|c| (c["keyid"].clone(), c["rights"].clone(), c["status"].clone()))
+            .collect()
+    };
+    assert_eq!(
+        droits(&clients(&e)),
+        droits(&avant),
+        "un refus ne change rien"
+    );
+
+    // --- Demande acceptée puis client coupé : la clé du poste reste bonne, même
+    // après un redémarrage du moteur.
+    let r = post_rotate(&e, Some(&ancienne), &demande);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["status"], json!("pending"));
+    assert_eq!(r.json()["rights"], json!(["lecture"]));
+    assert_eq!(liste(&e, &ancienne).status, 200);
+    e.restart().expect("redémarrage du moteur");
+    // Une signature datée de la seconde du démarrage peut être refusée.
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(liste(&e, &ancienne).status, 200, "après redémarrage");
+
+    // --- Pont ouvert avec la clé actuelle.
+    let mut pont = spawn_hidden_cmd(env!("CARGO_BIN_EXE_mcp-control"))
+        .args(["bridge", "--url", e.base_url()])
+        .env("MCC_CONFIG", &client_cfg)
+        .env("MCC_KEYRING_SERVICE", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("lancement bridge");
+    let mut entree = pont.stdin.take().unwrap();
+    let mut sortie = std::io::BufReader::new(pont.stdout.take().unwrap());
+    let mut demander_au_pont = |id: u64| -> Value {
+        writeln!(entree, "{}", corps_tools_list(id)).unwrap();
+        entree.flush().unwrap();
+        let mut ligne = String::new();
+        sortie.read_line(&mut ligne).unwrap();
+        serde_json::from_str(&ligne).unwrap_or_else(|err| panic!("{err} : {ligne}"))
+    };
+    assert!(demander_au_pont(1).get("result").is_some());
+
+    // --- La vraie commande, sans URL (port lu dans la configuration).
+    let out = cli_client(&client_cfg, &["auth", "rotate"]);
+    let texte = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "auth rotate : {texte}");
+    assert!(!texte.contains("PRIVATE KEY"), "clé privée affichée");
+    let fichiers = identites_du_poste(&client_dir);
+    assert_eq!(fichiers.len(), 2, "une clé, un épinglage : {fichiers:?}");
+    let courant = fichiers[0].trim_end_matches(".key").to_string();
+    assert_ne!(courant, ancien);
+    assert_eq!(fichiers[1], format!("{courant}.pin.json"));
+    let nouvelle = signer_du_poste(&client_dir, &courant);
+
+    // Ancienne clé refusée partout ; la clé abandonnée plus haut ne vaut rien.
+    assert_eq!(liste(&e, &ancienne).status, 401);
+    let autre = demande_rotation(&nouveau_keyid(), &SigningKey::generate());
+    assert_eq!(post_rotate(&e, Some(&ancienne), &autre).status, 401);
+    let abandonnee = Signer::new(cle).with_keyid(neuf);
+    assert_eq!(liste(&e, &abandonnee).status, 401);
+
+    // Nouvelle clé : exactement les mêmes droits.
+    let r = liste(&e, &nouvelle);
+    assert_eq!((r.status, nombre_outils(&r)), (200, 10), "{}", r.text());
+    let r = post_mcp_signe(
+        &e,
+        &nouvelle,
+        "127.0.0.1",
+        &corps_tool("toggle_server", json!({"id": "x"}), 3),
+        None,
+        None,
+    );
+    assert!(est_refus_droit(&r), "{} {}", r.status, r.text());
+    let registre = clients(&e);
+    let ligne = |k: &str| {
+        registre
+            .iter()
+            .find(|c| c["keyid"] == json!(k))
+            .cloned()
+            .unwrap_or_else(|| panic!("{k} absent : {registre:?}"))
+    };
+    assert_eq!(ligne(&courant)["rights"], json!(["lecture"]));
+    assert_eq!(ligne(&courant)["status"], json!("active"));
+    assert_eq!(ligne(&ancien)["status"], json!("revoked"));
+    assert_eq!(ligne(&ancien)["rotated_to"], json!(courant));
+
+    // Le pont déjà ouvert reprend la nouvelle clé tout seul.
+    let v = demander_au_pont(2);
+    assert_eq!(
+        v["result"]["tools"].as_array().map(Vec::len),
+        Some(10),
+        "{v}"
+    );
+    let _ = demander_au_pont;
+    drop(entree);
+    let _ = pont.wait();
+
+    // Rotation durable, et répétable.
+    e.restart().expect("second redémarrage");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(liste(&e, &ancienne).status, 401);
+    assert_eq!(liste(&e, &nouvelle).status, 200);
+    let out = cli_client(&client_cfg, &["auth", "rotate", e.base_url()]);
+    assert!(out.status.success(), "seconde rotation");
+    assert_eq!(liste(&e, &nouvelle).status, 401);
+
+    // Révoquée par l'administrateur : la commande échoue et garde ses fichiers.
+    let fichiers = identites_du_poste(&client_dir);
+    let courant = fichiers[0].trim_end_matches(".key");
+    let rev = e.action(&json!({ "action": "client_revoke", "keyid": courant }));
+    assert_eq!(rev["ok"], json!(true), "{rev}");
+    let out = cli_client(&client_cfg, &["auth", "rotate"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(identites_du_poste(&client_dir), fichiers);
+    let _ = std::fs::remove_dir_all(&client_dir);
+}
+
+/// Même rotation à travers TLS 1.3 épinglé, sur l'adresse LAN de la machine.
+#[cfg(feature = "tls")]
+#[test]
+fn rotation_de_cle_en_tls_epingle() {
+    let _garde = serial_guard();
+    let mut e = spawn(EngineCfg {
+        ui_port: free_port(),
+        ui_bind: "0.0.0.0",
+        api_access: None,
+    })
+    .expect("spawn moteur TLS LAN");
+    e.wait_ready(Duration::from_secs(30)).expect("moteur prêt");
+    let Some(lan) = e.lan_ip() else {
+        eprintln!("SKIP rotation_de_cle_en_tls_epingle : aucune IP LAN");
+        return;
+    };
+    let url = format!("https://{lan}:{}", e.port);
+    let client_dir =
+        std::env::temp_dir().join(format!("mcc-e2e-rottls-{}-{}", std::process::id(), e.port));
+    let _ = std::fs::remove_dir_all(&client_dir);
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let client_cfg = client_dir.join("config.json");
+    let ancien = appairer_cli_url(&e, &url, &client_cfg, &["lecture"]);
+
+    // Jamais de repli en clair vers un serveur épinglé en TLS.
+    let clair = cli_client(
+        &client_cfg,
+        &["auth", "rotate", &url.replace("https", "http")],
+    );
+    assert!(!clair.status.success());
+    let out = cli_client(&client_cfg, &["auth", "rotate", &url]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let fichiers = identites_du_poste(&client_dir);
+    assert_eq!(fichiers.len(), 2, "{fichiers:?}");
+    let registre = clients(&e);
+    let ancienne = registre
+        .iter()
+        .find(|c| c["keyid"] == json!(ancien))
+        .unwrap();
+    assert_eq!(ancienne["status"], json!("revoked"));
+    assert_eq!(
+        fichiers[0],
+        format!("{}.key", ancienne["rotated_to"].as_str().unwrap())
+    );
+    let _ = std::fs::remove_dir_all(&client_dir);
 }
