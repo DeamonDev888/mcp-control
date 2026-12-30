@@ -7523,3 +7523,29 @@ fn set_env_refuse_les_demandes_invalides_sans_rien_changer() {
     assert_eq!(rep["env_names"], json!(["A"]), "{rep}");
     let _ = std::fs::remove_file(&path);
 }
+
+/// Un dépôt git du catalogue est exécuté tel quel : il doit désigner un commit
+/// précis, jamais une branche que son auteur (ou un attaquant) peut changer.
+#[test]
+fn catalogue_git_toujours_fixe_a_un_commit() {
+    let mut vus = 0;
+    for it in all_store_items() {
+        for a in it.args {
+            let reference = if a.starts_with("github:") {
+                a.rsplit_once('#').map(|(_, r)| r)
+            } else if a.contains("git+") || a.contains("://github.com/") {
+                a.rsplit_once('@').map(|(_, r)| r)
+            } else {
+                continue;
+            };
+            vus += 1;
+            assert!(
+                reference
+                    .is_some_and(|r| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit())),
+                "{} : `{a}` ne désigne pas un commit",
+                it.id
+            );
+        }
+    }
+    assert!(vus >= 10, "le filtre ne voit plus les entrées git ({vus})");
+}

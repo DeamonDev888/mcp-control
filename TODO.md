@@ -259,7 +259,7 @@ Légende :
   - **Constat** : `src/auth/session.rs:64, 278-326` partage le plafond `MAX_SESSIONS = 8` entre les onglets UI (TTL 12–24 h) et les commandes CLI d'urgence (`auth revoke <keyid>`), et détruit le jeton `bootstraps.remove(idx)` (`line 286`) *avant* de tester `sessions.len() >= MAX_SESSIONS`.
   - **Correction** : séparer la réserve de sessions CLI éphémères (`MAX_EPHEMERAL_SESSIONS = 4` avec éviction FIFO) du plafond UI, et vérifier la capacité avant de consommer le jeton bootstrap.
 
-- [ ] **[AU-C08] [P1 · M] Compléter le flux de rotation de clé (`mcp-control auth rotate`), `"public_key"` dans `auth pair` et le nettoyage des `.pin.json`**
+- [x] **[AU-C08] [P1 · M] Compléter le flux de rotation de clé (`mcp-control auth rotate`), `"public_key"` dans `auth pair` et le nettoyage des `.pin.json`**
   - **Constat** :
     1. Aucune commande CLI `mcp-control auth rotate` n'existe pour générer la nouvelle paire Ed25519, mettre à jour le Keyring et le `.pin.json` (l'UI `client_rotate` exige un copier-coller manuel de 64 hex, `src/ui/app.js:4984-5003`).
     2. `cmd_pair` (`src/auth/cli.rs:627-636`) omet `"public_key"` dans `<keyid>.pin.json` (cassant `server_auth_env` et `auth_fingerprint`), et `handle_server_pair` (`src/auth/net.rs:1301-1340`) écrase le Keyring sans purger les anciens `.pin.json` du même `(host, port)`.
@@ -297,7 +297,7 @@ Légende :
   - **Constat** : `src/manage/actions.rs:2206-2235` bloque `--package`, `--from`, `--with`, `--index-url`, mais laisse passer des flags critiques de `uvx`/`npx` tels que `--python=<binaire_arbitraire>`, `-f` / `--find-links`, `--config-file`, `--directory`, `--script-shell` ou `--userconfig`, permettant de détourner l'exécutable lancé via `install_store` / `install_store_server`.
   - **Correction** : comme `extra_args` ne sert qu'aux arguments positionnels (ex. URL PostgreSQL ou chemin de base SQLite), rejeter **tout** élément de `extra_args` commençant par `'-'` (et n'autoriser `extra_args` non vide que sur les items du catalogue déclarant explicitement accepter un argument positionnel).
 
-- [ ] **[BT-C03] [P1 · M] Épingler les versions/commits des 14 serveurs `git+https://...` / `github:...` et des paquets `@latest` du catalogue**
+- [x] **[BT-C03] [P1 · M] Épingler les versions/commits des 14 serveurs `git+https://...` / `github:...` et des paquets `@latest` du catalogue**
   - **Constat** : 14 entrées dans `src/store_github.rs` (`lines 64, 88, 100, 112, 136, 152, 164, 184, 196, 213, 239, 253, 283, 299`) exécutent `uvx --from git+https://github.com/owner/repo` ou `npx -y github:owner/repo` directement sur la branche `HEAD` distante non épinglée, et plusieurs entrées `store.rs`/`store_aitmpl.rs` utilisent `@latest`. En cas de compromission d'un dépôt tiers ou d'un commit cassant sur `main`, du code arbitraire non audité est exécuté sur la machine de l'utilisateur.
   - **Correction** : épingler chaque entrée Git sur un tag de release vérifié ou un SHA de commit immuable (`git+https://github.com/owner/repo@<commit_sha>`) et remplacer `@latest` par des versions majeures/exactes testées.
 
@@ -305,7 +305,7 @@ Légende :
   - **Constat** : `sqlite` (`src/manage/store.rs:137`) passe `test.db` et `at-memex` (`src/store_aitmpl.rs:175`) passe `--repo .` avec `workdir: None`. Quand MCP Control démarre via la clé `Run` du registre Windows, le répertoire courant est `C:\Windows\System32` (ou `C:\Program Files\...`) → `PermissionDenied` immédiat.
   - **Correction** : définir un répertoire de données dédié sous `<config_dir>/data/<server_id>/` comme `workdir` par défaut des serveurs Boutique (ou demander le chemin DB/dossier à l'installation comme pour `postgres`).
 
-- [ ] **[BT-C05] [P1 · M] Ajouter l'édition des variables d'environnement (`env`) d'un serveur installé sans désinstallation complète**
+- [x] **[BT-C05] [P1 · M] Ajouter l'édition des variables d'environnement (`env`) d'un serveur installé sans désinstallation complète**
   - **Constat** : une fois un serveur Boutique installé, rappeler `install_store` renvoie `"déjà installé"` sans mettre à jour `env` (`src/manage/actions.rs:2248-2294`), et la vue Détail (`src/ui/app.js:2265-2282`) n'offre aucun éditeur de variables `env` : l'utilisateur voulant corriger une clé API (`GITHUB_TOKEN`, `BRAVE_API_KEY`…) est obligé de cliquer sur « Désinstaller » (qui supprime tout le cache `npx`/`uvx`) puis de réinstaller.
   - **Correction** : ajouter une action `set_server_env` (masquant les valeurs secrètes déjà saisies en UI, ne renvoyant jamais les secrets en clair dans `/api/state`) accessible depuis la vue Détail et depuis la carte Boutique d'un serveur déjà installé.
 
