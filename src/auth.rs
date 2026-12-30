@@ -21,6 +21,7 @@ pub mod confirm;
 pub mod net;
 pub mod pair;
 pub mod registry;
+pub mod rotate;
 pub mod secret;
 pub mod session;
 pub mod throttle;

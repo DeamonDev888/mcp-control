@@ -948,6 +948,7 @@ async function configureEnvServer(sid, targetHost) {
     label: k,
     type: 'password',
     placeholder: existingEnv.has(k) ? 'D\u00e9j\u00e0 d\u00e9finie \u2014 laisser vide pour conserver' : ('Collez la valeur de ' + k),
+    removable: existingEnv.has(k),
   }));
   inputs.push({
     id: 'extra_env',
@@ -957,25 +958,35 @@ async function configureEnvServer(sid, targetHost) {
     placeholder: 'MA_CLE=ma_valeur',
   });
   const res = await askConfirm({
-    title: 'Identifiants \u2014 ' + ((srv && srv.label) || sid) + (host !== 'local' ? (' (' + host + ')') : ''),
-    msg: 'Renseignez les variables d\u2019environnement requises pour ce serveur (les champs laiss\u00e9s vides conservent leur valeur actuelle) :',
+    title: 'Variables d\u2019environnement \u2014 ' + ((srv && srv.label) || sid) + (host !== 'local' ? (' (' + host + ')') : ''),
+    msg: 'Ajoutez, remplacez ou supprimez les variables d\u2019environnement de ce serveur. Les valeurs enregistr\u00e9es ne sont jamais affich\u00e9es ; un champ laiss\u00e9 vide conserve la sienne.',
     detail: (srv && srv.last_error) ? ('Dernier message : ' + srv.last_error) : ((item && item.desc) || ''),
     inputs,
+    // Une variable cochée « Supprimer » ne peut plus recevoir de valeur.
+    onChange: (e, dlg) => {
+      const cible = e.target && e.target.dataset ? e.target.dataset.rmFor : '';
+      const champ = cible ? document.getElementById(cible) : null;
+      if (champ && dlg.contains(champ)) champ.disabled = e.target.checked;
+    },
     okLabel: 'Enregistrer et red\u00e9marrer',
   });
   if (!res || typeof res !== 'object') return;
   const env = {};
+  const unset = [];
   keys.forEach(k => {
+    if (res['env_' + k + '__rm']) { unset.push(k); return; }
     const v = (res['env_' + k] || '').trim();
     if (v) env[k] = v;
   });
   const raw = (res.extra_env || '').trim();
+  if (!Object.keys(env).length && !unset.length && !raw) { toast('Aucune variable modifi\u00e9e', 'warn', 3000); return; }
   const body = {action: 'set_env', id: sid, env};
   if (host !== 'local') body.host = host;
   if (raw) body.raw = raw;
+  if (unset.length) body.unset = unset;
   const j = await postAction(body, {quiet: true});
   if (j.ok) {
-    toast('Identifiants enregistr\u00e9s \u2014 red\u00e9marrage en cours\u2026', 'ok');
+    toast('Variables enregistr\u00e9es \u2014 red\u00e9marrage en cours\u2026', 'ok');
     await load();
     if (host === 'local' && selectedId === sid) await select(sid);
     renderStoreItems();

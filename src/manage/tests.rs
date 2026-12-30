@@ -7478,3 +7478,48 @@ fn le_port_de_repli_nest_pas_enregistre() {
     assert_eq!(super::port_moteur(&chemin), Some(5091));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `set_env` : une demande partiellement invalide est refusée en entier, et un
+/// serveur sans commande de lancement n'a aucun environnement à modifier.
+#[test]
+fn set_env_refuse_les_demandes_invalides_sans_rien_changer() {
+    let path = tmp_config(
+        "cfg_set_env_refus.json",
+        Some(
+            r#"{"servers":[
+              {"id":"std","label":"std","transport":"stdio","program":"node","args":[],"env":{"A":"1","nom importé":"2"}},
+              {"id":"web","label":"web","transport":"http","host":"127.0.0.1","port":39999,"path":"/mcp"}]}"#,
+        ),
+    );
+    let state = state_lot3(&path);
+    *lockv(&state.servers) = load_config(&path).0;
+    let env_de = |state: &Arc<AppState>| {
+        let servers = lockv(&state.servers);
+        let srv = servers.iter().find(|s| s.id == "std").unwrap();
+        let Transport::Stdio { env, .. } = &srv.transport else {
+            panic!("Stdio attendu");
+        };
+        assert_eq!(&srv.start_cmd.as_ref().unwrap().env, env);
+        env.clone()
+    };
+    let avant = env_de(&state);
+    for corps in [
+        r#"{"action":"set_env","id":"std"}"#,
+        r#"{"action":"set_env","id":"std","env":{"A":3}}"#,
+        r#"{"action":"set_env","id":"std","env":{"A":"9"},"unset":[null]}"#,
+        r#"{"action":"set_env","id":"std","env":{"A":"9"},"unset":"A"}"#,
+        r#"{"action":"set_env","id":"web","env":{"A":"9"}}"#,
+        r#"{"action":"set_env","id":"absent","env":{"A":"9"}}"#,
+    ] {
+        let rep = handle_action(&state, corps);
+        assert_eq!(rep["ok"], json!(false), "{corps} → {rep}");
+    }
+    assert_eq!(env_de(&state), avant);
+    // Un nom hors grammaire venu d'un import reste supprimable.
+    let rep = handle_action(
+        &state,
+        r#"{"action":"set_env","id":"std","unset":["nom importé"]}"#,
+    );
+    assert_eq!(rep["env_names"], json!(["A"]), "{rep}");
+    let _ = std::fs::remove_file(&path);
+}

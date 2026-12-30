@@ -861,6 +861,7 @@ fn reason_phrase(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         406 => "Not Acceptable",
+        409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         429 => "Too Many Requests",
@@ -2164,7 +2165,9 @@ fn serve_request(
     };
     // R-1 : le port de `Host` doit correspondre au `ui_port` de cette instance
     // (ferme le rejeu inter-ports / inter-instances sur `/mcp` et `/mcp/s/*`).
-    let gated = gated.and_then(|()| check_host_port(&headers, ui_port, is_mcp_route));
+    let is_rotate_route = bare_route == auth::rotate::ROUTE;
+    let gated =
+        gated.and_then(|()| check_host_port(&headers, ui_port, is_mcp_route || is_rotate_route));
     // limiteur de débit /api/hello (audit 05 #6) : hors loopback, une adresse
     // ne peut plus remplir la table de nonces à outrance. Le loopback est
     // exempté : la fenêtre locale et le harnais e2e sondent /api/hello en rafale.
@@ -2256,6 +2259,10 @@ fn serve_request(
                     reply
                 }
             }
+        }
+        // Rotation de clé : signée comme `/mcp`, seule route `/auth/*` authentifiée.
+        Ok(()) if is_rotate_route => {
+            auth::rotate::serve(&state, &method, &path, &headers, &body, peer_ip)
         }
         Ok(()) => {
             let if_none_match = headers

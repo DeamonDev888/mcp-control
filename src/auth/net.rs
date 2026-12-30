@@ -709,6 +709,9 @@ pub struct OutboundIdentity {
     pub server_pub: String,
     pub tls_fp: String,
     pub pinned: Option<PinnedServer>,
+    /// Le trousseau a une clé pour ce serveur, même périmée (rotation interrompue) :
+    /// ce poste y range ses clés, pas dans des fichiers.
+    pub uses_keyring: bool,
 }
 
 impl OutboundIdentity {
@@ -946,6 +949,58 @@ pub fn outbound_identity_for_dir(
     host: &str,
     port: u16,
 ) -> Result<Option<OutboundIdentity>, String> {
+    outbound_identity_with(config_dir, secret::service().as_deref(), host, port)
+}
+
+/// Comptes du trousseau où peut se trouver la clé cliente d'un serveur : l'hôte
+/// demandé, sa forme normalisée, puis l'hôte écrit dans l'épinglage.
+fn comptes_client(host: &str, port: u16, pin_host: &str) -> Vec<String> {
+    let mut comptes = Vec::new();
+    for h in [host, normalize_host(host).as_str(), pin_host] {
+        let compte = format!("client-{h}:{port}");
+        if !h.is_empty() && !comptes.contains(&compte) {
+            comptes.push(compte);
+        }
+    }
+    comptes
+}
+
+/// Fin d'une rotation : range la nouvelle clé au trousseau à la place de
+/// l'ancienne, puis efface sa copie fichier. Au moindre doute le fichier reste :
+/// [`outbound_identity_with`] y retrouve la clé.
+pub(crate) fn ranger_cle_au_trousseau(
+    svc: &str,
+    pin_host: &str,
+    host: &str,
+    port: u16,
+    bloc: &str,
+    fichier: &Path,
+) {
+    let compte = format!("client-{pin_host}:{port}");
+    if secret::store_client_key(svc, &compte, bloc).is_err()
+        || secret::load_client_key(Some(svc), &compte)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some(bloc)
+    {
+        return;
+    }
+    let _ = std::fs::remove_file(fichier);
+    for autre in comptes_client(host, port, pin_host) {
+        if autre != compte {
+            secret::delete_client_key(Some(svc), &autre);
+        }
+    }
+}
+
+/// Variante à service de trousseau explicite (`None` = fichiers seulement).
+pub(crate) fn outbound_identity_with(
+    config_dir: &Path,
+    svc: Option<&str>,
+    host: &str,
+    port: u16,
+) -> Result<Option<OutboundIdentity>, String> {
     let Some(pin) = find_existing_pin(config_dir, host, port) else {
         return Ok(None);
     };
@@ -980,20 +1035,24 @@ pub fn outbound_identity_for_dir(
         .trim()
         .to_string();
 
-    let svc = secret::service();
-    let mut candidates = vec![format!("client-{host}:{port}")];
-    let norm = normalize_host(host);
-    let norm_acct = format!("client-{norm}:{port}");
-    if !candidates.contains(&norm_acct) {
-        candidates.push(norm_acct);
-    }
-    let mut block: Option<String> = None;
-    for acct in &candidates {
-        if let Ok(Some(b)) = secret::load_client_key(svc.as_deref(), acct) {
-            block = Some(b);
-            break;
-        }
-    }
+    // Le compte du trousseau est nommé par serveur, pas par clé : pendant une
+    // rotation il porte encore l'ancienne. Seule compte celle de l'épinglage.
+    let attendue = pin
+        .get("public_key")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim();
+    let pin_host = pin.get("host").and_then(|x| x.as_str()).unwrap_or("");
+    let blocs: Vec<String> = comptes_client(host, port, pin_host)
+        .iter()
+        .filter_map(|acct| secret::load_client_key(svc, acct).ok().flatten())
+        .collect();
+    let uses_keyring = !blocs.is_empty();
+    let block = blocs.into_iter().find(|b| {
+        attendue.is_empty()
+            || SigningKey::import(b)
+                .is_ok_and(|k| crate::crypto::hex(&k.verifying_key().to_bytes()) == attendue)
+    });
     let block = match block {
         Some(b) => b,
         None => {
@@ -1014,6 +1073,7 @@ pub fn outbound_identity_for_dir(
         server_pub,
         tls_fp,
         pinned,
+        uses_keyring,
     }))
 }
 

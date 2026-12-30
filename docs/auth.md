@@ -104,7 +104,7 @@ Un client qui n'applique pas ces dix points ne se connecte pas. MCP Control ne t
 
 | Point | Valeur fixée | Pourquoi |
 |---|---|---|
-| Chemins couverts | `/mcp` exactement, en `POST`. Aucune autre route n'accepte de signature ; une requête signée vers un autre chemin rend 404 **avant** vérification. | Un seul point d'entrée signé : moins de surface (DA2). |
+| Chemins couverts | `/mcp` et ses montages `/mcp/s/<id>`, plus `/auth/rotate` (§3.5), en `POST`. Aucune autre route n'accepte de signature. | Peu de points d'entrée signés : moins de surface (DA2). |
 | `@authority` attendue | La valeur du `Host` reçu, qui DOIT être unique (doublon → `400`), figurer dans `allowed_hosts` (interfaces locales + `allowed_origins`), et porter exactement `ui_port` (port différent → `403`, port mal formé → `400` ; sur `/mcp`, `Host` sans port refusé en `403` hors ports par défaut `80`/`443`). `X-Forwarded-*` n'est jamais lu. | Empêche le rejeu inter-instances / inter-ports (`R-1`) et le rebinding DNS ; pas de proxy supposé. |
 | Fenêtre d'horloge & redémarrage | ±60 s, non élargie. De plus, le moteur enregistre `BOOT_TS` au démarrage et rejette en `401` uniforme toute requête `/mcp` signée dont `created < boot_ts` (`R-2`). Un refus `clock_skew` est journalisé avec l'écart, jamais renvoyé au client. | Ferme le rejeu dans la fenêtre ±60 s après un redémarrage du moteur, sans E/S disque. |
 | Cadrage & en-têtes critiques | Tout doublon de `Host`, `Origin`, `X-MCC-Session`, cookie `mcc_session=` ou `Content-Length`, ainsi qu'un `Content-Length` non numérique ou `Transfer-Encoding: chunked`, est rejeté en `400 Bad Request` (`R-3`). | Conformité RFC 9110 §7.2 ; prévient toute désynchronisation d'analyse. |
@@ -138,14 +138,15 @@ Un client qui n'applique pas ces dix points ne se connecte pas. MCP Control ne t
 | `status` | `active` \| `revoked` | `revoked` = refus à la requête suivante (lib §4). |
 | `revoked_at`, `rotated_to` | optionnels | Traçabilité d'une révocation ou d'une rotation. |
 | `paired_from` | adresse IP | Celle de la demande d'appairage, affichée à l'approbation. |
-| `expires_at` | optionnel | Absent par défaut : une clé n'expire pas seule. |
+| `expires_at` | optionnel | Absent par défaut : une clé n'expire pas seule. Conservé par une rotation. |
+| `pending_rotation` | optionnel | `{ keyid, public_key }` : nouvelle clé proposée par le client, pas encore utilisée (§3.5). |
 
 ### 3.3 Cycle de vie
 
 - **Appairage** : demande valable 2 minutes, 16 demandes en attente au plus (la plus ancienne évincée), 5 demandes par
   adresse et par minute. Rien n'est accordé avant une approbation locale.
-- **Rotation** (`client_rotate`) : nouveau `keyid`, mêmes droits, ancien passé `revoked` avec `rotated_to`. Un client ne
-  peut pas demander sa propre rotation depuis `/mcp` : c'est une action de la fenêtre locale (droit `admin`).
+- **Rotation** : nouveau `keyid`, mêmes droits, même `expires_at`, ancien passé `revoked` avec `rotated_to`. Deux
+  entrées : le client lui-même (`mcp-control auth rotate`, §3.5) ou la fenêtre locale (`client_rotate`, droit `admin`).
 - **Révocation** (`client_revoke`) : immédiate, à la requête suivante ; testé au lot M1.
 - **Expiration** : aucune par défaut ; l'écran « Accès » signale les clés sans usage depuis 180 jours, sans jamais
   révoquer d'office. Le grant de confirmation, lui, expire (10 min, §5), et la demande d'appairage aussi (2 min).
@@ -174,6 +175,37 @@ Tous les messages sont en JSON, sur le même port que l'UI. `tls_fp` est vide qu
    `keyid` + clé privée au trousseau (§9). Sur `rejected`/`expired`, il efface la clé générée.
 
 Un `pair_id` inconnu rend 404 : les demandes en attente ne sont pas énumérables sans connaître ces 16 octets.
+
+### 3.5 Rotation demandée par le client
+
+`mcp-control auth rotate [url]` (par défaut, le moteur local) remplace la clé du poste sans nouvelle approbation.
+
+`POST /auth/rotate`, signé comme `/mcp` (§2) avec `Mcp-Method: auth/rotate`, corps de 4 Kio au plus :
+`{ "method": "auth/rotate", "params": { "new_keyid", "public_key": "<64 hex>" } }`. Le même corps est envoyé deux fois :
+
+1. **Signé par la clé actuelle** : la nouvelle clé est notée dans `pending_rotation`. Réponse
+   `{ "ok": true, "status": "pending", "keyid", "rights", "server_pub" }`. Les deux clés répondent.
+2. **Côté client** : si `server_pub` est bien celui de l'appairage, la nouvelle clé est écrite, puis son épinglage, plus
+   récent que l'ancien. Cette seconde écriture, atomique, fait basculer le poste.
+3. **Signé par la nouvelle clé** : elle devient la clé du client et l'ancienne est révoquée. Réponse `"status": "active"`.
+   Toute autre requête valide de la nouvelle clé, sur `/mcp` par exemple, a le même effet.
+4. **Côté client** : la clé rejoint le trousseau si l'ancienne y était, puis les épinglages périmés du même serveur et
+   leurs fichiers de clé sont effacés.
+
+Garanties :
+
+- **Interruption** : avant l'étape 3, l'ancienne clé reste valable, y compris après un redémarrage du moteur. Si la réponse
+  de l'étape 3 se perd, le poste garde les deux clés et utilise la nouvelle ; relancer la commande termine le ménage.
+- **Droits** : une clé en attente n'en possède aucun en propre. Ils sont lus à chaque requête sur la ligne du client :
+  les réduire, faire expirer ou révoquer ce client vaut pour les deux clés. Un champ inconnu dans le corps (`rights` par
+  exemple) est refusé en `400`.
+- **Refus** : `401` sans signature valide (la session locale et le code d'accès n'ouvrent pas cette route), `409` si le
+  `keyid` ou la clé publique est déjà au registre, même révoqué. Échecs freinés et journalisés comme sur `/mcp`.
+- **Transport** : le CLI refuse le HTTP en clair hors loopback et exige l'empreinte TLS épinglée en HTTPS.
+
+**Limites** : une clé volée peut se faire remplacer par le voleur ; le client légitime est alors refusé, et seule la
+révocation du client depuis l'écran « Accès » coupe la nouvelle clé. Entre les étapes 2 et 4, la nouvelle clé est dans un
+fichier `<keyid>.key` à permissions réduites, même si l'ancienne est au trousseau.
 
 ## 4. Droits
 
@@ -314,6 +346,7 @@ tableau n'existe pas ; tout ajout DOIT modifier ce tableau dans la même révisi
 | `src/bridge.rs` | Pont stdio `mcp-control bridge` (M5). |
 | `src/audit.rs` | Journal d'audit chaîné HMAC + ancre `auth-audit.head` (§11, M5). |
 | `POST /auth/pair`, `GET /auth/pair/{id}` | Famille d'appairage (§3.4), non authentifiée, limitée par adresse (5 req/min sur `POST`, 60 req/min sur `GET`). |
+| `POST /auth/rotate` | Rotation demandée par le client (`src/auth/rotate.rs`, §3.5) : signature obligatoire, mêmes contrôles que `/mcp`. |
 | `POST /api/session`, `POST /api/session/close-others` | Échange du jeton d'amorçage contre cookie + secret `X-MCC-Session`, et révocation des autres sessions locales (§6). |
 | `POST /mcp` | Vérifie `Host` (port), `BOOT_TS`, signature Ed25519 puis dispatche (C8) ; plus aucun appel direct au noyau. |
 | `config.json` | `auth.server` (`keyid`, `public_key`, `created_at`), `auth.clients[]` (§3.2), `auth.session_bootstrap_secs`, `auth.confirm_secs`, `auth.audit_path`, `tls.cert_path`, `tls.key_path` (chemins seulement). |

@@ -102,6 +102,7 @@ Les commandes `auth list` et `auth revoke` s'authentifient automatiquement aupr�
 | `mcp-control auth pair <url>` | Crée une paire Ed25519, lance l'appairage (libellé déduit du nom de machine), affiche le code à 6 chiffres et épingle le serveur après approbation |
 | `mcp-control bridge [--url http://127.0.0.1:<port>]` | Pont stdio ↔ HTTP local signé pour les assistants IA |
 | `mcp-control auth list` | Liste les clients enregistrés, leurs droits, leur statut et leur dernière activité |
+| `mcp-control auth rotate [url]` | Remplace la clé de ce poste par une neuve, mêmes droits ; l'ancienne est révoquée dès que la nouvelle a servi |
 | `mcp-control auth revoke <keyid>` | Révoque immédiatement un client (effet dès la requête suivante) |
 | `mcp-control auth fingerprint` | Affiche l'empreinte Ed25519 du serveur local (`mcc-server`) |
 | `mcp-control auth verify-log [--path <fichier>]` | Vérifie l'intégrité cryptographique de toute la chaîne HMAC du journal `auth-audit.log` (y compris après rotation) |

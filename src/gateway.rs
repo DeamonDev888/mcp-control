@@ -204,13 +204,67 @@ fn verifier_for(state: &Arc<AppState>) -> Arc<dyn litemcp::auth::Verifier> {
     let key = Arc::as_ptr(state) as usize;
     let mut guard = lockv(map);
     Arc::clone(guard.entry(key).or_insert_with(|| {
-        Arc::new(SignatureVerifier::new(
-            Arc::new(crate::auth::RegistryStore {
-                state: Arc::clone(state),
-            }),
-            NonceCache::default(),
-        ))
+        Arc::new(RotationVerifier {
+            state: Arc::clone(state),
+            inner: SignatureVerifier::new(
+                Arc::new(crate::auth::RegistryStore {
+                    state: Arc::clone(state),
+                }),
+                NonceCache::default(),
+            ),
+        })
     }))
+}
+
+/// Vérificateur du registre. Une signature valide d'une nouvelle clé en attente
+/// termine sa rotation AVANT que la requête soit servie : tout ce qui suit
+/// (droits, permis, journal) voit déjà le client sous sa nouvelle identité.
+struct RotationVerifier {
+    state: Arc<AppState>,
+    inner: SignatureVerifier,
+}
+
+impl litemcp::auth::Verifier for RotationVerifier {
+    fn verify(
+        &self,
+        request: &VerifiedRequest<'_>,
+    ) -> Result<AuthContext, litemcp::auth::AuthError> {
+        let ctx = self.inner.verify(request)?;
+        crate::auth::rotate::confirm_if_pending(&self.state, ctx.client());
+        Ok(ctx)
+    }
+}
+
+/// Vérifie une requête signée hors `/mcp` avec les mêmes règles : registre,
+/// cache de nonces et refus de ce qui précède le démarrage. `Err` = motif local.
+pub(crate) fn verify_signed(
+    state: &Arc<AppState>,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Result<AuthContext, &'static str> {
+    if signature_created(headers).is_some_and(|c| c < boot_ts()) {
+        crate::auth::registry::verification_fantome();
+        return Err("before_boot");
+    }
+    let refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    let authority = headers
+        .iter()
+        .find(|(n, _)| n == "host")
+        .map_or("", |(_, v)| v.as_str());
+    verifier_for(state)
+        .verify(&VerifiedRequest::new(method, path, authority, &refs, body))
+        .map_err(|_| "unauthorized")
+}
+
+/// Tests : fixe l'heure de démarrage avant toute signature.
+#[cfg(test)]
+pub(crate) fn init_boot_ts() {
+    let _ = boot_ts();
 }
 
 /// Signal événementiel de changement d'état pour le thread de rafraîchissement
