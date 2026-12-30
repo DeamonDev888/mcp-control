@@ -236,7 +236,7 @@ where
 }
 
 /// Langage inféré du process qui écoute réellement un port local
-/// (Windows : tables TCP et processus du système ; Linux : ss -tlnp).
+/// (Windows : tables TCP et processus du système ; Linux : ss -tlnp ; macOS : lsof).
 /// Mutualisé par cycle de sondage (verrou unique : 12 workers parallèles ne
 /// lisent la table qu'une seule fois, plus repli TTL 10 s hors cycle).
 pub fn port_owner_lang(port: u16) -> Option<String> {
@@ -300,13 +300,54 @@ pub(super) fn build_port_owner_map() -> std::collections::HashMap<u16, Vec<(Opti
     probe_hidden_cmd(&mut c);
     match c.args(["-tlnp"]).output() {
         Ok(out) => parse_ss_port_owners(&String::from_utf8_lossy(&out.stdout)),
-        Err(_) => std::collections::HashMap::new(),
+        Err(_) => lsof_port_owner_map(),
     }
 }
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub(super) fn build_port_owner_map() -> std::collections::HashMap<u16, Vec<(Option<u32>, String)>> {
-    std::collections::HashMap::new()
+    lsof_port_owner_map()
+}
+
+#[cfg(not(windows))]
+fn lsof_port_owner_map() -> std::collections::HashMap<u16, Vec<(Option<u32>, String)>> {
+    let mut c = Command::new("lsof");
+    probe_hidden_cmd(&mut c);
+    // `lsof` rend un code d'erreur dès qu'un process lui est inaccessible : seule
+    // la sortie compte.
+    match c.args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).output() {
+        Ok(out) => parse_lsof_port_owners(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => std::collections::HashMap::new(),
+    }
+}
+
+/// Sortie `lsof -Fpcn` : une ligne `p<pid>` et `c<nom>` par process, puis une ligne
+/// `n<adresse>:<port>` par socket.
+#[cfg(any(not(windows), test))]
+pub(super) fn parse_lsof_port_owners(
+    text: &str,
+) -> std::collections::HashMap<u16, Vec<(Option<u32>, String)>> {
+    let mut map: std::collections::HashMap<u16, Vec<(Option<u32>, String)>> =
+        std::collections::HashMap::new();
+    let (mut pid, mut nom) = (None, String::new());
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.trim().parse::<u32>().ok();
+            nom.clear();
+        } else if let Some(c) = line.strip_prefix('c') {
+            nom = c.trim().to_ascii_lowercase();
+        } else if let Some(port) = line
+            .strip_prefix('n')
+            .and_then(|a| a.rsplit_once(':'))
+            .and_then(|(_, p)| p.trim().parse::<u16>().ok())
+        {
+            let entry = map.entry(port).or_default();
+            if !nom.is_empty() && !entry.iter().any(|(ep, en)| *ep == pid && *en == nom) {
+                entry.push((pid, nom.clone()));
+            }
+        }
+    }
+    map
 }
 
 /// Image de process → langage (node.exe, python.exe, java.exe…).

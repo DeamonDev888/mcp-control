@@ -850,36 +850,9 @@ fn probe_http_reponse_courte_sans_separateur_ne_panique_pas() {
 }
 
 #[test]
-fn pids_listening_on_parse_par_colonne_exacte() {
-    // Régression audit : ":3141" matchait aussi ":31410" par sous-chaîne → taskkill du mauvais PID
-    let own = std::process::id().to_string();
-    let netstat = format!(
-        "  Proto  Adresse locale        Adresse distante  État        PID\r\n\
-             TCP    0.0.0.0:3141          0.0.0.0:0         LISTENING   1111\r\n\
-             TCP    0.0.0.0:31410         0.0.0.0:0         LISTENING   2222\r\n\
-             TCP    [::]:3141             [::]:0            LISTENING   3333\r\n\
-             TCP    127.0.0.1:5090        0.0.0.0:0         LISTENING   {}\r\n\
-             UDP    0.0.0.0:3141          *:*                             4444\r\n",
-        own
-    );
-    let mut pids = pids_listening_on(&netstat, 3141);
-    pids.sort();
-    assert_eq!(
-        pids,
-        vec![1111, 3333],
-        ":31410 ne doit pas matcher, ni la ligne UDP, ni notre propre PID"
-    );
-    assert_eq!(pids_listening_on(&netstat, 31410), vec![2222]);
-    assert!(
-        pids_listening_on(&netstat, 5090).is_empty(),
-        "notre propre PID est exclu (pas de suicide si l'id vise notre port UI)"
-    );
-}
-
-#[test]
 fn pids_listening_on_ss_parse_par_colonne_exacte() {
     // Régression audit : kill_port était un no-op sur unix — parse ss -tlnp
-    // par port exact, propre PID exclu (même contrat que pids_listening_on).
+    // par port exact, propre PID exclu .
     let own = std::process::id().to_string();
     let ss = format!(
             "State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n\
@@ -2273,4 +2246,90 @@ fn probe_stdio_mort_pendant_tools_list_nest_pas_up() {
         .err()
         .expect("doit échouer");
     assert!(err.contains("avant de répondre à tools/list"), "{err}");
+}
+
+/// Notre propre écoute n'est jamais désignée : `kill_port` nous arrêterait.
+#[test]
+fn port_listeners_exclut_notre_propre_process() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    assert!(port_listeners(l.local_addr().unwrap().port()).is_empty());
+}
+
+/// Table port → process du système réel (ss, lsof ou API Windows).
+#[test]
+fn port_owner_map_voit_un_port_reellement_ouvert() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let map = super::port_owner::build_port_owner_map();
+    let vu = map.get(&port).cloned().unwrap_or_default();
+    assert!(
+        vu.iter().any(|(pid, _)| *pid == Some(std::process::id())),
+        "port {port} absent : {vu:?}"
+    );
+}
+
+#[test]
+fn process_creation_identifie_un_process_et_ignore_un_mort() {
+    let moi = std::process::id();
+    let date = process_creation(moi).expect("heure de démarrage lisible");
+    assert_eq!(
+        process_creation(moi),
+        Some(date),
+        "stable d'un appel à l'autre"
+    );
+    let mut enfant = Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+        .args(if cfg!(windows) {
+            &["-n", "30", "127.0.0.1"][..]
+        } else {
+            &["30"][..]
+        })
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = enfant.id();
+    std::thread::sleep(Duration::from_millis(50));
+    let vivant = process_creation(pid);
+    enfant.kill().unwrap();
+    #[cfg(unix)]
+    {
+        // Tué mais pas encore récolté : déjà absent.
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(process_creation(pid), None, "zombie");
+    }
+    enfant.wait().unwrap();
+    assert!(vivant.is_some_and(|d| d != date), "{vivant:?} / {date}");
+}
+
+#[test]
+fn stat_starttime_compte_les_champs_apres_la_derniere_parenthese() {
+    let suite = "1 1 1 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 999";
+    let ligne = |etat: &str| format!("42 (un (drôle) de nom) {etat} {suite}");
+    assert_eq!(super::process::stat_starttime(&ligne("S")), Some(987_654));
+    assert_eq!(super::process::stat_starttime(&ligne("Z")), None);
+    assert_eq!(super::process::stat_starttime("42 (x) S 1"), None);
+}
+
+#[test]
+fn parse_lsof_port_owners_rattache_chaque_port_a_son_process() {
+    let m = super::port_owner::parse_lsof_port_owners(
+        "p812\ncnode\nf23\nn*:3000\nf24\nn[::1]:3000\nf25\nn127.0.0.1:3001\np900\ncPython\nf4\nn*:8000\nn*:*\n",
+    );
+    assert_eq!(m[&3000], vec![(Some(812), "node".to_string())]);
+    assert_eq!(m[&3001], vec![(Some(812), "node".to_string())]);
+    assert_eq!(m[&8000], vec![(Some(900), "python".to_string())]);
+    assert_eq!(m.len(), 3);
+}
+
+/// La valeur d'une variable est du texte : `${B}` dans `A` n'est pas développé.
+#[test]
+fn interpolate_env_args_en_une_seule_passe() {
+    let env = [
+        ("A".to_string(), "${B}".to_string()),
+        ("B".to_string(), "secret".to_string()),
+    ];
+    let args = ["x${A}y${B}z".to_string(), "${ABSENT}-${A".to_string()];
+    assert_eq!(
+        super::stdio_probe::interpolate_env_args(&args, &env),
+        ["x${B}ysecretz", "${ABSENT}-${A"]
+    );
 }

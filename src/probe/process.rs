@@ -7,7 +7,7 @@ use super::*;
 /// Date de création d'un process (ticks FILETIME Windows, 100 ns depuis 1601).
 /// Sert d'identité : un PID recyclé par l'OS n'a pas la même date de création,
 /// donc un arrêt ne peut plus viser un process différent de celui lancé.
-/// `None` = process inexistant ou information indisponible (hors Windows).
+/// `None` = process inexistant ou information indisponible.
 #[cfg(windows)]
 pub fn process_creation(pid: u32) -> Option<u64> {
     #[repr(C)]
@@ -48,7 +48,65 @@ pub fn process_creation(pid: u32) -> Option<u64> {
     }
 }
 
-#[cfg(not(windows))]
+/// Linux : `starttime` de `/proc/<pid>/stat` (tops d'horloge depuis le démarrage).
+/// Un process terminé mais pas encore récolté compte comme absent.
+#[cfg(target_os = "linux")]
+pub fn process_creation(pid: u32) -> Option<u64> {
+    stat_starttime(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// Le nom du process peut contenir espaces et parenthèses : les champs se
+/// comptent après la DERNIÈRE parenthèse (état = 1er, `starttime` = 20e).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn stat_starttime(stat: &str) -> Option<u64> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    let champs: Vec<&str> = rest.split_whitespace().collect();
+    if matches!(*champs.first()?, "Z" | "X" | "x") {
+        return None;
+    }
+    champs.get(19)?.parse().ok()
+}
+
+/// macOS : heure de lancement en microsecondes, par `proc_pidinfo`.
+#[cfg(target_os = "macos")]
+pub fn process_creation(pid: u32) -> Option<u64> {
+    /// `struct proc_bsdinfo` de `<sys/proc_info.h>` (136 octets).
+    #[repr(C)]
+    struct BsdInfo {
+        flags: u32,
+        status: u32,
+        _ids: [u32; 10],
+        _noms: [u8; 48],
+        _divers: [u32; 6],
+        start_sec: u64,
+        start_usec: u64,
+    }
+    extern "C" {
+        fn proc_pidinfo(
+            pid: i32,
+            flavor: i32,
+            arg: u64,
+            buffer: *mut std::ffi::c_void,
+            size: i32,
+        ) -> i32;
+    }
+    const PROC_PIDTBSDINFO: i32 = 3;
+    const SZOMB: u32 = 5;
+    const TAILLE: i32 = std::mem::size_of::<BsdInfo>() as i32;
+    const { assert!(std::mem::size_of::<BsdInfo>() == 136) };
+    let pid = i32::try_from(pid).ok().filter(|&p| p > 0)?;
+    let mut info = std::mem::MaybeUninit::<BsdInfo>::zeroed();
+    // SAFETY : tampon de la taille annoncée ; toute suite d'octets est un `BsdInfo` valide.
+    let info = unsafe {
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), TAILLE) != TAILLE {
+            return None;
+        }
+        info.assume_init()
+    };
+    (info.status != SZOMB).then(|| info.start_sec * 1_000_000 + info.start_usec)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn process_creation(_pid: u32) -> Option<u64> {
     None
 }
@@ -430,52 +488,33 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
-/// Tue le process qui ÉCOUTE réellement sur un port local (méthode du launcher
-/// MCP MONITOR v7.3) : `child.kill()` ne tue que le lanceur, pas le serveur
-/// détaché qu'il a spawné. netstat -ano → PIDs LISTENING → taskkill /F /PID.
-/// PIDs écoutant EXACTEMENT sur `port` (parse par colonne : ":3141" ne matche plus
-/// ":31410"), en excluant notre propre PID (on ne se suicide pas si l'id vise notre port).
-pub fn pids_listening_on(netstat_text: &str, port: u16) -> Vec<u32> {
-    let mut out: Vec<u32> = Vec::new();
-    for line in netstat_text.lines() {
-        let toks: Vec<&str> = line.split_whitespace().collect();
-        if toks.len() < 5 || !toks.contains(&"LISTENING") {
-            continue;
-        }
-        let Some(addr) = toks.get(1) else { continue };
-        if addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) != Some(port) {
-            continue;
-        }
-        if let Some(pid) = toks.last().and_then(|t| t.parse::<u32>().ok()) {
-            if pid != std::process::id() && !out.contains(&pid) {
-                out.push(pid);
-            }
-        }
-    }
-    out
+/// PIDs qui écoutent EXACTEMENT sur `port`, le nôtre exclu (on ne s'arrête pas
+/// soi-même si l'id vise notre port).
+#[cfg(windows)]
+fn listening_pids_windows(port: u16) -> Vec<u32> {
+    let mut pids: Vec<u32> = super::win_tables::tcp_listeners()
+        .into_iter()
+        .filter(|&(p, pid)| p == port && pid != std::process::id())
+        .map(|(_, pid)| pid)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
 }
 
+/// Tue le process qui ÉCOUTE réellement sur un port local : arrêter le lanceur ne
+/// suffit pas quand il a détaché le serveur.
 #[cfg(windows)]
 pub fn kill_port(port: u16) {
-    let mut c = Command::new(system_tool("netstat"));
-    if let Ok(out) = hidden(&mut c).args(["-ano"]).output() {
-        let text = String::from_utf8_lossy(&out.stdout);
-        for pid in pids_listening_on(&text, port) {
-            kill_tree_windows(pid);
-        }
+    for pid in listening_pids_windows(port) {
+        kill_tree_windows(pid);
     }
 }
 
 /// PIDs qui écoutent sur `port` (notre propre PID exclu) + nom d'image.
 pub fn port_listeners(port: u16) -> Vec<(u32, String)> {
     #[cfg(windows)]
-    let pids = {
-        let mut c = system_command("netstat");
-        match hidden(&mut c).args(["-ano"]).output() {
-            Ok(out) => pids_listening_on(&String::from_utf8_lossy(&out.stdout), port),
-            Err(_) => Vec::new(),
-        }
-    };
+    let pids = listening_pids_windows(port);
     #[cfg(not(windows))]
     let pids = listening_pids_unix(port);
     pids.into_iter()

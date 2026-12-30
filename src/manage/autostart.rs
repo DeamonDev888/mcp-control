@@ -183,8 +183,48 @@ fn autostart_file_path() -> Option<std::path::PathBuf> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Some(std::path::PathBuf::from(home).join(".config/autostart/mcp-control-desktop.desktop"))
+        let xdg = std::env::var_os("XDG_CONFIG_HOME");
+        Some(xdg_config_dir(xdg, &home).join("autostart/mcp-control-desktop.desktop"))
     }
+}
+
+/// Dossier de configuration XDG : `$XDG_CONFIG_HOME` s'il est absolu (la norme fait
+/// ignorer un chemin relatif), sinon `~/.config`.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+fn xdg_config_dir(xdg: Option<std::ffi::OsString>, home: &str) -> std::path::PathBuf {
+    xdg.map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| std::path::Path::new(home).join(".config"))
+}
+
+/// Inverse de `xml_escape`. `&amp;` en dernier : `&amp;lt;` est le texte `&lt;`.
+#[cfg_attr(windows, allow(dead_code))]
+fn xml_unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Chemin de l'exécutable d'une ligne `Exec=` : inverse de `desktop_exec_escape`
+/// quand il est entre guillemets, premier mot sinon.
+#[cfg_attr(windows, allow(dead_code))]
+fn desktop_exec_path(valeur: &str) -> Option<String> {
+    let Some(reste) = valeur.trim().strip_prefix('"') else {
+        return run_value_exe_path(valeur);
+    };
+    let mut chemin = String::new();
+    let mut lettres = reste.chars();
+    loop {
+        match lettres.next()? {
+            '"' => break,
+            '\\' => chemin.push(lettres.next()?),
+            c => chemin.push(c),
+        }
+    }
+    let chemin = chemin.replace("%%", "%").trim().to_string();
+    (!chemin.is_empty()).then_some(chemin)
 }
 
 /// Chemin d'exécutable inscrit dans la VALEUR de l'entrée de démarrage
@@ -329,7 +369,7 @@ pub fn autostart_needs_confirm(recorded: Option<&str>, current_exe: &str) -> boo
 fn autostart_file_exe_path(content: &str) -> Option<String> {
     for line in content.lines() {
         if let Some(rest) = line.trim().strip_prefix("Exec=") {
-            return run_value_exe_path(rest);
+            return desktop_exec_path(rest);
         }
     }
     if let Some(i) = content.find("<key>ProgramArguments</key>") {
@@ -339,7 +379,7 @@ fn autostart_file_exe_path(content: &str) -> Option<String> {
             if let Some(end) = after.find("</string>") {
                 let p = after[..end].trim();
                 if !p.is_empty() {
-                    return Some(p.to_string());
+                    return Some(xml_unescape(p));
                 }
             }
         }
@@ -636,5 +676,39 @@ mod tests {
             read_run_value(r"HKLM\Software", "MCP Control").is_none(),
             "seule la racine HKCU est acceptée"
         );
+    }
+
+    /// Le chemin relu est celui qui a été écrit, caractères spéciaux compris : sinon
+    /// l'application prend sa propre entrée pour celle d'une autre installation.
+    #[test]
+    fn chemin_autostart_relu_a_l_identique() {
+        for chemin in [
+            "/opt/R&D <1>/mcp",
+            "/opt/a \"b\" 'c'/50%/$x`y`\\z",
+            "/opt/&lt;/mcp",
+        ] {
+            let desktop = format!(
+                "[Desktop Entry]\nExec=\"{}\" --hidden\n",
+                desktop_exec_escape(chemin)
+            );
+            assert_eq!(autostart_file_exe_path(&desktop).as_deref(), Some(chemin));
+            let plist = format!(
+                "<key>ProgramArguments</key><array><string>{}</string></array>",
+                xml_escape(chemin)
+            );
+            assert_eq!(autostart_file_exe_path(&plist).as_deref(), Some(chemin));
+        }
+    }
+
+    #[test]
+    fn dossier_xdg_absolu_seulement() {
+        let absolu = if cfg!(windows) { "C:\\cfg" } else { "/cfg" };
+        let defaut = std::path::Path::new("/h").join(".config");
+        assert_eq!(
+            xdg_config_dir(Some(absolu.into()), "/h"),
+            std::path::Path::new(absolu)
+        );
+        assert_eq!(xdg_config_dir(Some("relatif".into()), "/h"), defaut);
+        assert_eq!(xdg_config_dir(None, "/h"), defaut);
     }
 }

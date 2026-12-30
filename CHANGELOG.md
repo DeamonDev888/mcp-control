@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Corrigé
+
+- **macOS** : MCP Control reconnaît le programme qui tient un port (`lsof`), comme sous Windows et Linux.
+- **macOS et Linux** : un processus est identifié par son heure de démarrage. Un numéro de processus réutilisé par le système n'est plus pris pour un serveur lancé par l'application, donc plus arrêté à sa place.
+- **Démarrage automatique sous Linux** : `XDG_CONFIG_HOME` est respecté. Sous Linux et macOS, un chemin d'installation contenant `&`, `%`, `$` ou des guillemets est relu correctement.
+- **Variables dans les arguments d'un serveur** : la valeur d'une variable qui contient `${AUTRE}` est transmise telle quelle, sans être développée à son tour.
+- **Arrêt d'un serveur sous Windows** : le port est lu dans les tables du système, sans lancer `netstat`.
+
 ## [0.8.83] - 2026-12-30
 
 ### Ajouté

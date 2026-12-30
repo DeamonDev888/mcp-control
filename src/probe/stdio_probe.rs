@@ -102,15 +102,29 @@ pub(super) fn interpolate_env_args(args: &[String], env: &[(String, String)]) ->
             if !arg.contains("${") {
                 return arg.clone();
             }
-            let mut out = arg.clone();
-            for (k, v) in env {
-                if !k.is_empty() {
-                    let needle = format!("${{{k}}}");
-                    if out.contains(&needle) {
-                        out = out.replace(&needle, v);
+            // Une seule passe : une valeur qui contient `${AUTRE}` reste du texte.
+            let mut out = String::with_capacity(arg.len());
+            let mut reste = arg.as_str();
+            while let Some(debut) = reste.find("${") {
+                out.push_str(&reste[..debut]);
+                reste = &reste[debut..];
+                let connue = reste.find('}').and_then(|fin| {
+                    let (_, v) = env.iter().find(|(k, _)| *k == reste[2..fin])?;
+                    Some((fin, v))
+                });
+                let avance = match connue {
+                    Some((fin, v)) => {
+                        out.push_str(v);
+                        fin + 1
                     }
-                }
+                    None => {
+                        out.push_str("${");
+                        2
+                    }
+                };
+                reste = &reste[avance..];
             }
+            out.push_str(reste);
             out
         })
         .collect()
