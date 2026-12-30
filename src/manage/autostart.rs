@@ -582,8 +582,11 @@ mod tests {
     fn chemin_exe_extrait_des_formes_ecrites() {
         let quotee = format!("\"{REEL}\" --hidden");
         assert_eq!(run_value_exe_path(&quotee).as_deref(), Some(REEL));
-        // forme XDG (Linux) : Exec="…" --hidden
-        let desktop = format!("[Desktop Entry]\nType=Application\nExec=\"{REEL}\" --hidden\n");
+        // forme XDG (Linux), échappée comme à l'écriture : Exec="…" --hidden
+        let desktop = format!(
+            "[Desktop Entry]\nType=Application\nExec=\"{}\" --hidden\n",
+            desktop_exec_escape(REEL)
+        );
         assert_eq!(autostart_file_exe_path(&desktop).as_deref(), Some(REEL));
         // forme plist (macOS) : premier <string> de ProgramArguments
         let plist = format!(
