@@ -215,6 +215,23 @@ pub(super) fn handle_de_child(mut child: Child, rpc: Option<StdioRpc>) -> StdioH
     }
 }
 
+/// Capacités que la passerelle peut annoncer pour un serveur stdio : les outils, plus
+/// les ressources et les prompts **s'il y répond**. Le serveur est interrogé sur place :
+/// la sonde de démarrage ne garde pas ses capacités. Canal occupé par un autre appel →
+/// outils seuls, sans attendre la fin de cet appel.
+pub fn stdio_capabilities(rpc: &std::sync::Arc<std::sync::Mutex<StdioRpc>>) -> Value {
+    let mut caps = json!({ "tools": { "listChanged": false } });
+    for (name, method) in [("resources", "resources/list"), ("prompts", "prompts/list")] {
+        if matches!(rpc.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+            break;
+        }
+        if call_stdio_rpc(rpc, method, json!({}), 2_000).is_ok() {
+            caps[name] = json!({});
+        }
+    }
+    caps
+}
+
 /// Exécute une requête JSON-RPC 2.0 synchrone sur un canal stdio vivant.
 pub fn call_stdio_rpc(
     rpc: &std::sync::Arc<std::sync::Mutex<StdioRpc>>,

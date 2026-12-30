@@ -1372,6 +1372,42 @@ fn call_stdio_rpc_ignore_bom_et_requete_entrante_meme_id() {
 }
 
 #[test]
+fn les_capacites_annoncees_suivent_ce_que_le_serveur_stdio_sait_faire() {
+    let (tx_in, rx_in) = std::sync::mpsc::channel::<String>();
+    let (tx_out, rx_out) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in rx_in {
+            let req: Value = serde_json::from_str(line.trim()).unwrap();
+            let reply = if req["method"] == "resources/list" {
+                json!({"jsonrpc":"2.0","id":req["id"],"result":{"resources":[]}})
+            } else {
+                json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32601,"message":"inconnu"}})
+            };
+            let _ = tx_out.send(reply.to_string());
+        }
+    });
+    let rpc = std::sync::Arc::new(std::sync::Mutex::new(StdioRpc {
+        stdin: Box::new(LineChannelWriter {
+            tx: tx_in,
+            buf: Vec::new(),
+        }),
+        rx: rx_out,
+        next_id: 1,
+    }));
+    let caps = stdio_capabilities(&rpc);
+    assert!(
+        caps.get("tools").is_some() && caps.get("resources").is_some(),
+        "{caps}"
+    );
+    assert!(caps.get("prompts").is_none(), "{caps}");
+
+    let occupe = rpc.lock().unwrap();
+    let caps = stdio_capabilities(&rpc);
+    assert!(caps.get("resources").is_none(), "canal occupé : {caps}");
+    drop(occupe);
+}
+
+#[test]
 fn posix_shell_quote_et_ssh_path_safe_protegent_des_injections() {
     assert_eq!(posix_shell_quote("simple").unwrap(), "'simple'");
     assert_eq!(

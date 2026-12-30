@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Corrigé
+
+- **Passerelle `/mcp/s/<id>`** : un serveur stdio qui propose des ressources ou des prompts les annonce désormais à `initialize` ; les clients conformes ne les voyaient pas.
+
 ## [0.8.82] - 2026-12-29
 
 ### Modifié

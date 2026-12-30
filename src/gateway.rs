@@ -2327,7 +2327,13 @@ pub fn serve_hybrid_stdio(
             "id": rpc_id,
             "result": {
                 "protocolVersion": protocol.as_deref().unwrap_or("2024-11-05"),
-                "capabilities": { "tools": { "listChanged": false } },
+                "capabilities": live_rpc(state)
+                    .ok()
+                    .filter(|_| is_stdio && enabled)
+                    .map_or_else(
+                        || json!({ "tools": { "listChanged": false } }),
+                        |rpc| crate::probe::stdio_capabilities(&rpc),
+                    ),
                 "serverInfo": {
                     "name": server_name.unwrap_or(label),
                     "version": version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
