@@ -293,9 +293,9 @@ impl Engine {
         self.wait_ready(Duration::from_secs(30))
     }
 
-    /// Attend que le moteur réponde GET /api/hello → 200 avec un nonce, sur le
-    /// port de base puis les ports +1..+9 (repli anti-collision du moteur).
-    /// Vrai HTTP via TcpStream — jamais un simple sleep.
+    /// Attend que **ce** moteur réponde GET /api/hello → 200 avec un nonce, sur le port
+    /// qu'il annonce dans SA console. Sonder la plage +0..+9 adoptait parfois le moteur
+    /// d'un autre lot de tests, qui refusait alors le jeton (`401`).
     pub fn wait_ready(&mut self, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -307,23 +307,22 @@ impl Engine {
                     self.tmp.display()
                 ));
             }
-            for port in ports_candidats(self.port) {
-                if try_hello(port) == Some(true) {
-                    self.port = port;
-                    self.base_url = format!("http://127.0.0.1:{}", port);
-                    // Lot M2 : le harnais s'appaire au démarrage (session locale
-                    // puis client Ed25519 au registre) et signe ensuite ses
-                    // requêtes `/mcp` — plus aucun scénario n'appelle le gateway
-                    // sans identité.
-                    return self.authenticate();
-                }
+            let annonce = std::fs::read_to_string(self.tmp.join("mcc-stdout.log"))
+                .ok()
+                .and_then(|console| port_de_session(&console));
+            if let Some(port) = annonce.filter(|&port| try_hello(port) == Some(true)) {
+                self.port = port;
+                self.base_url = format!("http://127.0.0.1:{}", port);
+                // Lot M2 : le harnais s'appaire au démarrage (session locale puis
+                // client Ed25519 au registre) et signe ensuite ses requêtes `/mcp` —
+                // plus aucun scénario n'appelle le gateway sans identité.
+                return self.authenticate();
             }
             if Instant::now() >= deadline {
                 return Err(format!(
-                    "moteur pas prêt après {:?} (ports {}..{} sondés, tmp {})",
+                    "moteur pas prêt après {:?} (port demandé {}, tmp {})",
                     timeout,
                     self.port,
-                    self.port.saturating_add(9),
                     self.tmp.display()
                 ));
             }
@@ -1127,18 +1126,16 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 // ---------- utilitaires d'attente ----------
 
-/// Ports candidats de `wait_ready` : base, base+1 … base+9, SATURÉS à u16.
-/// L'arithmétique saturante est obligatoire : un port éphémère Windows peut
-/// dépasser 65 526, et `base + 9` débordait en u16 (panique « attempt to add
-/// with overflow » du harnais, sans aucun rapport avec le moteur).
-fn ports_candidats(base: u16) -> Vec<u16> {
-    (0..=9u16).map(|off| base.saturating_add(off)).collect()
+/// Port de la ligne `[session] http://hôte:port/#t=<jeton>` que le moteur imprime une
+/// fois à l'écoute (après son éventuel repli +1..+9).
+fn port_de_session(console: &str) -> Option<u16> {
+    let url = console.lines().find_map(|l| l.strip_prefix("[session] "))?;
+    url.split_once("/#t=")?.0.rsplit_once(':')?.1.parse().ok()
 }
 
 /// Un port libre (bind :0 → port → drop). Course possible mais improbable ;
 /// le repli +1..+9 du moteur couvre le cas.
-/// Le port rendu laisse TOUJOURS la marge de 9 du repli : au-delà de 65 526,
-/// `base + 9` déborderait (cas couvert aussi par la saturation ci-dessus).
+/// Le port rendu laisse TOUJOURS au moteur la marge de 9 du repli.
 pub fn free_port() -> u16 {
     let mut dernier = 0u16;
     for _ in 0..32 {
@@ -1152,7 +1149,7 @@ pub fn free_port() -> u16 {
         }
     }
     // 32 tirages de suite au-delà de 65 526 : jamais observé (plage éphémère
-    // Windows 49152-65535) — la saturation de wait_ready couvre ce cas.
+    // Windows 49152-65535).
     dernier
 }
 
@@ -1431,13 +1428,15 @@ fn fake_conn(mut s: TcpStream, mode: FakeMode) {
 /// Non-régression de l'échec aléatoire du lot B : `port + off` en u16 paniquait
 /// (« attempt to add with overflow ») quand `free_port()` rendait ≥ 65 527.
 #[test]
-fn harnais_ports_candidats_ne_debordent_pas() {
-    assert_eq!(ports_candidats(5432), (5432..=5441).collect::<Vec<u16>>());
-    // base au ras du plafond : les 10 candidats restent dans u16
-    assert_eq!(ports_candidats(u16::MAX), vec![u16::MAX; 10]);
+fn harnais_lit_le_port_annonce_par_son_moteur() {
+    let console = "[UI] http://127.0.0.1:5432\n[session] http://127.0.0.1:5433/#t=abc\n";
+    assert_eq!(port_de_session(console), Some(5433));
+    assert_eq!(port_de_session("[session] http://[::1]:80/#t=x"), Some(80));
+    assert_eq!(port_de_session("[UI] http://127.0.0.1:5432\n"), None);
     assert_eq!(
-        ports_candidats(u16::MAX - 5).last().copied(),
-        Some(u16::MAX)
+        port_de_session("[session] http://127.0.0.1:54"),
+        None,
+        "ligne partielle"
     );
 }
 
