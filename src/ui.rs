@@ -734,7 +734,24 @@ pub const APP_JS: &str = concat!(
 pub const SWARM_CSS: &str = include_str!("ui/swarm.css");
 
 /// Logique de l'onglet Swarm Control — servie par GET /swarm.js (defer).
-pub const SWARM_JS: &str = include_str!("ui/swarm.js");
+/// Découpée comme `APP_JS` : l'ORDRE ci-dessous est l'ordre d'exécution.
+pub const SWARM_JS: &str = concat!(
+    include_str!("ui/swarm.js"),
+    include_str!("ui/swarm-residents.js"),
+    include_str!("ui/swarm-nav.js"),
+    include_str!("ui/swarm-overview.js"),
+    include_str!("ui/swarm-create.js"),
+    include_str!("ui/swarm-agents.js"),
+    include_str!("ui/swarm-config.js"),
+    include_str!("ui/swarm-workspace.js"),
+    include_str!("ui/swarm-console.js"),
+    include_str!("ui/swarm-actions.js"),
+    include_str!("ui/swarm-config-actions.js"),
+    include_str!("ui/swarm-runs.js"),
+    include_str!("ui/swarm-autoclaw.js"),
+    include_str!("ui/swarm-harnesses.js"),
+    include_str!("ui/swarm-menus.js"),
+);
 
 /// Logos SVG animés officiels de Swarm-control (`DeamonDev888/swarm-control`).
 pub fn swarm_logo_svg(name: &str) -> Option<&'static str> {

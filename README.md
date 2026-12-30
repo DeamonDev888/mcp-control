@@ -332,7 +332,7 @@ cargo deny check
 | `src/auth/` | signatures Ed25519 (RFC 9421), TLS 1.3, trousseau, sessions scellées, confirmations humaines, anti-force brute |
 | `src/runtime.rs` | autoboot, délais de relance, historique des crashs |
 | `src/gateway.rs` | serveur MCP exposé sur `/mcp` et pont hybride `/mcp/s/<id>` |
-| `src/ui.rs`, `src/ui/` | interface web (`app*.js`, `app.css`, `swarm.js`, `swarm.css`, logos SVG) |
+| `src/ui.rs`, `src/ui/` | interface web (`app*.js`, `app.css`, `swarm*.js`, `swarm.css`, logos SVG) |
 | `src/frameworks.rs` | reconnaissance des 38 frameworks |
 | `desktop/` | fenêtre Tauri, icône de la zone de notification, installateur Windows NSIS |
 | `tests/e2e/`, `examples/` | scénarios de bout en bout (dont `scenarios_swarm.rs`) et faux serveurs MCP de test |
