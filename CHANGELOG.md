@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [0.8.82] - 2026-12-29
+
+### Modifié
+
+- **LiteMCP 0.13** (et `rcgen` 0.14.12) : la passerelle embarque la nouvelle bibliothèque.
+
 ## [0.8.81] - 2026-12-29
 
 ### Corrigé
