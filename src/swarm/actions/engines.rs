@@ -15,6 +15,9 @@ struct Slot {
     running: bool,
 }
 
+/// Nom du moteur et sa sonde.
+pub(super) type Probe = (&'static str, fn() -> Value);
+
 type Slots = (Mutex<HashMap<&'static str, Slot>>, Condvar);
 
 fn slots() -> &'static Slots {
@@ -43,7 +46,7 @@ impl Drop for Finish {
 
 /// Lance toutes les sondes en parallèle et rend, pour chacune, sa valeur si elle arrive
 /// dans le délai, sinon la dernière connue marquée `probing` (l'interface rappelle alors).
-pub(super) fn snapshot(probes: &[(&'static str, fn() -> Value)]) -> HashMap<&'static str, Value> {
+pub(super) fn snapshot(probes: &[Probe]) -> HashMap<&'static str, Value> {
     let (map, done) = slots();
     let deadline = Instant::now() + GRACE;
     for &(name, probe) in probes {
@@ -107,7 +110,7 @@ mod tests {
         fn vive() -> Value {
             json!({"version": "1"})
         }
-        let probes: &[(&'static str, fn() -> Value)] = &[("t-lente", lente), ("t-vive", vive)];
+        let probes: &[Probe] = &[("t-lente", lente), ("t-vive", vive)];
         let t = Instant::now();
         let v = snapshot(probes);
         assert!(
@@ -129,7 +132,7 @@ mod tests {
         fn casse() -> Value {
             panic!("sonde de test")
         }
-        let probes: &[(&'static str, fn() -> Value)] = &[("t-casse", casse)];
+        let probes: &[Probe] = &[("t-casse", casse)];
         assert_eq!(snapshot(probes)["t-casse"], json!({}));
         assert_eq!(snapshot(probes)["t-casse"], json!({}));
     }

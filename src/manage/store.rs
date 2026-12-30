@@ -43,7 +43,7 @@ pub const STORE: &[StoreItem] = &[
     StoreItem {
         id: "github",
         name: "GitHub",
-        desc: "API GitHub : repos, issues, PR (GITHUB_TOKEN requis en env)",
+        desc: "API GitHub : repos, issues, PR (GITHUB_PERSONAL_ACCESS_TOKEN requis en env)",
         cat: "Dev",
         kind: "npm",
         program: "npx",

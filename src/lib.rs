@@ -2262,7 +2262,7 @@ fn serve_request(
         }
         // Rotation de clé : signée comme `/mcp`, seule route `/auth/*` authentifiée.
         Ok(()) if is_rotate_route => {
-            auth::rotate::serve(&state, &method, &path, &headers, &body, peer_ip)
+            auth::rotate::serve(state, &method, &path, &headers, &body, peer_ip)
         }
         Ok(()) => {
             let if_none_match = headers
