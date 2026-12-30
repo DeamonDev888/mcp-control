@@ -714,10 +714,12 @@ pub(super) fn do_set_start_cmd(state: &Arc<AppState>, req: &Value, id: Option<St
         return json!({"ok": false, "error": "serveur inconnu"});
     };
     if srv.origin == Origin::Seed {
-        return json!({"ok": false, "error": "serveur seed : commande non modifiable (retire-le durablement puis réajoute-le)"});
+        return json!({"ok": false, "error": "serveur seed : commande non modifiable (retirez-le durablement puis rajoutez-le)"});
     }
     if let Transport::Http { host: Some(h), .. } = &srv.transport {
-        if !(srv.via_ssh && ssh_ips.iter().any(|ip| ip == h)) {
+        // un hôte local explicite (import de `http://127.0.0.1:…`) reste cette machine
+        let local = crate::is_loopback_bind(h);
+        if !local && !(srv.via_ssh && ssh_ips.iter().any(|ip| ip == h)) {
             return json!({"ok": false, "error": "serveur distant : la commande de lancement appartient à sa machine hôte"});
         }
     }
@@ -837,7 +839,7 @@ pub(super) fn do_set_host(state: &Arc<AppState>, req: &Value, id: Option<String>
             "warn",
             &format!("[set_host] refusé sur seed : {}", id),
         );
-        return json!({"ok": false, "error": "serveur seed : host non modifiable (retire-le durablement puis réajoute-le)"});
+        return json!({"ok": false, "error": "serveur seed : host non modifiable (retirez-le durablement puis rajoutez-le)"});
     }
     let old = match &mut srv.transport {
         Transport::Http { host, .. } => {

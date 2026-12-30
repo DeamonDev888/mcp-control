@@ -45,7 +45,7 @@ async function swarmParRun() {
   const waitAll = !!document.getElementById('swParWait')?.checked;
   const j = await postAction({action: 'swarm_run_parallel', instance_id: inst, agents: tasks, waitAll});
   if (j && j.ok) {
-    toast(`${tasks.length} agent(s) lanc\u00e9(s) en parall\u00e8le (${j.job_id})`, 'ok', 2800);
+    toast(`${tasks.length} agent${plS(tasks.length)} lanc\u00e9${plS(tasks.length)} en parall\u00e8le (${j.job_id})`, 'ok', 2800);
     swarmEnsurePoll();
     await swarmPollJobs();
   }

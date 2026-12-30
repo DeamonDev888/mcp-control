@@ -222,7 +222,7 @@ pub(super) fn do_test_notify(state: &Arc<AppState>) -> Value {
     if !cfg.desktop && cfg.webhook_url.trim().is_empty() {
         return json!({
             "ok": false,
-            "error": "aucun canal actif : active le toast desktop ou renseigne une URL de webhook"
+            "error": "aucun canal actif : activez le toast desktop ou renseignez une URL de webhook"
         });
     }
     // Canaux testés en même temps : un webhook muet (8 s) n'attend pas le toast.
@@ -330,7 +330,7 @@ pub(super) fn do_open_release_page() -> Value {
         json!({
             "ok": false,
             "url": RELEASES_URL,
-            "error": "pas de navigateur lançable sur cette machine — ouvre l'URL à la main",
+            "error": "pas de navigateur lançable sur cette machine — ouvrez l'URL à la main",
         })
     }
 }
@@ -419,7 +419,7 @@ pub(super) fn do_download_update(state: &Arc<AppState>, req: &Value) -> Value {
             "asset": asset,
             "kind": kind,
             "os": os,
-            "error": "pas de navigateur lançable sur cette machine — ouvre l'URL à la main",
+            "error": "pas de navigateur lançable sur cette machine — ouvrez l'URL à la main",
         })
     }
 }

@@ -546,7 +546,7 @@ async function resetState(what) {
   const j = await postAction({action: 'reset_state', what}, {quiet: true});
   if (!j.ok) msg.textContent = '✗ ' + (j.error || 'échec');
   else {
-    const det = (j.reinjected ? ' · ' + j.reinjected + ' seed(s) réinjecté(s)' : '') + (j.removed ? ' · ' + j.removed + ' serveur(s) retiré(s)' : '');
+    const det = (j.reinjected ? ' · ' + j.reinjected + ' seed' + plS(j.reinjected) + ' réinjecté' + plS(j.reinjected) : '') + (j.removed ? ' · ' + j.removed + ' serveur' + plS(j.removed) + ' retiré' + plS(j.removed) : '');
     msg.textContent = '✓ Réinitialisé (' + (j.cleared || []).join(', ') + ')' + det;
     await load();
   }
@@ -717,7 +717,7 @@ async function resetRuntime() {
   if (!ok) return;
   const j = await postAction({action: 'reset_runtime'}, {quiet: true});
   showMsg('runtimeMsgRow', 'runtimeMsg',
-    j.ok ? '\u2713 historique effac\u00e9 (' + (j.cleared || 0) + ' serveur(s))' : '\u2717 ' + (j.error || '\u00e9chec'));
+    j.ok ? '\u2713 historique effac\u00e9 (' + (j.cleared || 0) + ' serveur' + plS(j.cleared) + ')' : '\u2717 ' + (j.error || '\u00e9chec'));
   await load();
 }
 /* Câblage du dialog (une fois au boot) : dirty state sur toute saisie, et
@@ -909,7 +909,7 @@ async function sshCliControl(ip, user, op) {
     const j = await postAction({action: 'ssh_cli_control', ip, user, op}, {quiet: true});
     if (j.ok) {
       if (op === 'dedup') {
-        if (msg) msg.textContent = `\u2713 ${ip} : ${j.killed || 0} doublon(s) arr\u00eat\u00e9(s)`;
+        if (msg) msg.textContent = `\u2713 ${ip} : ${j.killed || 0} doublon${plS(j.killed || 0)} arr\u00eat\u00e9${plS(j.killed || 0)}`;
       } else if (op === 'stop') {
         if (msg) msg.textContent = `\u2713 ${ip} : CLI arr\u00eat\u00e9`;
       } else {
@@ -983,7 +983,7 @@ async function sshDiscoverAll() {
   if (!hosts.length) { toast('Aucune machine enregistr\u00e9e', 'warn', 3000); return; }
   clearSshPolls();
   const msg = document.getElementById('machineMsg');
-  if (msg) msg.textContent = `D\u00e9couverte SSH lanc\u00e9e sur ${hosts.length} machine(s)\u2026`;
+  if (msg) msg.textContent = `D\u00e9couverte SSH lanc\u00e9e sur ${hosts.length} machine${plS(hosts.length)}\u2026`;
   const j = await postAction({action: 'ssh_discover'}, {quiet: true});
   if (j.ok && j.started) {
     trackSshPoll(12, 3500);
@@ -1095,7 +1095,7 @@ async function sshForget(ip) {
     value: '0',
     options: [
       {value: '0', label: 'Conserver les serveurs import\u00e9s'},
-      {value: '1', label: `Supprimer aussi les ${srvCount} serveur(s) SSH`},
+      {value: '1', label: `Supprimer aussi les ${srvCount} serveur${plS(srvCount)} SSH`},
     ],
   }] : null;
   const ans = await askConfirm({

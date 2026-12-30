@@ -627,7 +627,7 @@ function renderSwarmAgentWorkspace(opts) {
   </div>
 
   <div class="sw-quick-cfg">
-    <div class="sw-logs-head"><span>Cl&eacute;s ENV, Secrets &amp; Planification</span><span class="d-meta-pill">${esc(String(model.envKeys.length))} cl&eacute;(s)</span></div>
+    <div class="sw-logs-head"><span>Cl&eacute;s ENV, Secrets &amp; Planification</span><span class="d-meta-pill">${esc(String(model.envKeys.length))} cl&eacute;${plS(model.envKeys.length)}</span></div>
     ${envKeysHtml}
     <div class="sw-preset-row">
       ${['ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'DISCORD_BOT_TOKEN'].map(k => `<button type="button" class="sw-preset-chip" data-act="swarm-preset-env" data-key="${esc(k)}">${esc(k)}</button>`).join('')}
@@ -692,7 +692,7 @@ function renderSwarmAgentWorkspace(opts) {
     <div class="sw-panel-head">
       <span>Skills &amp; Capacit&eacute;s &mdash; <code>skill.md</code></span>
       <div class="sw-editor-meta">
-        <span class="d-meta-pill">${esc(String(model.skills.length))} skill(s)</span>
+        <span class="d-meta-pill">${esc(String(model.skills.length))} skill${plS(model.skills.length)}</span>
         <span class="d-meta-pill">~${esc(swarmFmtTokens(model.skillTokens))} tokens</span>
         ${swarmSkillDirty ? '<span class="tag sw-busy" id="swSkillDirtyBadge">non enregistr&eacute;</span>' : ''}
         <button type="button" data-act="swarm-skill-add-toggle" ${isGlobalRo ? 'disabled' : ''}>${swarmSkillAddOpen ? 'Fermer' : '+ Ajouter un skill'}</button>
@@ -773,7 +773,7 @@ function renderSwarmAgentWorkspace(opts) {
               ${instObj ? `<span class="d-meta-pill">${esc(swarmInstScopeLabel(instObj))}</span>` : ''}
               ${resUrl ? `<span class="srow-pill">${esc(resUrl.replace(/^https?:\/\//, ''))}</span>` : ''}
               ${st.session ? `<span class="d-meta-pill" title="Session ${esc(String(st.session))}">sess ${esc(String(st.session).slice(0, 10))}</span>` : ''}
-              ${st.turnsDone != null ? `<span class="d-meta-pill">${esc(String(st.turnsDone))} tour(s)</span>` : ''}
+              ${st.turnsDone != null ? `<span class="d-meta-pill">${esc(String(st.turnsDone))} tour${plS(st.turnsDone)}</span>` : ''}
             </div>
           </div>
         </div>
@@ -816,7 +816,7 @@ function renderSwarmAgentWorkspace(opts) {
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Prompt &amp; Skills</span>
           <span class="sw-akpi-val">${esc(swarmFmtBytes(model.promptBytes))}</span>
-          <span class="sw-akpi-sub">${esc(String(model.skills.length))} skill(s) · ~${esc(swarmFmtTokens(totalStaticTok))} tok</span>
+          <span class="sw-akpi-sub">${esc(String(model.skills.length))} skill${plS(model.skills.length)} · ~${esc(swarmFmtTokens(totalStaticTok))} tok</span>
         </div>
         <div class="sw-akpi">
           <span class="sw-akpi-lbl">Serveurs MCP</span>

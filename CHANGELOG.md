@@ -1,3 +1,36 @@
+## [Unreleased]
+
+## [0.8.85] - 2026-12-30
+
+### Ajouté
+
+- Fiche d'un serveur : la commande de lancement déjà enregistrée se modifie et se
+  retire (« Modifier la commande »). Les arguments contenant des espaces sont
+  réaffichés entre guillemets et relus à l'identique.
+- Filtres de la barre latérale : chaque filtre affiche son nombre de serveurs ;
+  « Panne », « Pause » et les autres disparaissent quand ils ne montreraient rien.
+
+### Corrigé
+
+- Import d'une commande collée : `claude mcp add --transport http nom URL`, que
+  l'application propose elle-même de copier, créait un programme nommé « http://… ».
+  Les `-e CLÉ=valeur`, les en-têtes, les options comme `-y` et les chemins entre
+  guillemets étaient perdus ou coupés.
+- Un serveur ajouté par son adresse `http://127.0.0.1:…` était pris pour un serveur
+  distant et refusait toute commande de lancement.
+- Fiche d'un serveur : après « Enregistrer », la page gardait l'ancien affichage tant
+  que le curseur restait dans un champ ; une saisie en cours survit aux rafraîchissements.
+- Un serveur arrêté (« port fermé ») proposait « Configurer les identifiants » ; il
+  propose maintenant d'indiquer comment le lancer.
+- Réglages et Accès : bande vide entre le menu latéral et le pied de la fenêtre.
+
+### Modifié
+
+- Tableau de bord : les cartes « Serveurs verrouillés » et « Détectés, non suivis »
+  n'apparaissent que si elles ont un contenu.
+- Ajout d'un serveur : le collage d'un bloc, d'une URL ou d'une commande passe en tête.
+- Pluriels accordés dans toute l'interface (« 1 profil », « 2 profils »).
+
 ## [0.8.84] - 2026-12-30
 
 ### Corrigé

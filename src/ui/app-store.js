@@ -126,7 +126,7 @@ async function updateAllStoreServers(btn) {
         msgEl.classList.remove('tone-ok');
         msgEl.classList.add('tone-warn');
       }
-      toast(okCount + ' mis \u00e0 jour, ' + failed.length + ' \u00e9chec(s)', 'err', 4500);
+      toast(okCount + ' mis \u00e0 jour, ' + failed.length + ' \u00e9chec' + plS(failed.length), 'err', 4500);
     }
   } catch (e) {
     if (msgEl) {
@@ -287,7 +287,7 @@ async function updateAllSwarmHarnesses(btn) {
         msgEl.classList.remove('tone-ok');
         msgEl.classList.add('tone-warn');
       }
-      toast(okCount + ' harnais mis \u00e0 jour, ' + failed.length + ' \u00e9chec(s)', 'err', 4500);
+      toast(okCount + ' harnais mis \u00e0 jour, ' + failed.length + ' \u00e9chec' + plS(failed.length), 'err', 4500);
     }
   } catch (e) {
     if (msgEl) {

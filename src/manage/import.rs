@@ -240,36 +240,10 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
         }
     }
 
-    // 2. `claude mcp add [--transport ...] [--scope ...] [-e K=V] <name> [--] <cmd> [args...]`
-    let toks: Vec<&str> = text.split_whitespace().collect();
-    if toks.len() >= 4 && toks[0] == "claude" && toks[1] == "mcp" && toks[2] == "add" {
-        let mut i = 3usize;
-        let mut positional: Vec<&str> = Vec::new();
-        while i < toks.len() {
-            if toks[i] == "--" {
-                positional.extend_from_slice(&toks[i + 1..]);
-                break;
-            }
-            if matches!(
-                toks[i],
-                "-e" | "--env" | "-s" | "--scope" | "-t" | "--transport"
-            ) {
-                i += 2;
-                continue;
-            }
-            if toks[i].starts_with('-') {
-                i += 1;
-                continue;
-            }
-            positional.push(toks[i]);
-            i += 1;
-        }
-        if positional.len() >= 2 {
-            let name = sanitize_import_id(positional[0]);
-            let program = positional[1].to_string();
-            let args: Vec<String> = positional[2..].iter().map(|s| s.to_string()).collect();
-            return push_imported(state, name, program, args);
-        }
+    // 2. `claude mcp add [--transport ...] [--scope ...] [-e K=V] <name> [--] <cmd|url> [args...]`
+    let toks = split_command_line(text);
+    if let Some((name, entry)) = parse_claude_mcp_add(&toks) {
+        return push_imported(state, sanitize_import_id(&name), &entry);
     }
 
     // 3. URL directe → serveur HTTP / HTTPS
@@ -352,80 +326,149 @@ pub fn import_mcp_text(state: &Arc<AppState>, raw: &str) -> Value {
 
     // 4. Commande npx/uvx/docker → serveur stdio
     if let Some(first) = toks.first() {
-        if ["npx", "uvx", "uv", "docker", "node", "python", "python3"].contains(first) {
+        if ["npx", "uvx", "uv", "docker", "node", "python", "python3"].contains(&first.as_str()) {
             // premier token qui n'est pas une option (-y, --yes…) = le package
             let spec = toks
                 .iter()
                 .skip(1)
                 .find(|t| !t.starts_with('-'))
-                .copied()
-                .unwrap_or("");
+                .map_or("", String::as_str);
             let name = if spec.is_empty() {
                 "serveur-importe".to_string()
             } else {
                 cleanup_name(spec)
             };
             let name = format!("{}-{}", name, now_compact());
-            let program = first.to_string();
-            let args: Vec<String> = toks[1..].iter().map(|s| s.to_string()).collect();
-            return push_imported(state, name, program, args);
+            return push_imported(state, name, &json!({"command": first, "args": &toks[1..]}));
         }
     }
 
-    json!({"ok": false, "error": "rien de reconnu : colle un mcp.json, une commande npx/uvx, une URL, ou `claude mcp add ...`"})
+    json!({"ok": false, "error": "rien de reconnu : collez un mcp.json, une commande npx/uvx, une URL, ou `claude mcp add ...`"})
 }
 
-pub(super) fn push_imported(
-    state: &Arc<AppState>,
-    name: String,
-    program: String,
-    args: Vec<String>,
-) -> Value {
-    let id = format!("store-{}", name);
-    let mut servers = lockv(&state.servers);
-    if servers.iter().any(|s| s.id == id) {
-        return json!({"ok": true, "added": 0, "note": "déjà présent"});
+/// Découpe une ligne de commande collée : guillemets simples ou doubles, `\"`
+/// littéral, fin de ligne `\` des exemples de documentation. Une barre oblique
+/// inverse isolée reste telle quelle (chemins Windows). Même règle que
+/// `splitArgs` dans l'interface.
+pub(super) fn split_command_line(line: &str) -> Vec<String> {
+    let line = line.replace("\\\r\n", " ").replace("\\\n", " ");
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut open = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'"') && quote != Some('\'') {
+            chars.next();
+            cur.push('"');
+            open = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            open = true;
+        } else if c.is_whitespace() {
+            if open {
+                out.push(std::mem::take(&mut cur));
+            }
+            open = false;
+        } else {
+            cur.push(c);
+            open = true;
+        }
     }
-    servers.push(Server {
-        start_cmd: Some(StartCmd {
-            program: program.clone(),
-            args: args.clone(),
-            workdir: None,
-            env: Vec::new(),
-        }),
-        id: id.clone(),
-        label: name.clone(),
-        transport: Transport::Stdio {
-            program,
-            args,
-            workdir: None,
-            env: Vec::new(),
-        },
-        origin: Origin::Manual,
-        enabled: true,
-        state: SState::Down,
-        pid: None,
-        bound_host: None,
-        server_name: None,
-        version: None,
-        protocol: None,
-        sse: false,
-        sse_endpoint: false,
-        ws: false,
-        lang: None,
-        framework: None,
-        in_container: false,
-        container_name: None,
-        via_ssh: false,
-        tools: vec![],
-        latency_ms: None,
-        last_seen_ts: None,
-        last_error: None,
-        auto_restart: true,
-        favorite: false,
-        tools_disabled: vec![],
-    });
-    drop(servers);
+    if open {
+        out.push(cur);
+    }
+    out
+}
+
+/// `claude mcp add …` → nom et entrée au format `mcpServers`. `None` si la ligne
+/// n'est pas de cette forme ou s'il manque le nom ou la cible.
+fn parse_claude_mcp_add(toks: &[String]) -> Option<(String, Value)> {
+    if toks.len() < 3 || toks[0] != "claude" || toks[1] != "mcp" || toks[2] != "add" {
+        return None;
+    }
+    let mut positional: Vec<String> = Vec::new();
+    let mut env = serde_json::Map::new();
+    let mut headers = serde_json::Map::new();
+    let mut http = false;
+    let mut it = toks[3..].iter().peekable();
+    while let Some(tok) = it.next() {
+        if tok == "--" {
+            positional.extend(it.cloned());
+            break;
+        }
+        // `--option=valeur` vaut `--option valeur`
+        let (flag, inline) = match tok.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v.to_string())),
+            _ => (tok.as_str(), None),
+        };
+        match flag {
+            "-e" | "--env" => {
+                let mut next = inline.or_else(|| it.next().cloned());
+                // l'option accepte plusieurs CLÉ=valeur à la suite
+                while let Some((k, v)) = next.as_deref().and_then(|kv| kv.split_once('=')) {
+                    env.insert(k.to_string(), json!(v));
+                    next = it
+                        .next_if(|t| !t.starts_with('-') && t.contains('='))
+                        .cloned();
+                    if next.is_none() {
+                        break;
+                    }
+                }
+            }
+            "-H" | "--header" => {
+                if let Some(h) = inline.or_else(|| it.next().cloned()) {
+                    if let Some((k, v)) = h.split_once(':') {
+                        headers.insert(k.trim().to_string(), json!(v.trim()));
+                    }
+                }
+            }
+            "-t" | "--transport" => {
+                let v = inline.or_else(|| it.next().cloned()).unwrap_or_default();
+                http = v != "stdio";
+            }
+            "-s" | "--scope" => {
+                if inline.is_none() {
+                    it.next();
+                }
+            }
+            // une option inconnue appartient à la commande dès que celle-ci est connue
+            f if f.starts_with('-') && positional.len() < 2 => {}
+            _ => positional.push(tok.clone()),
+        }
+    }
+    if positional.len() < 2 {
+        return None;
+    }
+    let name = positional.remove(0);
+    let target = positional.remove(0);
+    let entry = if http || target.starts_with("http://") || target.starts_with("https://") {
+        json!({"url": target, "headers": headers})
+    } else {
+        json!({"command": target, "args": positional, "env": env})
+    };
+    Some((name, entry))
+}
+
+/// Ajoute une entrée au format `mcpServers` sous `store-<name>`.
+pub(super) fn push_imported(state: &Arc<AppState>, name: String, entry: &Value) -> Value {
+    let id = format!("store-{}", name);
+    let Some(server) = entry_to_server(id.clone(), &name, entry) else {
+        return json!({"ok": false, "error": "URL invalide, ou https:// sans la prise en charge TLS"});
+    };
+    {
+        let mut servers = lockv(&state.servers);
+        if servers.iter().any(|s| s.id == id) {
+            return json!({"ok": true, "added": 0, "note": "déjà présent"});
+        }
+        servers.push(server);
+    }
     save_config(state);
     add_log(
         state,

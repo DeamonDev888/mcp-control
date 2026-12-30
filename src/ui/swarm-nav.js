@@ -532,7 +532,7 @@ function renderSwarmMachineBar(allInsts) {
   allInsts.forEach(i => { const m = swarmInstMachine(i); counts[m] = (counts[m] || 0) + 1; });
   const btn = (id, icon, badge, label, tip) => {
     const sel = swarmMachine === id;
-    return `<button type="button" class="sw-scope-btn ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel ? 'true' : 'false'}" data-act="swarm-machine" data-machine="${esc(id)}" title="${esc(tip)}">${icon}${badge}<span>${esc(label)}</span>${counts[id] ? `<span class="sw-tab-badge" title="orchestrateur(s)">${esc(String(counts[id]))}</span>` : ''}</button>`;
+    return `<button type="button" class="sw-scope-btn ${sel ? 'is-sel' : ''}" role="radio" aria-checked="${sel ? 'true' : 'false'}" data-act="swarm-machine" data-machine="${esc(id)}" title="${esc(tip)}">${icon}${badge}<span>${esc(label)}</span>${counts[id] ? `<span class="sw-tab-badge" title="${esc(String(counts[id]))} orchestrateur${plS(counts[id])}">${esc(String(counts[id]))}</span>` : ''}</button>`;
   };
   return `<div class="sw-scope-bar sw-machine-bar" role="radiogroup" aria-label="Machine affich&eacute;e dans Swarm Control">
     <span class="sw-scope-lbl">Machine :</span>

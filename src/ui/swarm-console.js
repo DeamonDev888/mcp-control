@@ -101,7 +101,7 @@ function renderSwarmConsoleTab(insts, ress, agents, jobs) {
       ${logsDrawer}
       ${memDrawer}
       ${bridgeDrawer}
-      ${runningAsk.length ? `<div class="sw-status-bar"><div class="sw-status-meta"><span class="spin">${ic('refresh')}</span><span>${esc(String(runningAsk.length))} requ&ecirc;te(s) en cours&hellip;</span></div></div>` : ''}
+      ${runningAsk.length ? `<div class="sw-status-bar"><div class="sw-status-meta"><span class="spin">${ic('refresh')}</span><span>${esc(String(runningAsk.length))} requ&ecirc;te${plS(runningAsk.length)} en cours&hellip;</span></div></div>` : ''}
       <div class="sw-feed" id="swConsoleFeed">${feedHtml}</div>
       <div class="sw-field">
         <label for="swAskPrompt">Prompt <span class="d-meta-pill">Ctrl+Entr&eacute;e</span></label>

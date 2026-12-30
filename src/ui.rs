@@ -120,7 +120,6 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <button type="button" class="exp-pill" data-act="exp-state" data-mode="down" aria-pressed="false">Panne</button>
       <button type="button" class="exp-pill" data-act="exp-state" data-mode="locked" aria-pressed="false">Verrouill&eacute;s</button>
       <button type="button" class="exp-pill" data-act="exp-state" data-mode="paused" aria-pressed="false">Pause</button>
-      <button type="button" class="exp-pill" data-act="exp-state" data-mode="swarm" aria-pressed="false">Swarm</button>
     </div>
     <button type="button" id="hiddenBar" hidden data-act="show-hidden"
       title="Les serveurs masqu&eacute;s ne le restent que pour cette session : ils reviennent &agrave; la r&eacute;ouverture de l'application (ou d'un rechargement de la page)"></button>
@@ -173,6 +172,15 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
   </div>
   <div class="dlg-body">
     <form data-act="add-submit">
+      <div class="dlg-import">
+        <label for="fImport">Coller un bloc mcpServers, une URL ou une commande</label>
+        <textarea id="fImport" rows="3" placeholder='{"mcpServers": {"obsidian": {"type": "http", "url": "https://127.0.0.1:27124/mcp/", "headers": {"Authorization": "Bearer ..."}}}} &#8212; ou https://127.0.0.1:27124/mcp/ &#8212; ou claude mcp add nom npx paquet'></textarea>
+        <div class="row row-end">
+          <button type="button" class="primary" data-act="import-mcp">Importer</button>
+        </div>
+        <div id="importMsg" class="machine-msg" aria-live="polite"></div>
+      </div>
+      <div class="dlg-or"><span>ou remplir le formulaire</span></div>
       <div class="row">
         <div><label for="fTransport">Transport</label>
           <select id="fTransport" data-act="transport">
@@ -214,14 +222,6 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <div class="row row-end">
         <button type="button" data-act="close-dialog">Annuler</button>
         <button type="submit" class="primary">Ajouter &amp; sonder</button>
-      </div>
-      <div class="dlg-import">
-        <label for="fImport">Coller un bloc mcpServers ou une URL</label>
-        <textarea id="fImport" rows="4" placeholder='{"mcpServers": {"obsidian": {"type": "http", "url": "https://127.0.0.1:27124/mcp/", "headers": {"Authorization": "Bearer ..."}}}} &#8212; ou https://127.0.0.1:27124/mcp/ &#8212; ou claude mcp add nom npx paquet'></textarea>
-        <div class="row row-end">
-          <button type="button" class="primary" data-act="import-mcp">Importer</button>
-        </div>
-        <div id="importMsg" class="machine-msg" aria-live="polite"></div>
       </div>
     </form>
   </div>
@@ -2290,7 +2290,6 @@ mod tests {
             r#"id="explTabSwarm""#,
             r#"data-act="expl-tab""#,
             r#"id="tbSwarmN""#,
-            r#"data-mode="swarm""#,
             r#"/swarm-logo/logo.svg?v=__MCC_VERSION__"#,
         ] {
             assert!(

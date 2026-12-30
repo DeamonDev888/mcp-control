@@ -80,11 +80,13 @@ Légende :
   - **Constat** : `src/probe.rs:2776-2788` et `src/manage/actions.rs:1257-1261` ne testent que `starts_with("\\\\")` et `starts_with("//")`. Sous Windows, l'API Win32 normalise `/` en `\` : `\/attacker\share` ou `\??\UNC\...` déclenche une authentification SMB/NTLM sortante (fuite de hash NetNTLMv2).
   - **Correction** : normaliser tous les `/` en `\` avant vérification, rejeter tout préfixe de ≥ 2 séparateurs ainsi que `\\?\` et `\\.\`.
 
-- [ ] **[MC-C13] [P1 · S] Rendre les webhooks d'incidents asynchrones, indexer le cooldown par serveur et alléger `test_notify`**
+- [x] **[MC-C13] [P1 · S] Rendre les webhooks d'incidents asynchrones, indexer le cooldown par serveur et alléger `test_notify`**
+  - **État** : clos : webhooks et toasts envoyés hors du sondage, délai par identifiant de serveur, canaux de `test_notify` essayés en parallèle.
   - **Constat** : `notify_incident` (`src/manage/events.rs:16-60`) exécute l'appel HTTP webhook de façon synchrone dans les workers `poll_one` (jusqu'à 5 s × 12 workers bloqués en cas de panne réseau), indexe l'anti-rebond dans `src/notify.rs:392-403` par `label` (deux serveurs partageant le même nom s'étouffent mutuellement), et `test_notify` (`src/manage/actions.rs:1504`) bloque la requête HTTP UI pendant 9 s à cause du `Start-Sleep -Seconds 9` du script PowerShell de toast Windows.
   - **Correction** : pousser les notifications dans une file bornée consommée par un thread dédié, indexer le cooldown par `(state_ptr, server.id)`, et détacher l'attente PowerShell du thread HTTP lors de `test_notify`.
 
-- [ ] **[MC-C14] [P2 · M] Hygiène des processus enfants, resets, imports et identifiants horodatés**
+- [x] **[MC-C14] [P2 · M] Hygiène des processus enfants, resets, imports et identifiants horodatés**
+  - **État** : clos : l'import garde `-e`, `--header`, `--transport http`, les options et les guillemets ; `pipe_dead`, `now_compact` et `ui_bind` étaient déjà corrigés. La réinitialisation de la détection laisse volontairement tourner les serveurs lancés : ils restent suivis dans `children` et réapparaissent à la sonde suivante.
   - **Constat** :
     1. `src/manage/scans.rs:649-660` : quand `pipe_dead` est vrai, `StdioHandle` est retiré de `state.children` et droppé sans `kill_tree(pid)`.
     2. `src/manage/actions.rs:1738-1745` : `reset_state("detection")` vide `state.servers` sans tuer ni purger `children`, `spawning` et `runtime` des serveurs supprimés.
@@ -159,7 +161,8 @@ Légende :
   - **Constat** : après `install_update`, `src/ui/app.js:463, 483` appelle `location.reload()` dès que `/api/hello` répond à nouveau. Mais le nouveau moteur repart avec une table de sessions en RAM vide et l'URL du navigateur ne contient plus `#t=` → l'utilisateur atterrit systématiquement sur l'écran d'erreur `401 — session expirée`.
   - **Correction** : côté navigateur local, afficher un message clair invitant à relancer `mcp-control ui` (ou conserver les sessions actives chiffrées en mémoire temporaire de migration / régénérer le jeton automatiquement dans le wrapper Tauri Desktop cf. **MC-C01**).
 
-- [ ] **[UI-C06] [P2 · S] Supporter les guillemets dans la saisie de commandes (`setStartCmd` & `addServer`) et permettre d'éditer un `start_cmd` existant**
+- [x] **[UI-C06] [P2 · S] Supporter les guillemets dans la saisie de commandes (`setStartCmd` & `addServer`) et permettre d'éditer un `start_cmd` existant**
+  - **État** : clos : « Modifier la commande » et « Retirer » dans la fiche du serveur ; aller-retour des guillemets par `joinArgs`/`splitArgs`.
   - **Constat** :
     1. `src/ui/app.js:2285, 4033, 4044` découpe les arguments avec `.split(/\s+/)`, ce qui casse tout chemin contenant un espace (`"C:\Program Files\nodejs\node.exe"` ou `--db "C:\Mes Docs\base.db"`).
     2. `startCmdForm(s)` (`src/ui/app.js:2266`) retourne `''` dès que `s.can_start` est vrai : une fois une commande de démarrage enregistrée, il est impossible de la modifier ou de la corriger depuis l'UI sans supprimer le serveur.
@@ -191,7 +194,8 @@ Légende :
   - **Constat** : dans `src/gateway.rs:1979-2023`, `if let Some(ref hm) = mcp_method_hdr` et `if let Some(ref hn) = mcp_name_hdr` ne vérifient la cohérence en-tête ↔ corps JSON-RPC **que si le client a volontairement inclus ces en-têtes** ! Comme `SignatureVerifier` accepte le profil à 6 composants (sans `mcp-name`), un client omettant `Mcp-Method` ou `Mcp-Name` sur `/mcp/s/<id>` contourne la liaison signée SEP-2243 tout en passant la vérification de signature.
   - **Correction** : exiger `mcp_method_hdr.is_some()` sur toute requête `/mcp` et `/mcp/s/<id>` (hors notifications sans méthode si applicable, sinon toujours), et exiger `mcp_name_hdr.is_some()` dès que `matches!(rpc_method, "tools/call" | "prompts/get" | "resources/read")`.
 
-- [ ] **[GW-C03] [P1 · S] Aligner les capacités annoncées par `initialize` sur `/mcp/s/<id>` et encadrer la branche `other => call_stdio_rpc`**
+- [x] **[GW-C03] [P1 · S] Aligner les capacités annoncées par `initialize` sur `/mcp/s/<id>` et encadrer la branche `other => call_stdio_rpc`**
+  - **État** : clos : `initialize` relaie les capacités réelles du serveur stdio ; HTTP et SSH n'annoncent que `tools`, seul périmètre servi.
   - **Constat** : `serve_hybrid_stdio` (`src/gateway.rs:2209`) répond à `initialize` avec `"capabilities": { "tools": { "listChanged": false } }` uniquement (masquant `resources` et `prompts` aux clients MCP conformes), tandis que la branche finale `other =>` (`lines 2383-2418`) relaie aveuglément `resources/list`, `resources/read`, `prompts/list`, `prompts/get` et `completion/complete` vers `call_stdio_rpc(..., 60_000)` uniquement pour `stdio` (renvoyant `-32601` pour HTTP/SSH).
   - **Correction** : annoncer explicitement les capacités réellement supportées selon le transport ou restreindre la liste blanche des méthodes autorisées, et harmoniser le support `resources/*` / `prompts/*`.
 

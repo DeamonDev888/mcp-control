@@ -62,7 +62,7 @@ function swarmHarnessBadgeHtml() {
   const ids = ['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode', 'grokbot'];
   const updates = ids.filter(id => Boolean(swarmHarnessMetaFor(id, 'local').update_available)).length;
   if (updates > 0) {
-    return `<span class="tag sw-busy" title="${esc(String(updates))} mise(s) \u00e0 jour disponible(s)">${esc(String(updates))} MAJ</span>`;
+    return `<span class="tag sw-busy" title="${esc(String(updates))} mise${plS(updates)} \u00e0 jour disponible${plS(updates)}">${esc(String(updates))} MAJ</span>`;
   }
   const installed = ids.filter(id => swarmHarnessMetaFor(id, 'local').installed !== false).length;
   return `<span class="sw-tab-badge">${esc(String(installed))}/${ids.length}</span>`;
@@ -124,7 +124,7 @@ function renderSwarmHarnessesTab(insts, agents) {
         ? `Versions CLI, profils et identifiants lus sur <b>${esc(scopeInfo.label)}</b> (<code>${esc(scopeInfo.sub)}</code>) via SSH &mdash; distincts de votre poste local (z&eacute;ro secret expos&eacute;).`
         : 'Versions CLI, profils et identifiants (<code>auth.json</code>, <code>.env</code>, OAuth) lus sur <b>cette machine locale</b> (z&eacute;ro secret expos&eacute;).'}</span>
     </div>
-    ${isRemoteScope ? `<span class="d-meta-pill">${esc(String(allAgents.length))} agent(s) sur cet h&ocirc;te</span>` : `<span class="d-meta-pill">${esc(String(allAgents.length))} agent(s) locaux</span>`}
+    ${isRemoteScope ? `<span class="d-meta-pill">${esc(String(allAgents.length))} agent${plS(allAgents.length)} sur cet h&ocirc;te</span>` : `<span class="d-meta-pill">${esc(String(allAgents.length))} agent${plS(allAgents.length)} loc${Number(allAgents.length) > 1 ? 'aux' : 'al'}</span>`}
   </div>`;
 
   if (isRemoteScope && remEntry && remEntry.loading) {
@@ -148,13 +148,13 @@ function renderSwarmHarnessesTab(insts, agents) {
       id: 'hermes',
       title: 'Hermes',
       meta: hermesMeta,
-      sub: `${hermesProfiles.length} profil(s)${hermesMeta.active_profile ? ' \u00b7 \u25c6 ' + hermesMeta.active_profile : ''} \u00b7 ${allAgents.filter(a => a.runner === 'hermes').length} agent(s)`,
+      sub: `${hermesProfiles.length} profil${plS(hermesProfiles.length)}${hermesMeta.active_profile ? ' \u00b7 \u25c6 ' + hermesMeta.active_profile : ''} \u00b7 ${allAgents.filter(a => a.runner === 'hermes').length} agent${plS(allAgents.filter(a => a.runner === 'hermes').length)}`,
     },
     {
       id: 'antigravity',
       title: 'Antigravity',
       meta: agyMeta,
-      sub: `${swarmAgyAuthLabel(agyMeta.auth_mode)} \u00b7 ${agyModels.length} mod\u00e8le(s)`,
+      sub: `${swarmAgyAuthLabel(agyMeta.auth_mode)} \u00b7 ${agyModels.length} mod\u00e8le${plS(agyModels.length)}`,
     },
     {
       id: 'claude',
@@ -168,19 +168,19 @@ function renderSwarmHarnessesTab(insts, agents) {
       id: 'autoclaw',
       title: 'Zcode',
       meta: acMeta,
-      sub: `${acProfiles.length} profil(s) \u00b7 ${acMeta.connected || 0} connect\u00e9(s) \u00b7 ${acMeta.running || 0} fen\u00eatre(s)`,
+      sub: `${acProfiles.length} profil${plS(acProfiles.length)} \u00b7 ${acMeta.connected || 0} connect\u00e9${plS(acMeta.connected || 0)} \u00b7 ${acMeta.running || 0} fen\u00eatre${plS(acMeta.running || 0)}`,
     },
     {
       id: 'opencode',
       title: 'OpenCode',
       meta: ocMeta,
-      sub: `${ocFreeModels.length} gratuit(s) / ${ocModels.length} mod\u00e8le(s) \u00b7 ${allAgents.filter(a => a.runner === 'opencode').length} agent(s)`,
+      sub: `${ocFreeModels.length} gratuit${plS(ocFreeModels.length)} / ${ocModels.length} mod\u00e8le${plS(ocModels.length)} \u00b7 ${allAgents.filter(a => a.runner === 'opencode').length} agent${plS(allAgents.filter(a => a.runner === 'opencode').length)}`,
     },
     {
       id: 'grokbot',
       title: 'Grokbot',
       meta: gbMeta,
-      sub: `${gbMeta.has_api_key ? 'XAI_API_KEY OK' : 'XAI_API_KEY absent'} \u00b7 ${allAgents.filter(a => a.runner === 'grokbot').length} agent(s)`,
+      sub: `${gbMeta.has_api_key ? 'XAI_API_KEY OK' : 'XAI_API_KEY absent'} \u00b7 ${allAgents.filter(a => a.runner === 'grokbot').length} agent${plS(allAgents.filter(a => a.runner === 'grokbot').length)}`,
     },
   ];
 
@@ -328,9 +328,9 @@ function renderSwarmHarnessesTab(insts, agents) {
         <div class="sw-panel-body">
           <div class="sw-preset-row">
             ${hermesMeta.profilesRoot ? `<span class="srow-pill" title="HERMES_HOME">${esc(hermesMeta.profilesRoot)}</span>` : ''}
-            <span class="d-meta-pill">${esc(String(hermesProfiles.length))} profil(s) locaux</span>
-            <span class="d-meta-pill">${esc(String(linkedHermes.size))} agent(s) Swarm Hermes</span>
-            ${authProvs.length ? `<span class="tag sw-idle">${esc(String(authProvs.length))} provider(s) auth${totalPool > 0 ? ' \u00b7 ' + esc(String(totalPool)) + ' cl\u00e9(s) pool' : ''}</span>` : ''}
+            <span class="d-meta-pill">${esc(String(hermesProfiles.length))} profil${plS(hermesProfiles.length)} loc${Number(hermesProfiles.length) > 1 ? 'aux' : 'al'}</span>
+            <span class="d-meta-pill">${esc(String(linkedHermes.size))} agent${plS(linkedHermes.size)} Swarm Hermes</span>
+            ${authProvs.length ? `<span class="tag sw-idle">${esc(String(authProvs.length))} provider${plS(authProvs.length)} auth${totalPool > 0 ? ' \u00b7 ' + esc(String(totalPool)) + ' cl\u00e9(s) pool' : ''}</span>` : ''}
           </div>
           ${authProvs.length ? `<div class="sw-preset-row"><span>Providers auth.json :</span>${authProvs.map(pr => {
             const pc = Number(pr.pool_count) || 0;
@@ -339,7 +339,7 @@ function renderSwarmHarnessesTab(insts, agents) {
             const suffix = pc > 0 ? ` (${ac}/${pc})` : (types ? ` (${types})` : '');
             return `<span class="d-meta-pill" title="${esc(pr.name + suffix)}">${esc(pr.name)}${esc(suffix)}</span>`;
           }).join('')}</div>` : ''}
-          ${sharedEnv.length ? `<details class="fold sw-fold" data-fold="sw-hermes-env"${swarmFoldOpen('sw-hermes-env', false) ? ' open' : ''}><summary>Cl&eacute;s .env partag&eacute;es <span class="sw-lbl-hint">${esc(String(sharedEnv.length))} cl&eacute;(s), valeurs masqu&eacute;es</span></summary><div class="sw-preset-row">${sharedEnv.map(k => `<span class="d-meta-pill">${esc(k)} \u00b7 ***</span>`).join('')}</div></details>` : ''}
+          ${sharedEnv.length ? `<details class="fold sw-fold" data-fold="sw-hermes-env"${swarmFoldOpen('sw-hermes-env', false) ? ' open' : ''}><summary>Cl&eacute;s .env partag&eacute;es <span class="sw-lbl-hint">${esc(String(sharedEnv.length))} cl&eacute;${plS(sharedEnv.length)}, valeurs masqu&eacute;es</span></summary><div class="sw-preset-row">${sharedEnv.map(k => `<span class="d-meta-pill">${esc(k)} \u00b7 ***</span>`).join('')}</div></details>` : ''}
         </div>
       </div>
       ${profCards}
@@ -399,8 +399,8 @@ function renderSwarmHarnessesTab(insts, agents) {
             ${agyMeta.agy_account ? `<span class="tag swarm">AGY_ACCOUNT : ${esc(agyMeta.agy_account)}</span>` : ''}
             ${agyMeta.has_api_key ? '<span class="tag sw-idle">GEMINI_API_KEY \u00b7 ***</span>' : '<span class="d-meta-pill">GEMINI_API_KEY absente</span>'}
             ${agyMeta.has_adc ? '<span class="tag sw-idle">ADC Vertex AI OK</span>' : ''}
-            <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le(s)${agyMeta.models_live ? ' (live)' : ''}</span>
-            <span class="d-meta-pill">${esc(String(skills.length))} skill(s) globaux</span>
+            <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le${plS(agyModels.length)}${agyMeta.models_live ? ' (live)' : ''}</span>
+            <span class="d-meta-pill">${esc(String(skills.length))} skill${plS(skills.length)} glob${Number(skills.length) > 1 ? 'aux' : 'al'}</span>
           </div>
           ${agyUsage.length ? `<div class="sw-preset-row"><span>Quotas (<code>agy usage</code>) :</span>${agyUsage.map(u => `<span class="d-meta-pill" title="${esc((u.group || '') + ' · ' + (u.metric || '') + (u.reset_at ? ' · reset ' + u.reset_at : ''))}">${esc(u.group || '')} &middot; ${esc(u.metric || '')} : <b>${esc(u.remaining || '')}</b></span>`).join('')}</div>` : ''}
           <div class="sw-studio-grid sw-mt10">
@@ -450,8 +450,8 @@ function renderSwarmHarnessesTab(insts, agents) {
       <div class="sw-agy-banner">
         <div class="sw-agy-banner-l">
           <span class="tag ${ocMeta.installed === false ? 'sw-off' : 'sw-idle'}">${ocMeta.installed === false ? 'CLI absent' : 'OpenCode CLI pr\u00eat'}</span>
-          <span class="d-meta-pill">${esc(String(ocFreeModels.length))} mod\u00e8le(s) gratuit(s)</span>
-          <span class="d-meta-pill">${esc(String(ocModels.length))} mod\u00e8le(s) total</span>
+          <span class="d-meta-pill">${esc(String(ocFreeModels.length))} mod\u00e8le${plS(ocFreeModels.length)} gratuit${plS(ocFreeModels.length)}</span>
+          <span class="d-meta-pill">${esc(String(ocModels.length))} mod\u00e8le${plS(ocModels.length)} total</span>
         </div>
         <div class="sw-toolbar">
           <button type="button" data-act="swarm-harness-refresh" data-harness="opencode">${ic('refresh')} Actualiser mod&egrave;les</button>
@@ -672,7 +672,7 @@ async function swarmHarnessCheckUpdate(harness) {
       swarmApplyHarnessPayload(j, host);
       const res = j.results || {};
       const avail = Object.values(res).filter(r => r && r.update_available).length;
-      toast(avail > 0 ? `${avail} mise(s) \u00e0 jour disponible(s)` : 'Tous les harnais v\u00e9rifi\u00e9s sont \u00e0 jour', 'ok', 2800);
+      toast(avail > 0 ? `${avail} mise${plS(avail)} \u00e0 jour disponible${plS(avail)}` : 'Tous les harnais v\u00e9rifi\u00e9s sont \u00e0 jour', 'ok', 2800);
     }
   } finally {
     delete swarmHarnessBusy[h];

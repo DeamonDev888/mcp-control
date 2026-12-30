@@ -93,13 +93,13 @@ function renderOverview() {
         </div>`;
       }).join('')
       + (lockedSrvs.length > 6 ? `<button type="button" class="dash-more" data-act="exp-state" data-mode="locked">+${esc(lockedSrvs.length - 6)} autre${lockedSrvs.length - 6 > 1 ? 's' : ''} &mdash; voir dans l&rsquo;explorateur</button>` : '')
-    : '<div class="empty-note">Aucun serveur verrouill&eacute; en attente d&rsquo;authentification.</div>';
+    : '';
   const annHtml = unfollowedAnnouncements.length
     ? unfollowedAnnouncements.slice(0, 6).map(x => `<div class="dash-item">
         <div><div class="nm">${esc(x.name)}</div><div class="meta">127.0.0.1:${esc(x.port || '?')}${x.version ? ' &middot; v' + esc(x.version) : ''}</div></div>
         ${x.port ? `<button type="button" class="primary" data-act="follow-ann" data-name="${esc(x.name)}" data-port="${esc(x.port)}">${ic('check')} Suivre</button>` : ''}
       </div>`).join('')
-    : '<div class="empty-note">Aucune annonce LiteMCP locale non suivie.</div>';
+    : '';
   const logHtml = recentLogs.length
     ? recentLogs.map(l => {
         const ts = Number.isFinite(l.ts) ? l.ts : 0;
@@ -151,7 +151,9 @@ function renderOverview() {
         title="Cliquer : ouvrir le centre Acc&egrave;s &amp; S&eacute;curit&eacute;">
         <div class="tile-top"><div class="n ${pendCount > 0 ? 'warn' : 'ok'}">${esc(pendCount)}</div><span class="tile-ic">${ic('shield')}</span></div>
         <div class="lbl">Confirmations &amp; Appairages</div>
-        <div class="meta">${esc(a.pending || 0)} ex&eacute;cution(s) &middot; ${esc(a.pairs || 0)} appairage(s)</div>
+        <div class="meta">${pendCount > 0
+          ? `${esc(a.pending || 0)} ex&eacute;cution${plS(a.pending)} &middot; ${esc(a.pairs || 0)} appairage${plS(a.pairs)}`
+          : 'Aucune demande en attente'}</div>
       </button>
       <button type="button" class="tile tile-acc" data-act="access-open"
         title="Cliquer : inspecter l'identit&eacute; serveur, les sessions locales et TLS 1.3">
@@ -189,14 +191,14 @@ function renderOverview() {
         <h2 class="dash-card-h"><span>${ic('warn')} Serveurs en panne</span><span class="dash-cnt">${esc(downSrvs.length)}</span></h2>
         ${downHtml}
       </div>
-      <div class="dash-card">
+      ${lockedHtml ? `<div class="dash-card">
         <h2 class="dash-card-h"><span>${ic('lock')} Serveurs verrouill&eacute;s</span><span class="dash-cnt">${esc(lockedSrvs.length)}</span></h2>
         ${lockedHtml}
-      </div>
-      <div class="dash-card">
+      </div>` : ''}
+      ${annHtml ? `<div class="dash-card">
         <h2 class="dash-card-h"><span>${ic('activity')} D&eacute;tect&eacute;s, non suivis</span><span class="dash-cnt">${esc(unfollowedAnnouncements.length)}</span></h2>
         ${annHtml}
-      </div>
+      </div>` : ''}
       <div class="dash-card">
         <h2 class="dash-card-h"><span>${ic('terminal')} Derniers &eacute;v&eacute;nements</span><span class="dash-cnt">${esc(totalLogs)}</span></h2>
         ${logHtml}
@@ -692,11 +694,13 @@ function renderDetail() {
   if (selectedId && sig === _sigDetail && contentEl && contentEl.querySelector('.d-head')) return;
   _sigDetail = sig;
   const sameSrv = contentEl && contentEl.dataset.srvId === s.id;
+  // Saisie en cours seulement : une valeur préremplie intacte suit le serveur.
   const typed = {};
+  const editOpen = Boolean(sameSrv && contentEl.querySelector('details.startcmd-edit[open]'));
   if (sameSrv) {
     ['scProgram', 'scArgs', 'scWorkdir'].forEach(idOld => {
       const el = document.getElementById(idOld);
-      if (el && el.value) typed[idOld] = el.value;
+      if (el && el.value !== el.defaultValue) typed[idOld] = el.value;
     });
   }
   const focusSpec = captureFocusIn(contentEl);
@@ -742,14 +746,14 @@ function renderDetail() {
     : s.state === 'PORT-ONLY' ? 'port occup\u00e9 (aucune r\u00e9ponse MCP)'
     : s.state === 'DISABLED' ? 'd\u00e9sactiv\u00e9' : 'arr\u00eat\u00e9';
   const cmd = s.start_cmd
-    ? s.start_cmd.program + ' ' + (s.start_cmd.args || []).join(' ') + (s.start_cmd.workdir ? '  \u00b7  ' + s.start_cmd.workdir : '')
+    ? joinArgs([s.start_cmd.program, ...(s.start_cmd.args || [])]) + (s.start_cmd.workdir ? '  \u00b7  ' + s.start_cmd.workdir : '')
     : null;
   const kvd = [
     ['contr&ocirc;le', s.managed ? 'process lanc\u00e9 et maintenu par MCP Control'
       : (cmd ? 'commande pr\u00eate \u2014 process externe non d\u00e9marr\u00e9 par ici' : 'aucune \u2014 process externe')],
     ['&eacute;tat du process', etatProcess],
     ['pid', s.pid ?? '—'],
-    ['auto-restart', s.auto_restart ? 'ON \u2014 relance automatique au boot/crash' : 'OFF'],
+    ['auto-restart', !cmd ? '\u2014' : s.auto_restart ? 'ON \u2014 relance automatique au boot/crash' : 'OFF'],
     ['commande', cmd ?? '—'],
   ].map(([k, v]) => kvRow(k, v)).join('');
   const needsPair = s.transport === 'http' && isLocked;
@@ -819,7 +823,7 @@ function renderDetail() {
           ${s.can_start ? `<button type="button" class="autobtn ${s.auto_restart?'on':''}" role="switch" aria-checked="${s.auto_restart?'true':'false'}" data-act="set-auto" data-id="${esc(s.id)}" data-on="${s.auto_restart?'0':'1'}"
             title="Autoboot : relance automatique de ce serveur au d&eacute;marrage de MCP Control et apr&egrave;s un crash">${ic('zap')} Autoboot ${s.auto_restart?'ON':'OFF'}</button>` : ''}
           <button type="button" class="favbtn ${s.favorite?'on':''}" role="switch" aria-checked="${s.favorite?'true':'false'}" data-act="set-fav" data-id="${esc(s.id)}" data-on="${s.favorite?'0':'1'}"
-            title="Favori : &eacute;pingle ce serveur en haut de sa section dans l'explorateur (persist&eacute;)">${ic('star')} Favori ${s.favorite?'ON':'OFF'}</button>
+            title="Favori : &eacute;pingle ce serveur en haut de sa section dans l'explorateur (persist&eacute;)">${ic('star')} Favori</button>
         </div>
         <div class="d-act-grp d-act-right">
           <button type="button" class="btn-ghost" data-act="hide-server" data-id="${esc(s.id)}" title="Masquer ce serveur de l'affichage (session seulement : il revient &agrave; la r&eacute;ouverture de l'app)">${ic('eyeOff')} Masquer</button>
@@ -838,7 +842,7 @@ function renderDetail() {
           : `<div class="d-lock-banner"><div>${ic('lock')} <b>Serveur verrouill&eacute; par signature Ed25519 (RFC 9421)</b> &mdash; associez l'identit&eacute; locale <code>mcc-server</code> pour autoriser la sonde et le proxy.</div><button type="button" class="primary" data-act="server-pair" data-id="${esc(s.id)}">${ic('lock')} Appairer ce serveur</button></div>`)
       : ''}
     ${s.origin === 'seed' ? '<div class="seed-note">Serveur seed : <b>Supprimer</b> l&rsquo;efface m&ecirc;me apr&egrave;s red&eacute;marrage (consign&eacute; dans config.json) ; <b>Pause</b> l&rsquo;&eacute;teint sans le supprimer.</div>' : ''}
-    ${showErrBanner ? `<div class="d-err"><span class="d-err-msg">${ic('warn')}<span>${esc(s.last_error)}</span></span>${s.origin !== 'seed' && (s.transport === 'stdio' || s.transport === 'http') ? `<button type="button" class="primary d-err-btn" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('lock')} Configurer les identifiants</button>` : ''}</div>` : ''}
+    ${showErrBanner ? `<div class="d-err"><span class="d-err-msg">${ic('warn')}<span>${esc(s.last_error)}</span></span>${errAction(s)}</div>` : ''}
     ${fold('demarrage', 'D&eacute;marrage', `<div class="kv">${kvd}</div>${startCmdForm(s)}`)}
     ${fold('infos', 'Informations', `<div class="kv">${kv}</div>`)}
     <div class="tabs" role="tablist" aria-label="Vues du serveur">
@@ -854,9 +858,10 @@ function renderDetail() {
         : toolsHtml))}
     </div>`;
   if (sameSrv) {
+    if (editOpen) contentEl.querySelector('details.startcmd-edit')?.setAttribute('open', '');
     for (const idOld in typed) {
       const el = document.getElementById(idOld);
-      if (el && !el.value) el.value = typed[idOld];
+      if (el) el.value = typed[idOld];
     }
   }
   updateToolSearchMeta();
@@ -956,26 +961,81 @@ function select(id, opts) {
   load();
 }
 
+/* Un port fermé est un serveur arrêté : proposer les identifiants enverrait sur une
+   fausse piste. Le bouton « Démarrer » existe déjà quand la commande est connue. */
+function errAction(s) {
+  if (s.origin === 'seed' || (s.transport !== 'stdio' && s.transport !== 'http')) return '';
+  if (s.transport === 'http' && s.state === 'DOWN' && !/\b40[13]\b|jeton|token|auth/i.test(s.last_error || '')) {
+    return canEditStartCmd(s) && !s.can_start
+      ? `<button type="button" class="primary d-err-btn" data-act="edit-start-cmd">${ic('play')} Indiquer comment le lancer</button>`
+      : '';
+  }
+  return `<button type="button" class="primary d-err-btn" data-act="configure-credentials" data-id="${esc(s.id)}">${ic('gear')} Configurer la connexion</button>`;
+}
+function canEditStartCmd(s) {
+  const host = s.transport_info && s.transport_info.host;
+  return s.transport === 'http' && s.origin !== 'seed' && (!host || isLoopbackHost(host) || s.via_ssh);
+}
+function editStartCmd() {
+  const d = document.querySelector('details.fold[data-fold="demarrage"]');
+  if (!d) return;
+  d.open = true;
+  saveFold(d);
+  const sub = d.querySelector('details.startcmd-edit');
+  if (sub) sub.open = true;
+  const i = document.getElementById('scProgram');
+  if (i) { i.focus(); }
+}
 /* Formulaire « commande de lancement » : pour un serveur local découvert par
    scan (port connu, commande inconnue) — poser la commande fait apparaître les
    boutons ▶/■ et l'autoboot, comme un serveur ajouté à la main. */
 function startCmdForm(s) {
-  if (s.can_start || s.transport === 'stdio' || s.origin === 'seed') return '';
+  if (s.transport === 'stdio' || s.origin === 'seed') return '';
   const host = s.transport_info && s.transport_info.host;
   if (host && !isLoopbackHost(host) && !s.via_ssh) return '<div class="conf-note note-gap">Serveur distant : la commande de lancement appartient &agrave; sa machine (' + esc(host) + '), pas à MCP Control.</div>';
   const port = (s.transport_info || {}).port || 0;
-  const intro = s.via_ssh
-    ? 'Serveur distant via SSH (' + esc(host || '') + ') &mdash; aucune commande de lancement enregistr&eacute;e. Indique comment le lancer sur sa machine via SSH :'
-    : 'Aucune commande de lancement connue : c\'est pourquoi les boutons <b>&#9654;/&#9632;</b> et <b>&#9889;</b> sont absents. Indique comment lancer ce serveur :';
-  return `<div class="startcmd-form note-gap">
-    <div class="conf-note">${intro}</div>
-    <div class="machine-form">
-      <input id="scProgram" aria-label="Programme de lancement" placeholder="programme (ex. node, python)">
-      <input id="scArgs" aria-label="Arguments de lancement" placeholder="arguments (ex. server.js --port ${esc(String(port))})">
-      <input id="scWorkdir" aria-label="Dossier de travail" placeholder="dossier de travail (optionnel)">
+  const cmd = s.start_cmd;
+  const form = `<div class="machine-form">
+      <input id="scProgram" aria-label="Programme de lancement" placeholder="programme (ex. node, python)" value="${esc(cmd ? cmd.program : '')}">
+      <input id="scArgs" aria-label="Arguments de lancement" placeholder="arguments (ex. server.js --port ${esc(String(port))})" value="${esc(cmd ? joinArgs(cmd.args) : '')}">
+      <input id="scWorkdir" aria-label="Dossier de travail" placeholder="dossier (optionnel)" value="${esc(cmd && cmd.workdir ? cmd.workdir : '')}">
       <button type="button" class="primary" data-act="set-start-cmd" data-id="${esc(s.id)}">Enregistrer</button>
-    </div>
-  </div>`;
+      ${cmd ? `<button type="button" class="danger" data-act="clear-start-cmd" data-id="${esc(s.id)}">Retirer</button>` : ''}
+    </div>`;
+  if (cmd) {
+    return `<details class="startcmd-form startcmd-edit note-gap"><summary>Modifier la commande</summary>
+      <div class="conf-note">Entourez de guillemets un argument qui contient des espaces. Le changement s&rsquo;applique au prochain d&eacute;marrage.</div>
+      ${form}</details>`;
+  }
+  const intro = s.via_ssh
+    ? 'Aucune commande de lancement connue pour ce serveur distant (' + esc(host || '') + '). Indiquez comment le lancer sur sa machine, via SSH :'
+    : 'MCP Control ne sait pas encore d&eacute;marrer ce serveur. Indiquez sa commande pour obtenir les boutons <b>D&eacute;marrer</b>, <b>Arr&ecirc;ter</b> et <b>Autoboot</b> :';
+  return `<div class="startcmd-form note-gap"><div class="conf-note">${intro}</div>${form}</div>`;
+}
+/* La fiche ne se redessine pas pendant une saisie et reprend le texte en cours : une
+   fois la commande enregistrée ou retirée, les champs ne sont plus une saisie. */
+function releaseStartCmdForm() {
+  ['scProgram', 'scArgs', 'scWorkdir'].forEach(i => {
+    const el = document.getElementById(i);
+    if (el) { el.blur(); el.removeAttribute('id'); }
+  });
+  document.querySelector('details.startcmd-edit')?.removeAttribute('open');
+}
+async function clearStartCmd(id) {
+  const ok = await askConfirm({
+    title: 'Retirer la commande de lancement',
+    msg: 'MCP Control ne pourra plus d\u00e9marrer ni relancer ce serveur.',
+    detail: 'Un serveur en cours d\u2019ex\u00e9cution n\u2019est pas arr\u00eat\u00e9.',
+    okLabel: 'Retirer',
+    danger: true,
+  });
+  if (!ok) return;
+  const j = await postAction({action: 'set_start_cmd', id, program: null}, {quiet: true});
+  if (!j.ok) { toast(j.error || 'erreur', 'err', 4000); return; }
+  toast('Commande retir\u00e9e', 'ok');
+  releaseStartCmdForm();
+  detailCache = null; _detailEtag = null; _lastSelectedSrvSig = '';
+  await load();
 }
 async function setStartCmd(id) {
   const program = (document.getElementById('scProgram').value || '').trim();
@@ -985,6 +1045,8 @@ async function setStartCmd(id) {
   const j = await postAction({action: 'set_start_cmd', id, program, args, workdir: workdir || null}, {quiet: true});
   if (!j.ok) toast(j.error || 'erreur', 'err', 4000);
   else {
+    toast('Commande enregistr\u00e9e', 'ok');
+    releaseStartCmdForm();
     detailCache = null; _detailEtag = null; _lastSelectedSrvSig = '';
     await load();
   }

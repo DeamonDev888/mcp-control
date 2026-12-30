@@ -272,6 +272,8 @@ const ACT = {
   'copy-text': el => copyDataText(el),
   'copy-conf': el => copyConf(el),
   'set-start-cmd': el => setStartCmd(el.dataset.id),
+  'clear-start-cmd': el => clearStartCmd(el.dataset.id),
+  'edit-start-cmd': () => editStartCmd(),
   'ctx-item': el => ctxItem(el),
   // -- boutique
   'store-cat': el => { storeCat = el.dataset.cat; renderStoreItems(); },

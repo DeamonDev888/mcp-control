@@ -45,7 +45,7 @@ async function act(action, id) {
     const force = await askConfirm({
       title: 'Processus tiers sur le port',
       msg: 'Ce port est tenu par un processus qui n\u2019a pas \u00e9t\u00e9 lanc\u00e9 par MCP Control. Voulez-vous l\u2019arr\u00eater quand m\u00eame ?',
-      detail: 'Occupant(s) : ' + desc,
+      detail: 'Port occup\u00e9 par : ' + desc,
       okLabel: 'Arr\u00eater quand m\u00eame',
       danger: true,
     });

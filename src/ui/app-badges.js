@@ -419,12 +419,12 @@ function renderLog() {
   if (countBadge) {
     setHidden(countBadge, !allVis.length);
     setText(countBadge, allVis.length);
-    countBadge.title = `${allVis.length} entr\u00e9e(s)${warnCount ? ' dont ' + warnCount + ' alerte(s)' : ''}`;
+    countBadge.title = `${allVis.length} entr\u00e9e${plS(allVis.length)}${warnCount ? ' dont ' + warnCount + ' alerte' + plS(warnCount) : ''}`;
   }
   if (errBadge) {
     setHidden(errBadge, !errCount);
     setText(errBadge, errCount);
-    errBadge.title = `${errCount} erreur(s)`;
+    errBadge.title = `${errCount} erreur${plS(errCount)}`;
   }
   const wasAtBottom = !_logInitialized || (lb.scrollHeight - lb.scrollTop - lb.clientHeight) <= 16;
   _logInitialized = true;

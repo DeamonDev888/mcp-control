@@ -140,7 +140,7 @@ function renderSwarmView(skipIfSame) {
       <button type="button" class="sw-kpi is-link accent-purple" data-act="swarm-kpi-jump" data-target="runs" title="Suivre les t&acirc;ches en cours ou lancer plusieurs agents en parall&egrave;le">
         <div class="k-head"><span class="k-lbl">T&acirc;ches</span><span class="dot ${(runningJobs + activeRuns) > 0 ? 'UP' : 'PAUSED'}"></span></div>
         <span class="k-val">${esc(String(runningJobs + activeRuns))} <span class="k-unit">en cours</span></span>
-        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce(s) &agrave; suivre' : esc(String(totalTurns)) + ' &eacute;change(s)'}</span>
+        <span class="k-sub">${anns.length ? esc(String(anns.length)) + ' annonce' + plS(anns.length) + ' &agrave; suivre' : esc(String(totalTurns)) + ' &eacute;change' + plS(totalTurns)}</span>
       </button>
     </div>`],
     ['tabs', `    <div class="sw-tabs" role="tablist" aria-label="Sections Swarm Control">
@@ -545,7 +545,7 @@ function renderSwarmHiveTab(insts, ress, agents, jobs) {
   const inactiveAgents = agents.filter(a => !a.resident && !swarmFindResidentFor(a.name));
   const emptyResHint = !totalResCount
     ? (inactiveAgents.length
-        ? `<div class="sw-empty"><div><b>${esc(String(inactiveAgents.length))}</b> agent(s) configur&eacute;(s), aucun d&eacute;marr&eacute; en mode r&eacute;sident.</div><div class="sw-empty-acts"><button type="button" class="primary" data-act="swarm-tab" data-tab="agents">D&eacute;marrer un agent r&eacute;sident</button></div></div>`
+        ? `<div class="sw-empty"><div><b>${esc(String(inactiveAgents.length))}</b> agent${plS(inactiveAgents.length)} configur&eacute;${plS(inactiveAgents.length)}, aucun d&eacute;marr&eacute; en mode r&eacute;sident.</div><div class="sw-empty-acts"><button type="button" class="primary" data-act="swarm-tab" data-tab="agents">D&eacute;marrer un agent r&eacute;sident</button></div></div>`
         : `<div class="sw-empty"><div>Aucun agent r&eacute;sident actif pour le moment.</div>${insts.some(i => swarmEffectiveState(i) === 'UP') ? `<div class="sw-empty-acts"><button type="button" class="primary" data-act="swarm-quick-create">+ Cr&eacute;er un agent r&eacute;sident</button></div>` : ''}</div>`)
     : '';
 

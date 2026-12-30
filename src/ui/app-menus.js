@@ -19,6 +19,19 @@ function ctxClose(restore) {
 /* Toast sémantique : toast(msg) neutre, toast(msg,'ok') succès,
    toast(msg,'err') erreur (affichée plus longtemps — un échec se lit) ;
    `ms` surcharge la durée quand le message est long à lire. */
+// Marque du pluriel : 0 et 1 sont au singulier en français.
+function plS(n) { return Number(n) > 1 ? 's' : ''; }
+// Inverse de splitArgs : la ligne relue redonne exactement les mêmes arguments.
+function joinArgs(args) {
+  return (args || []).map(a => {
+    const s = String(a);
+    if (s && !/[\s"']/.test(s)) return s;
+    if (!s.includes("'")) return "'" + s + "'";
+    // Une barre oblique inverse finale reste hors des guillemets : elle les échapperait.
+    const fin = s.match(/\\*$/)[0];
+    return '"' + s.slice(0, s.length - fin.length).replace(/"/g, '\\"') + '"' + fin;
+  }).join(' ');
+}
 // Découpe une ligne d'arguments comme un shell : "…" et '…' gardent les espaces.
 // La barre oblique inverse reste littérale (chemins Windows), sauf devant un guillemet double.
 function splitArgs(line) {

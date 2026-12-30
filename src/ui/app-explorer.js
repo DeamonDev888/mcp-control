@@ -243,7 +243,7 @@ function srvRow(s) {
     : esc(s.transport_info.program || 'stdio');
   const offCount = (s.tools_disabled || []).length;
   const offPill = offCount
-    ? `<span class="cnt-off" title="${esc(offCount)} outil(s) d&eacute;sactiv&eacute;(s)">&minus;${esc(offCount)}</span>`
+    ? `<span class="cnt-off" title="${esc(offCount)} outil${plS(offCount)} d&eacute;sactiv&eacute;${plS(offCount)}">&minus;${esc(offCount)}</span>`
     : '';
   const latPill = (s.state === 'UP' && s.latency_ms != null)
     ? `<span class="srow-lat">${esc(String(s.latency_ms))}ms</span>`
@@ -421,8 +421,8 @@ function renderExpBulkBar() {
       </div>
     </div>
     <div class="bulk-bar-acts">
-      ${startable.length ? `<button type="button" class="bulk-btn primary" data-act="bulk-srv-op" data-op="start" title="D&eacute;marrer ${esc(startable.length)} serveur(s)">${ic('play')}<span>D&eacute;marrer (${esc(startable.length)})</span></button>` : ''}
-      ${stoppable.length ? `<button type="button" class="bulk-btn danger" data-act="bulk-srv-op" data-op="stop" title="Arr&ecirc;ter ${esc(stoppable.length)} serveur(s)">${ic('stop')}<span>Arr&ecirc;ter (${esc(stoppable.length)})</span></button>` : ''}
+      ${startable.length ? `<button type="button" class="bulk-btn primary" data-act="bulk-srv-op" data-op="start" title="D&eacute;marrer ${esc(startable.length)} serveur${plS(startable.length)}">${ic('play')}<span>D&eacute;marrer (${esc(startable.length)})</span></button>` : ''}
+      ${stoppable.length ? `<button type="button" class="bulk-btn danger" data-act="bulk-srv-op" data-op="stop" title="Arr&ecirc;ter ${esc(stoppable.length)} serveur${plS(stoppable.length)}">${ic('stop')}<span>Arr&ecirc;ter (${esc(stoppable.length)})</span></button>` : ''}
       <button type="button" class="bulk-btn" data-act="bulk-srv-op" data-op="refresh" title="Sonder les ${esc(n)} serveurs">${ic('refresh')}<span>Sonder</span></button>
       ${enabledSrvs.length ? `<button type="button" class="bulk-btn" data-act="bulk-srv-op" data-op="pause" title="Mettre en pause (${esc(enabledSrvs.length)})">${ic('pause')}<span>Pause</span></button>` : ''}
       ${pausedSrvs.length ? `<button type="button" class="bulk-btn" data-act="bulk-srv-op" data-op="resume" title="Reprendre la supervision (${esc(pausedSrvs.length)})">${ic('play')}<span>Reprendre</span></button>` : ''}
@@ -451,8 +451,8 @@ async function bulkPost(targets, action, extra) {
 function bulkToast(res, successMsg, ms) {
   if (!res.failed.length) { toast(successMsg, 'ok', ms); return; }
   const more = res.failed.length > 3 ? ' …' : '';
-  toast((res.total - res.failed.length) + '/' + res.total + ' réussi(s), ' + res.failed.length
-    + ' échec(s) : ' + res.failed.slice(0, 3).join(', ') + more, 'err', 8000);
+  toast((res.total - res.failed.length) + '/' + res.total + ' réussi' + plS(res.total - res.failed.length) + ', ' + res.failed.length
+    + ' échec' + plS(res.failed.length) + ' : ' + res.failed.slice(0, 3).join(', ') + more, 'err', 8000);
 }
 async function bulkSrvAction(op, idsOverride) {
   const srvs = getSelectedServerObjects(idsOverride);
@@ -542,7 +542,7 @@ async function bulkSrvAction(op, idsOverride) {
     const res = await bulkPost(targets, 'set_auto_restart', {enabled: enable});
     if (touchSelected) { detailCache = null; _detailEtag = null; _lastSelectedSrvSig = ''; }
     await load();
-    bulkToast(res, 'Autoboot ' + (enable ? 'activ\u00e9' : 'd\u00e9sactiv\u00e9') + ' sur ' + cap.length + ' serveur(s)', 2000);
+    bulkToast(res, 'Autoboot ' + (enable ? 'activ\u00e9' : 'd\u00e9sactiv\u00e9') + ' sur ' + cap.length + ' serveur' + plS(cap.length), 2000);
     return;
   }
   if (op === 'hide') {
@@ -704,7 +704,7 @@ async function bulkToolAction(op, idOverride, namesOverride) {
   if (op === 'copy-info') {
     const txt = tools.map(t => formatToolInfoText(srvLabel, t)).join('\n\n' + '-'.repeat(40) + '\n\n');
     copyText(txt);
-    toast('Infos de ' + n + ' outil(s) copi\u00e9es', 'ok', 2200);
+    toast('Infos de ' + n + ' outil' + plS(n) + ' copi\u00e9es', 'ok', 2200);
     return;
   }
   if (op === 'copy-schema') {
@@ -715,7 +715,7 @@ async function bulkToolAction(op, idOverride, namesOverride) {
       inputSchema: t.input_schema || {type: 'object', properties: {}},
     }));
     copyText(JSON.stringify(arr, null, 2));
-    toast('Sch\u00e9mas JSON de ' + n + ' outil(s) copi\u00e9s', 'ok', 2200);
+    toast('Sch\u00e9mas JSON de ' + n + ' outil' + plS(n) + ' copi\u00e9s', 'ok', 2200);
     return;
   }
   if (op === 'copy-names') {
@@ -745,7 +745,7 @@ async function bulkToolAction(op, idOverride, namesOverride) {
     const r = await fetch('/api/detail?id=' + encodeURIComponent(id));
     if (r.ok) { detailCache = await r.json(); renderDetail(); }
     await load();
-    toast(targets.length + ' outil(s) ' + (op === 'on' ? 'r\u00e9activ\u00e9(s)' : 'd\u00e9sactiv\u00e9(s)'), 'ok', 2000);
+    toast(targets.length + ' outil' + plS(targets.length) + (op === 'on' ? ' r\u00e9activ\u00e9' : ' d\u00e9sactiv\u00e9') + plS(targets.length), 'ok', 2000);
   }
 }
 function handleToolClick(el, ev) {
@@ -819,16 +819,35 @@ function setExplorerTab(tab) {
     }
   }
 }
+function expStateMatch(s, mode) {
+  const locked = s.locked && !s.paired;
+  if (mode === 'up') return s.state === 'UP';
+  if (mode === 'down') return s.enabled && (s.state === 'DOWN' || s.state === 'PORT-ONLY') && !locked;
+  if (mode === 'locked') return locked;
+  if (mode === 'paused') return !s.enabled || s.state === 'DISABLED';
+  return true;
+}
+/* Nombre de serveurs derrière chaque filtre ; un filtre qui ne montrerait rien est
+   retiré, sauf s'il est actif (il faut pouvoir en sortir). */
+function renderStatePills() {
+  const swarm = explorerTab === 'swarm';
+  const list = (state && state.servers || []).filter(s => !hiddenServers.has(s.id) && isSwarmServer(s) === swarm);
+  document.querySelectorAll('#expStatePills .exp-pill').forEach(b => {
+    const mode = b.dataset.mode;
+    const n = mode === 'all' ? list.length : list.filter(s => expStateMatch(s, mode)).length;
+    let c = b.querySelector('.pill-n');
+    if (!c) { c = document.createElement('span'); c.className = 'pill-n'; b.append(' ', c); }
+    setText(c, String(n));
+    // « Pause » garde aussi les agents compilés non démarrés de l'onglet Swarm.
+    setHidden(b, !n && mode !== 'all' && mode !== 'up' && mode !== expStateFilter && !(swarm && mode === 'paused'));
+  });
+}
 function srvVisible(s, q) {
   if (hiddenServers.has(s.id)) return false;
   if (explorerTab === 'swarm' && !isSwarmServer(s)) return false;
   if (explorerTab !== 'swarm' && isSwarmServer(s)) return false;
   if (overviewFilter === 'up' && s.state !== 'UP') return false;
-  if (expStateFilter === 'up' && s.state !== 'UP') return false;
-  if (expStateFilter === 'down' && !(s.enabled && (s.state === 'DOWN' || s.state === 'PORT-ONLY') && !(s.locked && !s.paired))) return false;
-  if (expStateFilter === 'locked' && !(s.locked && !s.paired)) return false;
-  if (expStateFilter === 'paused' && (s.enabled && s.state !== 'DISABLED')) return false;
-  if (expStateFilter === 'swarm' && !s.swarm_kind) return false;
+  if (!expStateMatch(s, expStateFilter)) return false;
   if (q) {
     const hay = (s.label + ' ' + s.id + ' ' + (s.framework || '') + ' '
       + (s.swarm_kind ? ('swarm swarm-control ' + s.swarm_kind + ' ' + (s.swarm_agent || '') + ' resident ') : '')
@@ -986,6 +1005,7 @@ function renderServers() {
   ]);
   if (sig === _sigServers) return;
   _sigServers = sig;
+  renderStatePills();
   const active = document.activeElement;
   let focusSpec = null;
   if (explEl && active && explEl.contains(active)) {

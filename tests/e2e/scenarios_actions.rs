@@ -716,8 +716,19 @@ fn set_host_passe_local_en_distant() {
         "host persisté dans config.json : {cfg}"
     );
 
-    // Devenu distant (host Some) : la commande de lancement appartient à sa
-    // machine hôte — refus canonique.
+    // Un hôte local explicite reste cette machine : la commande est acceptée
+    // (serveur coupé d'abord, pour que rien ne soit lancé).
+    let rep = eng.action(&json!({"action": "toggle", "id": id}));
+    assert_eq!(rep.get("enabled"), Some(&json!(false)), "{rep}");
+    let rep = eng.action(&json!({"action": "set_start_cmd", "id": id, "program": "node"}));
+    assert!(ok_de(&rep), "set_start_cmd sur 127.0.0.1 refusé : {rep}");
+    let rep = eng.action(&json!({"action": "set_start_cmd", "id": id, "program": null}));
+    assert!(ok_de(&rep), "retrait refusé : {rep}");
+
+    // Devenu distant (adresse de documentation, jamais joignable) : la commande de
+    // lancement appartient à sa machine hôte — refus canonique.
+    let rep = eng.action(&json!({"action": "set_host", "id": id, "host": "192.0.2.10"}));
+    assert!(ok_de(&rep), "set_host refusé : {rep}");
     let rep = eng.action(&json!({"action": "set_start_cmd", "id": id, "program": "node"}));
     assert!(
         !ok_de(&rep),

@@ -97,10 +97,10 @@ function renderSwarmAutoclawTab(insts, agents) {
       <div class="sw-ac-banner-l">
         <span title="${esc(meta.installHint || '')}" class="tag ${meta.installed === false ? 'sw-off' : 'sw-idle'}">${meta.installed === false ? 'Zcode absent' : ('Zcode' + (meta.version ? ' v' + esc(meta.version) : ' install\u00e9'))}</span>
         <span class="tag ${meta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${meta.engineInstalled === false ? 'zcode.cjs absent' : 'moteur zcode.cjs pr\u00eat'}</span>
-        <span class="d-meta-pill">${esc(String(profiles.length))} profil(s)</span>
-        <span class="d-meta-pill">${esc(String(connectedCount))} connect&eacute;(s)</span>
-        <span class="d-meta-pill">${esc(String(runningCount))} fen&ecirc;tre(s)</span>
-        <span class="d-meta-pill">${esc(String(linkedCount))} agent(s) li&eacute;(s)</span>
+        <span class="d-meta-pill">${esc(String(profiles.length))} profil${plS(profiles.length)}</span>
+        <span class="d-meta-pill">${esc(String(connectedCount))} connect&eacute;${plS(connectedCount)}</span>
+        <span class="d-meta-pill">${esc(String(runningCount))} fen&ecirc;tre${plS(runningCount)}</span>
+        <span class="d-meta-pill">${esc(String(linkedCount))} agent${plS(linkedCount)} li&eacute;${plS(linkedCount)}</span>
         ${meta.profilesRoot ? `<span class="srow-pill" title="${esc(meta.profilesRoot)}">${esc(meta.profilesRoot)}</span>` : ''}
       </div>
       <div class="sw-toolbar">

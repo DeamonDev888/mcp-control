@@ -305,7 +305,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
 
   const cloneLabel = defNewRunner === 'hermes' ? 'Cloner un profil Hermes' : 'Copier env (copyEnvFrom)';
   const cloneHint = defNewRunner === 'hermes'
-    ? (hermesProfiles.length ? `${hermesProfiles.length} profil(s)` : 'optionnel')
+    ? (hermesProfiles.length ? `${hermesProfiles.length} profil${plS(hermesProfiles.length)}` : 'optionnel')
     : 'optionnel';
   const clonePlaceholder = defNewRunner === 'hermes'
     ? (hermesProfiles[0] ? `ex. ${hermesProfiles[0]}` : 'ex. explorateur (profil existant)')
@@ -317,8 +317,8 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     <div class="sw-agy-banner-l">
       <span class="tag ${agyMeta.auth_mode === 'unconfigured' ? 'sw-off' : 'sw-idle'}">${esc(swarmAgyAuthLabel(agyMeta.auth_mode))}</span>
       ${agyMeta.version ? `<span class="d-meta-pill">agy v${esc(agyMeta.version)}</span>` : ''}
-      <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le(s)${agyMeta.models_live ? ' (live)' : (agyMeta.probing ? ' (sync\u2026)' : '')}</span>
-      ${(agyMeta.global_skills && agyMeta.global_skills.length) ? `<span class="d-meta-pill" title="${esc(agyMeta.global_skills.join(', '))}">${esc(String(agyMeta.global_skills.length))} skill(s) globaux</span>` : ''}
+      <span class="d-meta-pill">${esc(String(agyModels.length))} mod&egrave;le${plS(agyModels.length)}${agyMeta.models_live ? ' (live)' : (agyMeta.probing ? ' (sync\u2026)' : '')}</span>
+      ${(agyMeta.global_skills && agyMeta.global_skills.length) ? `<span class="d-meta-pill" title="${esc(agyMeta.global_skills.join(', '))}">${esc(String(agyMeta.global_skills.length))} skill${plS(agyMeta.global_skills.length)} glob${Number(agyMeta.global_skills.length) > 1 ? 'aux' : 'al'}</span>` : ''}
       <button type="button" data-act="swarm-agy-refresh">Actualiser mod&egrave;les</button>
     </div>
     <span class="sw-lbl-hint">Mod&egrave;les &amp; cr&eacute;dits : <code>gemini-4-neon-medium</code> (&eacute;quilibr&eacute;), <code>-low</code> / <code>carbon</code> (&eacute;co), <code>orchestrator</code> / <code>claude-5.5</code></span>
@@ -400,10 +400,10 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
     <div class="sw-ac-banner-l">
       <span title="${esc(acMeta.installHint || '')}" class="tag ${acMeta.installed === false ? 'sw-off' : 'sw-idle'}">${acMeta.installed === false ? 'Zcode absent' : ('Zcode' + (acMeta.version ? ' v' + esc(acMeta.version) : ' d\u00e9tect\u00e9'))}</span>
       <span class="tag ${acMeta.engineInstalled === false ? 'sw-off' : 'swarm-res'}">${acMeta.engineInstalled === false ? 'zcode absent' : 'zcode headless pr\u00eat'}</span>
-      <span class="d-meta-pill">${esc(String(acProfiles.length))} profil(s)</span>
-      <span class="d-meta-pill">${esc(String(acMeta.connected || 0))} connect&eacute;(s)</span>
-      <span class="d-meta-pill">${esc(String(acMeta.running || 0))} fen&ecirc;tre(s)</span>
-      <span class="d-meta-pill">${esc(String(acModels.length))} mod&egrave;le(s)</span>
+      <span class="d-meta-pill">${esc(String(acProfiles.length))} profil${plS(acProfiles.length)}</span>
+      <span class="d-meta-pill">${esc(String(acMeta.connected || 0))} connect&eacute;${plS(acMeta.connected || 0)}</span>
+      <span class="d-meta-pill">${esc(String(acMeta.running || 0))} fen&ecirc;tre${plS(acMeta.running || 0)}</span>
+      <span class="d-meta-pill">${esc(String(acModels.length))} mod&egrave;le${plS(acModels.length)}</span>
       <button type="button" data-act="swarm-open-harness" data-harness="autoclaw">G&eacute;rer profils &amp; comptes</button>
     </div>
     <span class="sw-lbl-hint">Saisissez le nom d'un profil existant pour l'adopter, ou un nouveau nom pour cr&eacute;er son dossier</span>
@@ -486,7 +486,7 @@ function renderSwarmCreateStudio(activeUpInst, upInsts, agents, totalAgentsCount
       <div class="sw-studio-sec">
         <div class="sw-step-lbl">
           <span class="sw-step-l"><span class="sw-step-num">01</span> Arch&eacute;type &amp; Mod&egrave;le m&eacute;tier</span>
-          <span class="sw-lbl-hint">${esc(String(templates.length))} mod&egrave;le(s) Swarm-control</span>
+          <span class="sw-lbl-hint">${esc(String(templates.length))} mod&egrave;le${plS(templates.length)} Swarm-control</span>
         </div>
         <div class="sw-tpl-grid" role="group" aria-label="Choisir un mod&egrave;le d'agent">${tplCards}</div>
         ${tplHintHtml}

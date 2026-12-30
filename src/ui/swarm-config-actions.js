@@ -172,7 +172,7 @@ async function swarmAgyRefresh() {
       setTimeout(() => { swarmRefresh(false); }, 6000);
       setTimeout(() => { swarmRefresh(false); }, 18000);
     } else {
-      toast(`${(j.antigravity.models || []).length} mod\u00e8le(s) Antigravity charg\u00e9s`, 'ok', 2200);
+      toast(`${(j.antigravity.models || []).length} mod\u00e8le${plS((j.antigravity.models || []).length)} Antigravity charg\u00e9${plS((j.antigravity.models || []).length)}`, 'ok', 2200);
     }
   }
 }

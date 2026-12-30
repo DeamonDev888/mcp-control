@@ -2454,6 +2454,14 @@ fn set_start_cmd_refuse_seed_et_distant_persiste_le_local() {
         );
     assert_eq!(j["ok"], serde_json::json!(false));
 
+    // 1 bis. hôte local explicite (import d'une URL) → accepté
+    import_mcp_text(&state, "http://127.0.0.1:4243/mcp");
+    let j = handle_action(
+        &state,
+        "{\"action\":\"set_start_cmd\",\"id\":\"store-local\",\"program\":\"node\"}",
+    );
+    assert_eq!(j["ok"], serde_json::json!(true), "{j}");
+
     // 2. seed → refus
     let j2 = handle_action(
         &state,
@@ -3628,6 +3636,51 @@ fn import_mcp_texte_reconnait_tout() {
     assert!(servers
         .iter()
         .any(|s| s.id.starts_with("store-filesystem-")));
+}
+
+#[test]
+fn import_claude_mcp_add_garde_url_env_options_et_guillemets() {
+    let state = test_state();
+    let importer = |ligne: &str| {
+        let j = import_mcp_text(&state, ligne);
+        assert_eq!(j["added"], 1, "{ligne} : {j}");
+        lockv(&state.servers).last().unwrap().transport.clone()
+    };
+    // la ligne que l'interface propose de copier pour un serveur HTTP
+    match importer(
+        "claude mcp add --transport http distant http://10.0.0.5:3100/mcp --header \"X-Cle: a b\"",
+    ) {
+        Transport::Http {
+            host,
+            port,
+            headers,
+            ..
+        } => {
+            assert_eq!((host.as_deref(), port), (Some("10.0.0.5"), 3100));
+            assert_eq!(headers, vec![("X-Cle".to_string(), "a b".to_string())]);
+        }
+        autre => panic!("transport inattendu : {autre:?}"),
+    }
+    match importer(
+        "claude mcp add -e A=1 B=x=y --scope user docs \\\n -- npx -y pkg \"C:\\Mes Docs\\notes\" -e",
+    ) {
+        Transport::Stdio { program, args, env, .. } => {
+            assert_eq!(program, "npx");
+            assert_eq!(args, ["-y", "pkg", "C:\\Mes Docs\\notes", "-e"]);
+            let paire = |k: &str, v: &str| (k.to_string(), v.to_string());
+            assert_eq!(env, vec![paire("A", "1"), paire("B", "x=y")]);
+        }
+        autre => panic!("transport inattendu : {autre:?}"),
+    }
+    // sans `--`, les options de la commande ne sont plus perdues
+    match importer("claude mcp add court npx -y pkg") {
+        Transport::Stdio { args, .. } => assert_eq!(args, ["-y", "pkg"]),
+        autre => panic!("transport inattendu : {autre:?}"),
+    }
+    match importer("npx -y pkg '/mes docs/a'") {
+        Transport::Stdio { args, .. } => assert_eq!(args, ["-y", "pkg", "/mes docs/a"]),
+        autre => panic!("transport inattendu : {autre:?}"),
+    }
 }
 
 #[test]
@@ -7563,15 +7616,20 @@ fn supprimer_un_serveur_externe_n_attend_pas_son_port() {
         )),
     );
     let state = state_lot3(&path);
-    *lockv(&state.servers) = load_config(&path).0;
-    let t = std::time::Instant::now();
-    let rep = handle_action(&state, r#"{"action":"remove","id":"ext"}"#);
-    assert_eq!(rep["ok"], json!(true), "{rep}");
-    assert!(
-        t.elapsed() < std::time::Duration::from_millis(1500),
-        "{:?}",
-        t.elapsed()
-    );
+    // Meilleur de trois essais : une machine chargée ralentit un essai, alors
+    // qu'une attente du port durerait au moins 2 s à chaque fois.
+    let serveurs = load_config(&path).0;
+    let duree = (0..3)
+        .map(|_| {
+            *lockv(&state.servers) = serveurs.clone();
+            let t = std::time::Instant::now();
+            let rep = handle_action(&state, r#"{"action":"remove","id":"ext"}"#);
+            assert_eq!(rep["ok"], json!(true), "{rep}");
+            t.elapsed()
+        })
+        .min()
+        .unwrap();
+    assert!(duree < std::time::Duration::from_millis(1500), "{duree:?}");
     assert!(tiers.local_addr().is_ok());
     let _ = std::fs::remove_file(&path);
 }
