@@ -408,6 +408,22 @@ pub(super) fn build_overview(state: &Arc<AppState>) -> Value {
         })
         .unwrap_or_default();
 
+    let engines = engines::snapshot(&[
+        ("antigravity", || {
+            crate::swarm::harnesses::attach_update_info("antigravity", probe_antigravity_meta())
+        }),
+        ("autoclaw", || {
+            crate::swarm::harnesses::attach_update_info(
+                "autoclaw",
+                crate::swarm::autoclaw::probe_meta(),
+            )
+        }),
+        ("hermes", crate::swarm::harnesses::probe_hermes_meta),
+        ("claude", crate::swarm::harnesses::probe_claude_meta),
+        ("opencode", crate::swarm::harnesses::probe_opencode_meta),
+        ("grokbot", crate::swarm::harnesses::probe_grokbot_meta),
+    ]);
+
     json!({
         "ok": true,
         "auto_followed": auto_followed.load(std::sync::atomic::Ordering::Relaxed),
@@ -416,11 +432,11 @@ pub(super) fn build_overview(state: &Arc<AppState>) -> Value {
         "announcements": announcements,
         "jobs": jobs::list_jobs(state),
         "mcp_targets": mcp_targets,
-        "antigravity": crate::swarm::harnesses::attach_update_info("antigravity", probe_antigravity_meta()),
-        "autoclaw": crate::swarm::harnesses::attach_update_info("autoclaw", crate::swarm::autoclaw::probe_meta()),
-        "hermes": crate::swarm::harnesses::probe_hermes_meta(),
-        "claude": crate::swarm::harnesses::probe_claude_meta(),
-        "opencode": crate::swarm::harnesses::probe_opencode_meta(),
-        "grokbot": crate::swarm::harnesses::probe_grokbot_meta(),
+        "antigravity": engines["antigravity"],
+        "autoclaw": engines["autoclaw"],
+        "hermes": engines["hermes"],
+        "claude": engines["claude"],
+        "opencode": engines["opencode"],
+        "grokbot": engines["grokbot"],
     })
 }

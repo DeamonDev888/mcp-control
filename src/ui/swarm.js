@@ -205,6 +205,20 @@ function swarmRunnerBadge(runner) {
 
 function swarmStopPoll() {
   if (swarmPollTimer) { clearInterval(swarmPollTimer); swarmPollTimer = null; }
+  clearTimeout(swarmJobTimer);
+  swarmJobKey = '';
+}
+
+/* Juste après un envoi, la réponse peut arriver en une fraction de seconde : relevés
+   rapprochés (0,3 s, puis de plus en plus espacés), avant de laisser le minuteur de 5 s. */
+let swarmJobTimer = null, swarmJobKey = '', swarmJobPas = 0;
+function swarmReleverBientot() {
+  clearTimeout(swarmJobTimer);
+  const key = ((swarmData && swarmData.jobs) || []).filter(j => j.status === 'running').map(j => j.id).join();
+  swarmJobPas = key === swarmJobKey ? swarmJobPas * 1.6 : 300;
+  swarmJobKey = key;
+  if (!key || !swarmPollTimer || swarmJobPas >= 5000) return;
+  swarmJobTimer = setTimeout(() => { if (!document.hidden) swarmPollJobs(); }, swarmJobPas);
 }
 
 function swarmTypingInView() {
@@ -333,6 +347,20 @@ function updateSwarmBadge() {
   }
 }
 
+/* Le moteur répond sans attendre les CLI des moteurs d'IA (`probing`) : on rappelle un peu
+   plus tard pour afficher leur version, sans gêner une saisie. */
+let swarmSondeTimer = null, swarmSondeRappels = 0;
+function swarmRappelerSiSonde(j) {
+  clearTimeout(swarmSondeTimer);
+  const enCours = ['claude', 'hermes', 'antigravity', 'autoclaw', 'opencode', 'grokbot'].some(k => j[k] && j[k].probing);
+  if (!enCours) { swarmSondeRappels = 0; return; }
+  if (++swarmSondeRappels > 8) return;
+  swarmSondeTimer = setTimeout(() => {
+    if (document.hidden || activeView !== 'swarm' || swarmTypingInView() || swarmCreateOpen
+      || swarmCfgDirty || swarmPromptDirty || swarmSkillDirty) return;
+    swarmRefresh(false);
+  }, 1500);
+}
 async function swarmRefresh(showToast) {
   if (swarmLoading) return;
   swarmLoading = true;
@@ -341,6 +369,7 @@ async function swarmRefresh(showToast) {
     const j = await postAction({action: 'swarm_overview'}, {quiet: !showToast});
     if (j && j.ok) {
       swarmData = j;
+      swarmRappelerSiSonde(j);
       if (j.auto_followed > 0 && typeof poll === 'function') {
         poll();
       }
@@ -714,6 +743,7 @@ async function swarmPollJobs() {
   if (!j || !j.ok || !swarmData) return;
   const prev = new Map((swarmData.jobs || []).map(x => [x.id, x]));
   swarmData.jobs = j.jobs || [];
+  swarmReleverBientot();
   let completedAny = false;
   for (const job of swarmData.jobs) {
     const old = prev.get(job.id);

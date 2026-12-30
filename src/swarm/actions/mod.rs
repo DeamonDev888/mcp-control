@@ -19,6 +19,7 @@ mod classes;
 mod common;
 #[cfg(test)]
 mod control_timeouts_tests;
+mod engines;
 mod follow;
 mod ops_agents;
 mod ops_harness;
