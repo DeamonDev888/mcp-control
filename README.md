@@ -10,7 +10,7 @@
 
 - **Voir** tous tes serveurs MCP au même endroit (locaux, Docker/Podman, HTTPS ou distants en SSH) : l'app balaie les ports de ta machine et reconnaît **38 frameworks**.
 - **Savoir** tout de suite qui répond, qui est planté, et pour quelle raison (y compris un coffre Obsidian fermé ou un binaire bloqué par l'antivirus).
-- **Agir** : démarrer, arrêter, relancer automatiquement, couper un outil précis, tester un outil en direct, installer ou mettre à jour un serveur depuis la **Boutique (96 serveurs)** — en local ou sur une machine SSH.
+- **Agir** : démarrer, arrêter, relancer automatiquement, couper un outil précis, tester un outil en direct, installer ou mettre à jour un serveur depuis la **Boutique (94 serveurs)** — en local ou sur une machine SSH.
 - **Orchestrer** : onglet **Swarm** natif pour piloter `swarm-control`, ses agents résidents MCP, leurs configurations, les conversations et les runs parallèles multi-runners.
 - **Déléguer** : l'app est elle-même un serveur MCP signé Ed25519. Un assistant qui s'y connecte peut lister, relancer, installer et appeler les outils de tes serveurs (avec confirmation humaine).
 
@@ -102,11 +102,11 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 | **⟳** | Re-sonde tout et cherche les nouveaux serveurs sur les ports en écoute (y compris la plage native Swarm `23080–23099`) |
 | **Découverte ▾** | Regroupe **Scanner les ports** (512 ports max), **Scanner le réseau** (LAN) et **Machines** (SSH + pairs MCP Control) |
 | **+ Ajouter un serveur** | Ajout manuel (HTTP, **HTTPS/TLS**, **en-têtes HTTP** `Authorization: Bearer …`, stdio ou via SSH), ou collage d'un bloc `mcpServers` / d'une URL |
-| **Boutique** | Catalogue de **96 serveurs MCP** avec logos dédiés, versions vérifiées, vérification en ligne, **mise à jour 1-clic**, suppression complète, **sélecteur de machine cible** (locale ou SSH) et **assistant Obsidian 1-clic** (`obsidian-local-rest-api`) |
+| **Boutique** | Catalogue de **94 serveurs MCP** avec logos dédiés, versions vérifiées, vérification en ligne, **mise à jour 1-clic**, suppression complète, **sélecteur de machine cible** (locale ou SSH) et **assistant Obsidian 1-clic** (`obsidian-local-rest-api`) |
 
 ![Ajouter un serveur à la main (HTTP, HTTPS, en-têtes), ou coller une configuration existante](assets/readme-ajout.png)
 
-![La boutique : 96 serveurs MCP avec versions vérifiées, filtres par catégorie et sélecteur de machine](assets/readme-boutique.png)
+![La boutique : 94 serveurs MCP avec versions vérifiées, filtres par catégorie et sélecteur de machine](assets/readme-boutique.png)
 
 **Piloter un serveur**
 
@@ -135,7 +135,7 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 
 ## Essaim Swarm (`swarm-control`)
 
-**MCP Control est l'UI officielle de [Swarm Control](https://github.com/DeamonDev888/swarm-control)** (`0.4.x` / `0.3.0` à 7 outils, avec rétrocompatibilité `0.2.x`). L'onglet **Swarm** placé à côté de **Serveurs** dans l'explorateur rassemble l'essaim, ses orchestrateurs et ses agents résidents MCP (qui n'apparaissent que dans l'onglet Swarm, même s'ils restent des serveurs MCP complets) :
+**MCP Control est l'UI officielle de [Swarm Control](https://github.com/DeamonDev888/swarm-control)** (à jour avec la `0.7.x` ; les versions `0.2.x` à `0.4.x` restent reconnues). L'onglet **Swarm** placé à côté de **Serveurs** dans l'explorateur rassemble l'essaim, ses orchestrateurs et ses agents résidents MCP (qui n'apparaissent que dans l'onglet Swarm, même s'ils restent des serveurs MCP complets) :
 
 ### Télécharger Swarm Control
 
@@ -145,7 +145,7 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 
 ![Essaim Swarm : topologie en direct, indicateurs KPI, orchestrateurs et agents résidents](assets/readme-swarm.png)
 
-- **Vue d'ensemble en direct (`LIVE`)** : 4 tuiles KPI (Orchestrateur, Résidents MCP, Configurés, Activité A2A), topologie temps réel et **13 logos SVG animés officiels** par classe d'agent (`coordinator`, `coder`, `explorer`, `verifier`, `monitor`, `browser`, `discord`, `google`, `whatsapp`, `x`, `trading`, `custom`, `logo`).
+- **Vue d'ensemble en direct (`LIVE`)** : 4 tuiles KPI (Orchestrateurs, Agents actifs, Agents, Tâches), topologie temps réel et **13 logos SVG animés officiels** par classe d'agent (`coordinator`, `coder`, `explorer`, `verifier`, `monitor`, `browser`, `discord`, `google`, `whatsapp`, `x`, `trading`, `custom`, `logo`).
 - **Studio de création & Agents** : création guidée d'agents natifs (`claude`, `hermes`, `antigravity`), démarrage/arrêt des résidents MCP (`agent_resident`) et suppression propre.
 
 ![Studio de création d'agent : choix de l'archétype, du runner natif, de la classe SVG animée et du modèle IA](assets/readme-swarm-create.png)
@@ -156,13 +156,13 @@ node -e "require('http').createServer((q,s)=>s.end('ok')).listen(32100)"
 
 ![Console interactive et éditeur de configuration d'un agent résident Swarm](assets/readme-swarm-console.png)
 
-- **Runs & Parallèle** : lancement d'un agent seul ou d'un lot parallèle `run_agent {tasks}` mêlant les 3 runners natifs, les 7 runners génériques intégrés (`opencode`, `kilo`, `gemini`, `qwen`, `cline`, `openclaw`, `grokbot`) ou un runner personnalisé `<workspace>/runners/<nom>.json`, avec suivi en direct (`Stream`, `Statut`, `Attendre`, `Kill`).
+- **Tâches** : lancement d'un agent seul ou d'un lot parallèle `run_agent {tasks}` mêlant les 3 runners natifs, les 7 runners génériques intégrés (`opencode`, `kilo`, `gemini`, `qwen`, `cline`, `openclaw`, `grokbot`) ou un runner personnalisé `<workspace>/runners/<nom>.json`, avec suivi en direct (`Stream`, `Statut`, `Attendre`, `Kill`).
 
-![Runs en arrière-plan et exécution parallèle multi-runners dans Swarm Control](assets/readme-swarm-runs.png)
+![Onglet Tâches : tâches en arrière-plan et exécution parallèle multi-runners](assets/readme-swarm-runs.png)
 
 ## Brancher ton assistant IA (pont stdio `mcp-control bridge`)
 
-L'app expose un serveur MCP complet sur `POST /mcp` (propulsé par [LiteMCP](https://github.com/DeamonDev888/litemcp) 0.12.2). Depuis la **0.8.0**, chaque requête sur `/mcp` (et sur les ponts hybrides `/mcp/s/<id>`) est signée en **Ed25519** (RFC 9421 + RFC 9530) — y compris en local.
+L'app expose un serveur MCP complet sur `POST /mcp` (propulsé par [LiteMCP](https://github.com/DeamonDev888/litemcp) 0.13). Depuis la **0.8.0**, chaque requête sur `/mcp` (et sur les ponts hybrides `/mcp/s/<id>`) est signée en **Ed25519** (RFC 9421 + RFC 9530) — y compris en local.
 
 Pour brancher un assistant IA sans écrire de code de signature, utilise l'appairage puis le pont stdio **`mcp-control bridge`** (disponible dans le binaire CLI comme dans le binaire desktop) :
 
@@ -327,8 +327,8 @@ cargo deny check
 |---|---|
 | `src/lib.rs` | serveur HTTP local (interface, `/api/*`, `/mcp`, `/mcp/s/<id>`), contrôle d'accès, boucle de surveillance |
 | `src/probe/` | sondage des serveurs (HTTP/HTTPS, stdio, SSH, Docker) et lancement des process |
-| `src/manage/` | actions, configuration, scans, pairs et SSH, boutique (96 serveurs), Obsidian natif, import, mise à jour |
-| `src/swarm/` | détection Swarm Control (`0.2.x`–`0.4.x`), RPC, tâches asynchrones, bridge HTTP, actions `swarm_*` et 13 logos animés |
+| `src/manage/` | actions, configuration, scans, pairs et SSH, boutique (94 serveurs), Obsidian natif, import, mise à jour |
+| `src/swarm/` | détection Swarm Control (`0.2.x` et suivantes), RPC, tâches asynchrones, bridge HTTP, actions `swarm_*` et 13 logos animés |
 | `src/auth/` | signatures Ed25519 (RFC 9421), TLS 1.3, trousseau, sessions scellées, confirmations humaines, anti-force brute |
 | `src/runtime.rs` | autoboot, délais de relance, historique des crashs |
 | `src/gateway.rs` | serveur MCP exposé sur `/mcp` et pont hybride `/mcp/s/<id>` |
@@ -345,4 +345,4 @@ L'historique des versions est dans [CHANGELOG.md](CHANGELOG.md).
 
 Double licence **MIT ou Apache-2.0**, au choix : [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE).
 
-<sub>Les captures d'écran sont faites avec des serveurs de démonstration (v0.8.21).</sub>
+<sub>Les captures d'écran sont faites avec des serveurs de démonstration (v0.8.82).</sub>

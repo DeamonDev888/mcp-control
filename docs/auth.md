@@ -338,7 +338,7 @@ tableau n'existe pas ; tout ajout DOIT modifier ce tableau dans la même révisi
 
 ### 8.3 Features et crates propres à MCP Control
 
-- `litemcp = "0.12.2"` (publié sur crates.io) : `auth-sign` **obligatoire** (sans lui, aucun vérificateur) ; `tls` pour
+- `litemcp = "0.13"` (publié sur crates.io) : `auth-sign` **obligatoire** (sans lui, aucun vérificateur) ; `tls` pour
   DA5. Sans `tls`, le moteur compile et reste en loopback (§7).
 - `keyring = "=4.2.0"` (licence MIT OR Apache-2.0, `default-features = false, features = ["v1"]`), derrière la feature
   par défaut `keyring`. Taille mesurée sous Windows release (lot S3) : **+1,63 Mo** (3,57 Mo sans feature → 5,20 Mo avec
