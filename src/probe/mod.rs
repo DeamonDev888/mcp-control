@@ -27,6 +27,8 @@ mod stdio;
 mod stdio_probe;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod win_tables;
 
 pub use command::*;
 pub use detect::*;

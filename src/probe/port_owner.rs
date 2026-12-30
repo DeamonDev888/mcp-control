@@ -151,8 +151,7 @@ pub(super) fn run_docker_ps_ports() -> Option<std::collections::HashMap<u16, Str
 }
 
 /// Génération du cycle de sondage pour mutualiser la table port → process
-/// (P-3 : une seule construction `netstat` + `tasklist` + `docker ps` par cycle,
-/// partagée par tous les workers sans tempête de spawns concurrents).
+/// (P-3 : une seule construction par cycle, partagée par tous les workers sans tempête de spawns concurrents).
 pub(super) static PORT_OWNER_CYCLE: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(1);
 
@@ -166,8 +165,48 @@ pub(super) struct PortOwnerCache {
     cycle: u64,
     built_at: Instant,
     owners: std::collections::HashMap<u16, Vec<(Option<u32>, String)>>,
-    docker_ports: std::collections::HashMap<u16, String>,
-    docker_retry_after: Option<Instant>,
+}
+
+/// Ports publiés par des conteneurs. `docker ps` peut prendre plusieurs secondes
+/// (moteur arrêté, machine chargée) : il tourne donc à part, et les sondes lisent
+/// le dernier résultat connu sans jamais l'attendre.
+#[derive(Default)]
+struct ContainerPorts {
+    ports: std::collections::HashMap<u16, String>,
+    next_refresh: Option<Instant>,
+    running: bool,
+}
+
+const CONTAINER_REFRESH: Duration = Duration::from_secs(10);
+const CONTAINER_RETRY: Duration = Duration::from_secs(60);
+
+fn container_name_for(port: u16) -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<ContainerPorts>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut g = cache.lock().unwrap_or_else(|p| p.into_inner());
+    let due = g.next_refresh.is_none_or(|t| Instant::now() >= t);
+    if due && !g.running {
+        g.running = true;
+        let spawned = std::thread::Builder::new()
+            .name("docker-ps".into())
+            .spawn(move || {
+                let found = run_docker_ps_ports();
+                let mut g = cache.lock().unwrap_or_else(|p| p.into_inner());
+                let delay = if found.is_some() {
+                    CONTAINER_REFRESH
+                } else {
+                    CONTAINER_RETRY
+                };
+                g.ports = found.unwrap_or_default();
+                g.next_refresh = Some(Instant::now() + delay);
+                g.running = false;
+            });
+        if spawned.is_err() {
+            g.running = false;
+        }
+    }
+    g.ports.get(&port).cloned()
 }
 
 pub(super) fn with_port_owner_cache<F, R>(f: F) -> R
@@ -183,8 +222,6 @@ where
             cycle: 0,
             built_at: Instant::now() - Duration::from_secs(60),
             owners: HashMap::new(),
-            docker_ports: HashMap::new(),
-            docker_retry_after: None,
         })
     });
     let cur_cycle = PORT_OWNER_CYCLE.load(Ordering::Relaxed);
@@ -192,21 +229,6 @@ where
     let fresh = g.cycle == cur_cycle && g.built_at.elapsed() < Duration::from_secs(10);
     if !fresh {
         g.owners = build_port_owner_map();
-        let can_docker = g
-            .docker_retry_after
-            .is_none_or(|until| Instant::now() >= until);
-        if can_docker {
-            match run_docker_ps_ports() {
-                Some(dp) => {
-                    g.docker_ports = dp;
-                    g.docker_retry_after = None;
-                }
-                None => {
-                    g.docker_ports.clear();
-                    g.docker_retry_after = Some(Instant::now() + Duration::from_secs(60));
-                }
-            }
-        }
         g.cycle = cur_cycle;
         g.built_at = Instant::now();
     }
@@ -214,9 +236,9 @@ where
 }
 
 /// Langage inféré du process qui écoute réellement un port local
-/// (Windows : netstat -ano → PID → tasklist → image ; Linux : ss -tlnp).
+/// (Windows : tables TCP et processus du système ; Linux : ss -tlnp).
 /// Mutualisé par cycle de sondage (verrou unique : 12 workers parallèles ne
-/// déclenchent qu'UN SEUL `netstat` + `tasklist`, plus repli TTL 10 s hors cycle).
+/// lisent la table qu'une seule fois, plus repli TTL 10 s hors cycle).
 pub fn port_owner_lang(port: u16) -> Option<String> {
     with_port_owner_cache(|g| {
         g.owners
@@ -229,10 +251,10 @@ pub fn port_owner_lang(port: u16) -> Option<String> {
 /// Sources : `docker ps` / `podman ps`, nom d'image proxy de conteneur, et sous
 /// Linux `/proc/<pid>/cgroup`.
 pub fn port_owner_container(port: u16) -> (bool, Option<String>) {
+    if let Some(name) = container_name_for(port) {
+        return (true, Some(name));
+    }
     with_port_owner_cache(|g| {
-        if let Some(name) = g.docker_ports.get(&port) {
-            return (true, Some(name.clone()));
-        }
         if let Some(list) = g.owners.get(&port) {
             if list.iter().any(|(_, img)| is_container_proxy_image(img)) {
                 return (true, None);
@@ -256,38 +278,12 @@ pub fn port_owner_container(port: u16) -> (bool, Option<String>) {
 #[cfg(windows)]
 pub(super) fn build_port_owner_map() -> std::collections::HashMap<u16, Vec<(Option<u32>, String)>> {
     use std::collections::HashMap;
-    let mut ports: Vec<(u16, u32)> = Vec::new();
-    let mut c = Command::new(system_tool("netstat"));
-    if let Ok(out) = hidden(&mut c).args(["-ano"]).output() {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let toks: Vec<&str> = line.split_whitespace().collect();
-            if toks.len() >= 5 && toks.contains(&"LISTENING") {
-                if let (Some(addr), Some(pid)) = (toks.get(1), toks.last()) {
-                    if let (Some(p), Ok(pid)) = (
-                        addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()),
-                        pid.parse::<u32>(),
-                    ) {
-                        ports.push((p, pid));
-                    }
-                }
-            }
-        }
-    }
-    let mut names: HashMap<u32, String> = HashMap::new();
-    let mut t = Command::new(system_tool("tasklist"));
-    if let Ok(out) = hidden(&mut t).args(["/FO", "CSV", "/NH"]).output() {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let cols: Vec<&str> = line.split("\",\"").collect();
-            if cols.len() > 1 {
-                let name = cols[0].trim_matches('"').to_lowercase();
-                if let Ok(pid) = cols[1].trim_matches('"').parse::<u32>() {
-                    names.insert(pid, name);
-                }
-            }
-        }
-    }
+    let names: HashMap<u32, String> = super::win_tables::process_snapshot()
+        .into_iter()
+        .map(|p| (p.pid, p.image.to_lowercase()))
+        .collect();
     let mut map: HashMap<u16, Vec<(Option<u32>, String)>> = HashMap::new();
-    for (p, pid) in ports {
+    for (p, pid) in super::win_tables::tcp_listeners() {
         if let Some(n) = names.get(&pid) {
             let entry = map.entry(p).or_default();
             if !entry.iter().any(|(ep, en)| *ep == Some(pid) && en == n) {

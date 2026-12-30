@@ -110,22 +110,15 @@ pub fn process_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(1)
 }
 
-/// Nom d'image d'un PID (`tasklist` sous Windows, `ps` ailleurs) — pour NOMMER
+/// Nom d'image d'un PID (table des processus sous Windows, `ps` ailleurs) — pour NOMMER
 /// le process qui tient un port dans un refus, jamais pour l'exécuter.
 pub fn process_image_name(pid: u32) -> Option<String> {
     #[cfg(windows)]
     {
-        let mut c = system_command("tasklist");
-        let out = hidden(&mut c)
-            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let first = text.lines().next()?.trim();
-        if !first.starts_with('"') {
-            return None;
-        }
-        Some(first.split('"').nth(1)?.to_string())
+        super::win_tables::process_snapshot()
+            .into_iter()
+            .find(|p| p.pid == pid)
+            .map(|p| p.image)
     }
     #[cfg(not(windows))]
     {
@@ -140,20 +133,13 @@ pub fn process_image_name(pid: u32) -> Option<String> {
 }
 
 /// `true` si un process d'image `image` tourne (insensible à la casse) :
-/// `tasklist` sous Windows, `pgrep -x` ailleurs. Lecture seule, sans fenêtre.
+/// table des processus sous Windows, `pgrep -x` ailleurs. Lecture seule, sans fenêtre.
 pub fn process_running(image: &str) -> bool {
     #[cfg(windows)]
     {
-        let mut c = system_command("tasklist");
-        let Ok(out) = hidden(&mut c)
-            .args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"])
-            .output()
-        else {
-            return false;
-        };
-        String::from_utf8_lossy(&out.stdout).lines().any(|l| {
-            l.trim_start().starts_with('"') && l.to_lowercase().contains(&image.to_lowercase())
-        })
+        super::win_tables::process_snapshot()
+            .iter()
+            .any(|p| p.image.eq_ignore_ascii_case(image))
     }
     #[cfg(not(windows))]
     {
@@ -383,53 +369,19 @@ pub(super) fn kill_tree_windows(root_pid: u32) {
     if root_pid == 0 || root_pid == std::process::id() {
         return;
     }
-    #[repr(C)]
-    struct ProcessEntry32W {
-        dw_size: u32,
-        cnt_usage: u32,
-        th32_process_id: u32,
-        th32_default_heap_id: usize,
-        th32_module_id: u32,
-        cnt_threads: u32,
-        th32_parent_process_id: u32,
-        pc_pri_class_base: i32,
-        dw_flags: u32,
-        sz_exe_file: [u16; 260],
-    }
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
-        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
-        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry32W) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn TerminateProcess(handle: isize, exit_code: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
     }
-    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-    const INVALID_HANDLE_VALUE: isize = -1;
     const PROCESS_TERMINATE: u32 = 0x0001;
 
     let mut children_of: std::collections::HashMap<u32, Vec<u32>> =
         std::collections::HashMap::new();
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap != INVALID_HANDLE_VALUE && snap != 0 {
-            let mut entry: ProcessEntry32W = std::mem::zeroed();
-            entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
-            if Process32FirstW(snap, &mut entry) != 0 {
-                loop {
-                    if entry.th32_process_id != 0 {
-                        children_of
-                            .entry(entry.th32_parent_process_id)
-                            .or_default()
-                            .push(entry.th32_process_id);
-                    }
-                    if Process32NextW(snap, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snap);
+    for p in super::win_tables::process_snapshot() {
+        if p.pid != 0 {
+            children_of.entry(p.parent).or_default().push(p.pid);
         }
     }
 
