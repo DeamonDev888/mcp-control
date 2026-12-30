@@ -2745,6 +2745,8 @@ mod tests {
                 && APP_JS.contains("async function promptObsidianAssistant(")
                 && APP_JS.contains("action: 'set_http_config'")
                 && APP_JS.contains("action: 'set_env'")
+                && APP_JS.contains("body.unset = unset")
+                && APP_JS.contains("confirm-field-rm")
                 && APP_JS.contains("action: 'obsidian_status'")
                 && APP_JS.contains("action: 'obsidian_install_plugin'")
                 && APP_JS.contains("d-err-btn")

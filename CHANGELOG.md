@@ -1,7 +1,12 @@
 ## [Unreleased]
 
+### Ajouté
+
+- **Variables d'environnement d'un serveur installé** : la fenêtre de configuration permet aussi d'en supprimer une. Les valeurs enregistrées ne sont jamais renvoyées à l'interface ; un champ laissé vide garde la sienne.
+
 ### Corrigé
 
+- **Action `set_env`** : une valeur qui n'est pas du texte, une liste `unset` mal formée ou un serveur HTTP sans commande de lancement sont refusés au lieu d'être ignorés en silence.
 - **Passerelle `/mcp/s/<id>`** : un serveur stdio qui propose des ressources ou des prompts les annonce désormais à `initialize` ; les clients conformes ne les voyaient pas.
 
 ## [0.8.82] - 2026-12-29

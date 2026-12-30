@@ -155,10 +155,12 @@ pub(super) fn do_set_env(state: &Arc<AppState>, req: &Value, id: Option<String>)
     };
     if let Some(obj) = req.get("env").and_then(Value::as_object) {
         for (k, v) in obj {
-            if let Some(vs) = v.as_str() {
-                if let Err(e) = push_update(k, vs) {
-                    return json!({"ok": false, "error": e});
-                }
+            // Une valeur ignorée en silence laisserait croire qu'elle est enregistrée.
+            let Some(vs) = v.as_str() else {
+                return json!({"ok": false, "error": format!("valeur invalide pour {k} (texte attendu)")});
+            };
+            if let Err(e) = push_update(k, vs) {
+                return json!({"ok": false, "error": e});
             }
         }
     }
@@ -176,16 +178,23 @@ pub(super) fn do_set_env(state: &Arc<AppState>, req: &Value, id: Option<String>)
             }
         }
     }
-    let unset: Vec<String> = req
-        .get("unset")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                .filter(|k| is_valid_env_key(k))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut unset: Vec<String> = Vec::new();
+    match req.get("unset") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(arr)) => {
+            for x in arr {
+                // Nom comparé tel quel : un nom importé peut contenir une espace,
+                // et doit rester supprimable.
+                match x.as_str().filter(|k| !k.is_empty()) {
+                    Some(k) => unset.push(k.to_string()),
+                    None => {
+                        return json!({"ok": false, "error": "unset : nom de variable invalide"});
+                    }
+                }
+            }
+        }
+        Some(_) => return json!({"ok": false, "error": "unset : liste de noms attendue"}),
+    }
     if updates.is_empty() && unset.is_empty() {
         return json!({"ok": false, "error": "aucune variable d'environnement fournie"});
     }
@@ -196,6 +205,11 @@ pub(super) fn do_set_env(state: &Arc<AppState>, req: &Value, id: Option<String>)
         };
         if srv.origin == Origin::Seed {
             return json!({"ok": false, "error": "serveur seed non modifiable"});
+        }
+        // Refus AVANT d'arrêter le process : sans commande de lancement, il n'y a
+        // aucun environnement à modifier.
+        if matches!(srv.transport, Transport::Http { .. }) && srv.start_cmd.is_none() {
+            return json!({"ok": false, "error": "ce serveur n'a pas de commande de lancement : aucune variable à modifier"});
         }
     }
     if let Some((sh, _port, Some(pid), os_hint)) = ssh_server_context(state, &id) {

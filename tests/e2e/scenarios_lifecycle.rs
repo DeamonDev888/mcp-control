@@ -919,3 +919,147 @@ fn stop_server_ne_tue_pas_un_tiers_qui_tient_le_port() {
     let _ = tiers.kill();
     let _ = tiers.wait();
 }
+
+/// Variables d'environnement d'un serveur stdio DÉJÀ installé (`set_env`) : un
+/// vrai process `node` écrit l'environnement qu'il a reçu dans un fichier, ce qui
+/// prouve ce qui l'atteint après chaque modification :
+/// - une variable non touchée garde sa valeur, une autre est remplacée, une
+///   troisième supprimée, une quatrième ajoutée ;
+/// - aucune valeur ne ressort par l'API, seuls les noms ;
+/// - une demande invalide est refusée en entier, sans rien changer.
+#[test]
+fn set_env_modifie_un_serveur_stdio_installe_sans_exposer_les_valeurs() {
+    let _garde = crate::harness::serial_guard();
+    if !node_disponible() {
+        eprintln!("SKIP set_env_modifie_un_serveur_stdio_installe : node indisponible");
+        return;
+    }
+    let eng = moteur();
+    let js = ecrit_stdio_js();
+    let temoin = js.with_extension("env.json");
+    let source = format!(
+        "require('fs').writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(\
+         Object.entries(process.env).filter(([k]) => k.startsWith('E2E_')))));\n{MCP_STDIO_JS}"
+    );
+    std::fs::write(&js, source).expect("écriture du JS stdio e2e");
+    let recu = || -> Value {
+        std::fs::read(&temoin)
+            .ok()
+            .and_then(|o| serde_json::from_slice(&o).ok())
+            .unwrap_or(Value::Null)
+    };
+
+    let (garde, vieux, retire) = ("valeur-gardee-01", "valeur-vieille-02", "valeur-retiree-03");
+    let (neuf, ajout) = ("valeur-neuve-04", "valeur-ajoutee-05");
+    let rep = eng.action(&json!({
+        "action": "import_mcp",
+        "text": json!({"mcpServers": {"e2e-env": {
+            "command": "node",
+            "args": [js.display().to_string(), temoin.display().to_string()],
+            "env": {"E2E_GARDE": garde, "E2E_CHANGE": vieux, "E2E_RETIRE": retire}
+        }}}).to_string()
+    }));
+    assert_eq!(rep["ok"], json!(true), "import refusé : {rep}");
+    let id = serveurs_etat(&eng)
+        .iter()
+        .find(|s| champ(s, "label") == "e2e-env")
+        .map(|s| champ(s, "id").to_string())
+        .expect("serveur importé absent de l'état");
+    rafraichit(&eng, &id);
+    let depart = json!({"E2E_GARDE": garde, "E2E_CHANGE": vieux, "E2E_RETIRE": retire});
+    assert!(
+        wait_until(DELAI_UP, || (recu() == depart).then_some(true)),
+        "environnement de départ inattendu : {}",
+        recu()
+    );
+
+    // Refus : la demande entière est rejetée, la configuration ne bouge pas.
+    let avant = serveurs_config(&eng);
+    for mauvaise in [
+        json!({"action": "set_env", "id": id}),
+        json!({"action": "set_env", "id": id, "env": {"E2E_CHANGE": 12}}),
+        json!({"action": "set_env", "id": id, "env": {"NOM INVALIDE": "x"}}),
+        json!({"action": "set_env", "id": id, "env": {"E2E_CHANGE": "a\nb"}}),
+        json!({"action": "set_env", "id": id, "env": {"E2E_CHANGE": "x"}, "unset": [3]}),
+        json!({"action": "set_env", "id": id, "env": {"E2E_CHANGE": "x"}, "unset": "E2E_GARDE"}),
+    ] {
+        let rep = eng.action(&mauvaise);
+        assert_eq!(
+            rep["ok"],
+            json!(false),
+            "{mauvaise} doit être refusée : {rep}"
+        );
+    }
+    assert_eq!(serveurs_config(&eng), avant, "un refus ne doit rien écrire");
+    // Sans session locale, l'action n'est pas atteignable du tout.
+    let nu = eng.raw(
+        format!(
+            "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
+            eng.port
+        )
+        .as_bytes(),
+        0,
+    );
+    assert_eq!(nu.status, 401, "{}", nu.text());
+
+    let rep = eng.action(&json!({
+        "action": "set_env", "id": id,
+        "env": {"E2E_CHANGE": neuf, "E2E_AJOUT": ajout, "E2E_GARDE": ""},
+        "unset": ["E2E_RETIRE"]
+    }));
+    assert_eq!(rep["ok"], json!(true), "set_env refusé : {rep}");
+    let mut noms: Vec<&str> = rep["env_names"]
+        .as_array()
+        .expect("env_names")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    noms.sort_unstable();
+    assert_eq!(noms, ["E2E_AJOUT", "E2E_CHANGE", "E2E_GARDE"]);
+
+    // Le process relancé reçoit exactement le nouvel environnement.
+    let voulu = json!({"E2E_GARDE": garde, "E2E_CHANGE": neuf, "E2E_AJOUT": ajout});
+    assert!(
+        wait_until(DELAI_UP, || (recu() == voulu).then_some(true)),
+        "le process relancé n'a pas reçu l'environnement voulu : {}",
+        recu()
+    );
+    assert!(
+        wait_until(DELAI_UP, || {
+            serveurs_etat(&eng)
+                .iter()
+                .any(|s| champ(s, "id") == id && champ(s, "state") == "UP")
+                .then_some(true)
+        }),
+        "le serveur doit revenir UP"
+    );
+    let cfg = serveurs_config(&eng)
+        .into_iter()
+        .find(|s| champ(s, "label") == "e2e-env")
+        .expect("serveur absent de config.json");
+    assert_eq!(cfg["env"], voulu, "config.json");
+
+    // Aucune valeur, ancienne ou nouvelle, ne ressort par l'API.
+    let expose = format!(
+        "{rep}{}{}",
+        eng.get("/api/state").text(),
+        eng.get(&format!("/api/detail?id={id}")).text()
+    );
+    assert!(expose.contains("E2E_AJOUT"), "les noms restent visibles");
+    for valeur in [garde, vieux, retire, neuf, ajout] {
+        assert!(
+            !expose.contains(valeur),
+            "valeur exposée par l'API : {valeur}"
+        );
+    }
+    let journal = std::fs::read_to_string(eng.tmp_dir().join("mcc.log")).unwrap_or_default();
+    for valeur in [garde, vieux, retire, neuf, ajout] {
+        assert!(
+            !journal.contains(valeur),
+            "valeur écrite au journal : {valeur}"
+        );
+    }
+    drop(eng);
+    nettoie_js(&js);
+    nettoie_js(&temoin);
+}

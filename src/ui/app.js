@@ -163,7 +163,7 @@ function askConfirm(opts) {
       if (f.type === 'textarea') {
         return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><textarea id="cdlg_${esc(f.id)}" rows="${esc(f.rows || 5)}" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>${hint}</div>`;
       }
-      return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><input id="cdlg_${esc(f.id)}" type="${esc(f.type || 'text')}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">${hint}</div>`;
+      return `<div class="confirm-field" data-field="${esc(f.id)}"${hid}><label for="cdlg_${esc(f.id)}">${esc(f.label)}</label><input id="cdlg_${esc(f.id)}" type="${esc(f.type || 'text')}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">${f.removable ? `<label class="confirm-field-rm"><input type="checkbox" id="cdlg_${esc(f.id)}__rm" data-rm-for="cdlg_${esc(f.id)}" aria-label="${esc('Supprimer ' + f.label)}"> Supprimer cette variable</label>` : ''}${hint}</div>`;
     }).join('');
   } else {
     inpBox.hidden = true;
@@ -195,6 +195,10 @@ function finishConfirmDlg(accepted) {
     pending.inputs.forEach(f => {
       const el = document.getElementById('cdlg_' + f.id);
       val[f.id] = el ? el.value.trim() : '';
+      if (f.removable) {
+        const rm = document.getElementById('cdlg_' + f.id + '__rm');
+        val[f.id + '__rm'] = !!(rm && rm.checked);
+      }
     });
   }
   if (dlg && dlg.open) dlg.close();
