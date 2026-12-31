@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control"
-version = "0.8.87"
+version = "0.8.88"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-control-desktop"
-version = "0.8.87"
+version = "0.8.88"
 dependencies = [
  "mcp-control",
  "serde_json",

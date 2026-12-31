@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.8.88] - 2026-12-31
+
 ### Ajouté
 
 - **Discord MCP (Rust)** dans la Boutique (95 serveurs) : binaire natif des releases de
