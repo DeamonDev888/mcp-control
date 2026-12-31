@@ -524,13 +524,19 @@ pub const STORE: &[StoreItem] = &[
     StoreItem {
         id: "x-mcp",
         name: "X MCP",
-        desc: "Serveur MCP 100 % Rust pour X (Twitter) : 26 outils (lecture du fil, des profils et des listes, publication, interactions, gestion des listes). Obscura requis, compilé sans moteur de rendu (voir le README) ; la recherche ne fonctionne pas avec Obscura (DeamonDev888/x-mcp)",
+        desc: "Serveur MCP 100 % Rust pour X (Twitter), sans l'API officielle : 37 outils (fil, recherche, profils, listes, notifications, publication, interactions, gestion du compte). Obscura, en mode stealth, est téléchargé au premier usage ; les mentions peuvent réveiller un agent (DeamonDev888/x-mcp)",
         cat: "Données",
         kind: "rust",
         program: "x-mcp",
         args: &["--port", "3170"],
-        env_vars: &["OBSCURA_PATH", "X_SESSION_FILE", "X_TRANSLATE"],
-        version: "3.1.1",
+        env_vars: &[
+            "OBSCURA_PATH",
+            "X_SESSION_FILE",
+            "X_TRANSLATE",
+            "X_WATCH_URL",
+            "X_WATCH_ALLOW",
+        ],
+        version: "3.4.1",
     },
     StoreItem {
         id: "discord-mcp",
