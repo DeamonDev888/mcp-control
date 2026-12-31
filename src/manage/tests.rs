@@ -363,6 +363,49 @@ fn store_tradingview_mcp_release_os_et_versions() {
 }
 
 #[test]
+fn store_discord_mcp_release_os() {
+    let item = find_store_item("discord-mcp").expect("discord-mcp présent dans la boutique");
+    assert_eq!(item.kind, "rust");
+    assert!(item.env_vars.contains(&"DISCORD_TOKEN"));
+    // La fiche JavaScript `mcp-discord` a été retirée au profit de celle-ci.
+    assert!(find_store_item("discord").is_none());
+    let spec = find_github_release("discord-mcp").expect("spec GitHub Release pour discord-mcp");
+    assert_eq!(spec.repo, "DeamonDev888/discord-mcp");
+    assert_eq!(item.args, spec.port_args(spec.default_port).as_slice());
+
+    let assets: Vec<Value> = [
+        "discord-mcp-windows-x86_64.zip",
+        "discord-mcp-linux-x86_64.tar.gz",
+        "discord-mcp-macos-arm64.tar.gz",
+        "discord-mcp-macos-x86_64.tar.gz",
+        "SHA256SUMS.txt",
+    ]
+    .iter()
+    .map(|name| {
+        json!({
+            "name": name,
+            "browser_download_url": format!("https://github.com/{}/releases/download/v3.1.0/{name}", spec.repo)
+        })
+    })
+    .collect();
+    let (_, assets) = parse_github_release_json(&json!({ "tag_name": "v3.1.0", "assets": assets }))
+        .expect("release JSON valide");
+    for (os, arch, expected) in [
+        ("windows", "x86_64", "discord-mcp-windows-x86_64.zip"),
+        ("linux", "x86_64", "discord-mcp-linux-x86_64.tar.gz"),
+        ("macos", "aarch64", "discord-mcp-macos-arm64.tar.gz"),
+        ("macos", "x86_64", "discord-mcp-macos-x86_64.tar.gz"),
+    ] {
+        assert_eq!(
+            select_release_asset(spec, os, arch, &assets)
+                .expect(os)
+                .name,
+            expected
+        );
+    }
+}
+
+#[test]
 fn store_x_mcp_release_os() {
     let item = find_store_item("x-mcp").expect("x-mcp présent dans la boutique");
     assert_eq!(item.kind, "rust");
@@ -807,87 +850,6 @@ fn npx_store_force_latest_install_et_update_rea() {
             )
         );
     }
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn store_discord_npm_et_logo_nominaux() {
-    let discord = find_store_item("discord").expect("discord présent dans la boutique");
-    assert_eq!(discord.name, "Discord");
-    assert_eq!(discord.kind, "npm");
-    assert_eq!(discord.program, "npx");
-    assert_eq!(discord.args, &["-y", "mcp-discord@latest"]);
-    assert_eq!(discord.env_vars, &["DISCORD_TOKEN"]);
-    assert_eq!(discord.version, "1.5.4");
-    assert_eq!(
-        extract_store_package(discord),
-        Some(StorePackageSource::Npm("mcp-discord".to_string()))
-    );
-
-    let logos: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(crate::logos::LOGOS_JSON)
-            .expect("LOGOS_JSON doit être un objet JSON valide");
-    let svg = logos
-        .get("discord")
-        .and_then(|v| v.as_str())
-        .expect("logo discord présent dans LOGOS_JSON");
-    assert!(!svg.trim().is_empty());
-    let low = svg.to_ascii_lowercase();
-    assert!(
-        !low.contains("<script") && !low.contains("onload=") && !low.contains("onerror="),
-        "logo non sûr pour discord"
-    );
-
-    let path = tmp_config("cfg_store_discord.json", Some("{\"servers\":[]}"));
-    let state = Arc::new(AppState {
-        servers: Mutex::new(Vec::new()),
-        log: Mutex::new(VecDeque::new()),
-        settings: Mutex::new(Settings::default()),
-        children: Mutex::new(std::collections::HashMap::new()),
-        config_path: path.clone(),
-        peers: Mutex::new(std::collections::HashMap::new()),
-        allowed_origins: Mutex::new(Vec::new()),
-        allowed_hosts: Mutex::new(Vec::new()),
-        spawn_fails: Mutex::new(std::collections::HashMap::new()),
-        runtime: Mutex::new(crate::runtime::RuntimeLog::new()),
-        spawning: Mutex::new(std::collections::HashSet::new()),
-        update_latest: Mutex::new(None),
-        lan_ok: Mutex::new(None),
-    });
-    let res = handle_action(
-        &state,
-        r#"{"action":"install_store","id":"discord","env":{"DISCORD_TOKEN":"tok-test-discord"}}"#,
-    );
-    assert_eq!(res["ok"], json!(true), "{res}");
-    assert_eq!(res["id"], json!("store-discord"));
-    assert_eq!(res["version"], json!("1.5.4"));
-
-    let srv_api = {
-        let servers = lockv(&state.servers);
-        let srv = servers
-            .iter()
-            .find(|s| s.id == "store-discord")
-            .expect("store-discord installé");
-        match &srv.transport {
-            Transport::Stdio {
-                program, args, env, ..
-            } => {
-                assert_eq!(program, "npx");
-                assert_eq!(args, &vec!["-y", "mcp-discord@latest"]);
-                assert_eq!(
-                    env,
-                    &vec![("DISCORD_TOKEN".to_string(), "tok-test-discord".to_string())]
-                );
-            }
-            other => panic!("Stdio attendu, reçu {other:?}"),
-        }
-        server_json(srv, true)
-    };
-    let srv_str = srv_api.to_string();
-    assert!(
-        !srv_str.contains("tok-test-discord"),
-        "DISCORD_TOKEN ne doit jamais fuiter via server_json : {srv_str}"
-    );
     let _ = std::fs::remove_file(&path);
 }
 

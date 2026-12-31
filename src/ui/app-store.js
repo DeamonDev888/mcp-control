@@ -384,7 +384,7 @@ const PKG_LOGOS = [
   ['postgres', 'postgresql'], ['server-gdrive', 'googledrive'], ['slack', 'slack'],
   ['brave', 'brave'], ['n8n', 'n8n'], ['gitlab', 'gitlab'], ['sentry', 'sentry'],
   ['server-google-maps', 'googlemaps'], ['paddleocr', 'paddlepaddle'],
-  ['chrome-devtools', 'googlechrome'], ['mcp-discord', 'discord'],
+  ['chrome-devtools', 'googlechrome'], ['mcp-discord', 'discord'], ['discord-mcp', 'discord-mcp'],
   ['tradingview-mcp', 'tradingview-mcp'], ['mcp-tradingview', 'tradingview-mcp'],
   ['mcp-intruder', 'mcp-intruder'], ['mcp_intruder', 'mcp-intruder'],
   ['hyperliquid-mcp', 'hyperliquid-mcp'], ['litemcp-hyperliquid', 'hyperliquid-mcp'], ['hyperliquid', 'hyperliquid-mcp'],

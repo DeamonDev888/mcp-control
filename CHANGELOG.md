@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Ajouté
+
+- **Discord MCP (Rust)** dans la Boutique (95 serveurs) : binaire natif des releases de
+  DeamonDev888/discord-mcp (3.1.0 ou plus), port 3210, empreinte vérifiée.
+
+### Retiré
+
+- La fiche « Discord » en JavaScript (`mcp-discord`) quitte la Boutique, remplacée par Discord MCP
+  (Rust). Les serveurs déjà installés ne sont pas touchés.
+
 ## [0.8.87] - 2026-12-31
 
 ### Ajouté

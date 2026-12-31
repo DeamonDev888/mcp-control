@@ -162,17 +162,6 @@ pub const STORE: &[StoreItem] = &[
         version: "2025.4.25",
     },
     StoreItem {
-        id: "discord",
-        name: "Discord",
-        desc: "Salons, messages, réactions, threads, forums, rôles et webhooks Discord via bot (barryyip0625/mcp-discord ; DISCORD_TOKEN requis en env)",
-        cat: "Intégrations",
-        kind: "npm",
-        program: "npx",
-        args: &["-y", "mcp-discord@latest"],
-        env_vars: &["DISCORD_TOKEN"],
-        version: "1.5.4",
-    },
-    StoreItem {
         id: "playwright",
         name: "Playwright",
         desc: "Automatisation de navigateur moderne (Microsoft) : navigation, clics, screenshots, snapshots d'accessibilité",
@@ -534,7 +523,7 @@ pub const STORE: &[StoreItem] = &[
     },
     StoreItem {
         id: "x-mcp",
-        name: "X MCP (Rust + Obscura)",
+        name: "X MCP",
         desc: "Serveur MCP 100 % Rust pour X (Twitter) : 26 outils (lecture du fil, des profils et des listes, publication, interactions, gestion des listes). Obscura requis, compilé sans moteur de rendu (voir le README) ; la recherche ne fonctionne pas avec Obscura (DeamonDev888/x-mcp)",
         cat: "Données",
         kind: "rust",
@@ -542,6 +531,22 @@ pub const STORE: &[StoreItem] = &[
         args: &["--port", "3170"],
         env_vars: &["OBSCURA_PATH", "X_SESSION_FILE", "X_TRANSLATE"],
         version: "3.1.1",
+    },
+    StoreItem {
+        id: "discord-mcp",
+        name: "Discord MCP (Rust)",
+        desc: "Serveur MCP 100 % Rust pour Discord (LiteMCP) : 25 outils stricts (salons, messages, embeds et graphiques, forums, threads, webhooks, rôles, modération, boutons, menus, sondages) et passerelle temps réel ; DISCORD_TOKEN requis (DeamonDev888/discord-mcp)",
+        cat: "Intégrations",
+        kind: "rust",
+        program: "discord-mcp",
+        args: &["--port", "3210"],
+        env_vars: &[
+            "DISCORD_TOKEN",
+            "ADMIN_USER_ID",
+            "SENTINEL_CHANNEL_ID",
+            "DISCORD_GATEWAY",
+        ],
+        version: "3.1.0",
     },
 ];
 
@@ -574,6 +579,17 @@ impl GitHubReleaseSpec {
 }
 
 pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
+    GitHubReleaseSpec {
+        id: "discord-mcp",
+        repo: "DeamonDev888/discord-mcp",
+        bin_name: "discord-mcp",
+        asset_prefix: "discord-mcp",
+        archive_assets: true,
+        use_bind_flag: false,
+        default_port: 3210,
+        port_end: 3229,
+        mcp_path: "/mcp",
+    },
     GitHubReleaseSpec {
         id: "x-mcp",
         repo: "DeamonDev888/x-mcp",
