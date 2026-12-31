@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+## [0.8.90] - 2026-12-31
+
+### Modifié
+
+- **Swarm** : « Dupliquer vers un autre harnais » devient « Changer de harnais ». L'agent garde son nom ;
+  prompt, skill, serveurs MCP, tâche planifiée, classe et résidence sont repris quand le nouveau harnais
+  les accepte. L'ancien profil n'est supprimé qu'une fois le nouveau vérifié.
+
+### Corrigé
+
+- **Swarm** : les arguments d'un serveur MCP stdio d'un agent Hermes sont de nouveau lus (ils apparaissaient vides).
+
 ## [0.8.89] - 2026-12-31
 
 ### Ajouté
