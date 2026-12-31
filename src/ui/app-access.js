@@ -81,11 +81,26 @@ async function localClientPairFromUi() {
 function storeOpenConf(storeId) {
   const instMap = storeInstalledMap(storeTargetHost);
   const item = storeItems && storeItems.find(x => x.id === storeId);
-  const srv = (item && instMap.get(storeSrvId(item))) || byId('store-' + storeId);
+  const installed = (item && instMap.get(storeSrvId(item))) || null;
+  const host = storeTargetHost || 'local';
+  // Les id `store-…` d'une machine SSH sont ceux de SON moteur : ici, le même id
+  // désigne le serveur local. La fiche à ouvrir est celle suivie par machine et port.
+  let srv;
+  if (host === 'local') {
+    srv = installed || byId('store-' + storeId);
+  } else {
+    const port = installed && installed.transport === 'http' && installed.transport_info && installed.transport_info.port;
+    srv = port ? ((state && state.servers) || []).find(s =>
+      s.transport === 'http' && normHostKey(hostOf(s)) === normHostKey(host) && s.transport_info.port === port) : null;
+  }
   const dlg = document.getElementById('storeDlg');
   if (dlg && dlg.open) dlg.close();
   if (srv && srv.id) {
     select(srv.id, {detailTab: 'conf'});
+  } else if (host !== 'local' && installed) {
+    toast(installed.transport === 'http'
+      ? `Serveur pas encore suivi ici : lancez \u00ab SSH & d\u00e9couvrir \u00bb sur ${host} dans Machines`
+      : `Ce serveur tourne derri\u00e8re le moteur de ${host} (stdio) : sa configuration se copie depuis ce moteur`, 'warn', 6000);
   } else {
     toast('Serveur introuvable dans la liste locale', 'warn');
   }

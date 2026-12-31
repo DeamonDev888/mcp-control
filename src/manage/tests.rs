@@ -7198,6 +7198,28 @@ fn ssh_server_resolves_store_id_and_cli_update_available() {
     assert_eq!(host["status"]["cli_update_available"], json!(true));
     assert!(host["status"]["cli_latest_version"].is_string());
 
+    // Verdict du moteur distant : obsolète, à jour, puis inconnu sans version.
+    assert_eq!(host["status"]["engine_up_to_date"], json!(false));
+    for (version, attendu) in [
+        (Some(env!("CARGO_PKG_VERSION").to_string()), json!(true)),
+        (None, Value::Null),
+    ] {
+        set_ssh_status(
+            &state,
+            "192.168.1.42",
+            crate::types::SshHostStatus {
+                cli_installed: true,
+                cli_running: true,
+                cli_version: version,
+                ..Default::default()
+            },
+        );
+        let j = state_json(&state);
+        let status = &j["settings"]["ssh_hosts"][0]["status"];
+        assert_eq!(status["engine_up_to_date"], attendu);
+        assert_eq!(status["cli_update_available"], json!(false));
+    }
+
     clear_ssh_status_all(&state);
     let _ = std::fs::remove_file(&path);
 }

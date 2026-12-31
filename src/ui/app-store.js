@@ -423,7 +423,9 @@ function storeMachineOptions() {
   hosts.forEach(h => {
     const st = h.status || null;
     const tag = st && st.os ? (' [' + st.os + ']') : '';
-    opts.push({value: h.ip, label: 'SSH : ' + h.ip + ' (' + h.user + ')' + tag});
+    const verdict = sshEngineVerdict(h);
+    const eng = verdict && !verdict.ok ? ' \u2014 moteur obsol\u00e8te' : '';
+    opts.push({value: h.ip, label: 'SSH : ' + h.ip + ' (' + h.user + ')' + tag + eng});
   });
   return opts;
 }
@@ -454,6 +456,10 @@ function storeInstalledMap(targetHost) {
   const peer = state && Array.isArray(state.peers) ? state.peers.find(p => p.ip === host) : null;
   const pSrvs = (peer && Array.isArray(peer.servers)) ? peer.servers : [];
   return new Map(pSrvs.map(s => [s.id, s]));
+}
+/* Machines (locale ou SSH) où l'item n'est pas encore installé. */
+function storeInstallTargets(i) {
+  return storeMachineOptions().filter(o => !storeInstalledMap(o.value).has(storeSrvId(i)));
 }
 function toggleHideInst() {
   storeHideInst = !storeHideInst;
@@ -592,6 +598,9 @@ function renderStoreItems() {
               <button type="button" class="eye-btn" data-act="toggle-env-eye" aria-pressed="false" aria-label="Afficher ou masquer ${esc(k)}" title="Afficher / masquer">${ic('eye')}</button>
             </div>`).join('')}</div>`
         : '';
+    const elseHtml = isInst && storeInstallTargets(i).length
+      ? `<button type="button" class="btn-cfg" data-act="install-store-elsewhere" data-id="${esc(i.id)}" title="Installer aussi ${esc(i.name)} sur une autre machine">${ic('download')} Autre machine</button>`
+      : '';
     return `<div class="scard" data-store-id="${esc(i.id)}">
       <div class="scard-top">
         ${storeLogo(i)}
@@ -611,6 +620,7 @@ function renderStoreItems() {
               ? `<button type="button" class="btn-cfg" data-act="store-open-conf" data-id="${esc(i.id)}" title="Ouvrir la configuration client MCP de ce serveur">${ic('copy')} Config MCP</button><button type="button" class="btn-upd" data-act="update-store" data-id="${esc(i.id)}" title="Mettre \u00e0 jour ${esc(i.name)} (${esc(fmtStoreVer(instVer))} \u2192 ${esc(fmtStoreVer(remoteVer))})">${ic('download')} Mettre \u00e0 jour</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`
               : `<span class="scard-inst-badge" title="Ce serveur est d\u00e9j\u00e0 dans ta liste">${ic('check')} Install\u00e9</span><button type="button" class="btn-cfg" data-act="store-open-conf" data-id="${esc(i.id)}" title="Ouvrir la configuration client MCP de ce serveur">${ic('copy')} Config MCP</button><button type="button" class="danger btn-uninst" data-act="uninstall-store" data-id="${esc(i.id)}" title="Supprimer ce serveur et tous ses fichiers locaux">${ic('trash')} Supprimer</button>`)
           : `<button type="button" class="primary" data-act="install-store" data-id="${esc(i.id)}">${ic('download')} ${isHttpConn ? 'Connecter' : 'Installer'}</button>`}
+        ${elseHtml}
       </div>
     </div>`;
   }).join('') || '<div class="empty-sec">Aucun r\u00e9sultat.<div class="empty-acts"><button type="button" data-act="store-reset-filters">R\u00e9initialiser les filtres</button></div></div>';
@@ -733,7 +743,7 @@ async function promptObsidianAssistant(opts) {
       label: 'Machine cible',
       type: 'select',
       value: currentHost,
-      options: storeMachineOptions(),
+      options: o.hostOptions || storeMachineOptions(),
     });
   }
   inputs.push({
@@ -1014,9 +1024,19 @@ async function configureStore(id, btn) {
     if (btn) btn.disabled = false;
   }
 }
-async function installStore(id, btn) {
+/* opts.elsewhere : item déjà installé sur la machine affichée, à poser sur une autre.
+   La machine affichée ne change alors qu'après succès : les boutons de la carte
+   (Supprimer, Configurer) agissent sur elle. */
+async function installStore(id, btn, opts) {
+  const elsewhere = Boolean(opts && opts.elsewhere);
   const item = storeItems && storeItems.find(x => x.id === id);
   let targetHost = storeTargetHost || 'local';
+  const hostOptions = elsewhere && item ? storeInstallTargets(item) : storeMachineOptions();
+  if (elsewhere) {
+    if (!hostOptions.length) { toast('D\u00e9j\u00e0 install\u00e9 sur toutes vos machines', 'warn'); return; }
+    targetHost = hostOptions[0].value;
+  }
+  const idleHtml = btn.innerHTML;
   const sshHosts = (state && state.settings && Array.isArray(state.settings.ssh_hosts)) ? state.settings.ssh_hosts : [];
   if (item && item.http_connector) {
     if (id === 'obsidian') {
@@ -1026,11 +1046,12 @@ async function installStore(id, btn) {
         setupSteps: item.http_connector.setup_steps || '',
         defaultUrl: item.http_connector.default_url || 'https://127.0.0.1:27124/mcp/',
         host: targetHost,
+        hostOptions,
         okLabel: 'Connecter',
       });
       if (!cfg) return;
       targetHost = cfg.host || targetHost;
-      if (targetHost !== storeTargetHost) {
+      if (!elsewhere && targetHost !== storeTargetHost) {
         storeTargetHost = targetHost;
         renderStoreMachineSelect();
       }
@@ -1053,6 +1074,7 @@ async function installStore(id, btn) {
       if (targetHost !== 'local') body.host = targetHost;
       const j = await postAction(body, {quiet: true});
       if (j.ok) {
+        if (elsewhere) storeTargetHost = targetHost;
         const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
         if (j.needs_obsidian_reload) {
           toast('Plugin Obsidian install\u00e9' + where + ' ! Rechargez ou activez « Local REST API with MCP » dans Obsidian pour d\u00e9marrer le serveur MCP.', 'warn', 6500);
@@ -1087,6 +1109,7 @@ async function installStore(id, btn) {
     if (cfg.api_key) body.api_key = cfg.api_key;
     const j = await postAction(body, {quiet: true});
     if (j.ok) {
+      if (elsewhere) storeTargetHost = targetHost;
       toast(item.name + ' connect\u00e9' + (targetHost !== 'local' ? (' sur ' + targetHost) : '') + ' \u2014 v\u00e9rification des outils en cours\u2026', 'ok');
       await load();
       renderStoreItems();
@@ -1108,10 +1131,11 @@ async function installStore(id, btn) {
     const v = (inp.value || '').trim();
     if (k && v) { envMap[k] = v; hasEnv = true; }
   });
-  if (envKeys.length > 2) {
+  // Une carte déjà installée n'a pas de champs de saisie : tout passe par le dialogue.
+  if (envKeys.length > 2 || (elsewhere && envKeys.length)) {
     const inputs = [];
     if (sshHosts.length > 0) {
-      inputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()});
+      inputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: hostOptions});
     }
     envKeys.forEach(k => inputs.push({id: k, label: k, type: 'password', placeholder: k}));
     const res = await askConfirm({
@@ -1130,13 +1154,13 @@ async function installStore(id, btn) {
     const res = await askConfirm({
       title: 'Installer \u00ab ' + ((item && item.name) || id) + ' \u00bb',
       msg: 'Choisissez la machine sur laquelle installer ce serveur MCP :',
-      inputs: [{id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()}],
+      inputs: [{id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: hostOptions}],
       okLabel: 'Installer',
     });
     if (!res || typeof res !== 'object') return;
     if (res.host) targetHost = res.host;
   }
-  if (targetHost !== storeTargetHost) {
+  if (!elsewhere && targetHost !== storeTargetHost) {
     storeTargetHost = targetHost;
     renderStoreMachineSelect();
   }
@@ -1148,7 +1172,7 @@ async function installStore(id, btn) {
   if (id === 'postgres') {
     const pgInputs = [];
     if (sshHosts.length > 0) {
-      pgInputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: storeMachineOptions()});
+      pgInputs.push({id: 'host', label: 'Machine cible', type: 'select', value: targetHost, options: hostOptions});
     }
     pgInputs.push({id: 'url', label: 'URL PostgreSQL', placeholder: 'postgresql://user:pass@localhost:5432/mydb'});
     const res = await askConfirm({
@@ -1159,7 +1183,7 @@ async function installStore(id, btn) {
     });
     const url = res && typeof res === 'object' ? res.url : '';
     if (!url || !url.trim()) {
-      btn.disabled = false; btn.innerHTML = ic('download') + ' Installer';
+      btn.disabled = false; btn.innerHTML = idleHtml;
       return;
     }
     if (res && res.host) {
@@ -1171,6 +1195,7 @@ async function installStore(id, btn) {
   }
   const j = await postAction(body, {quiet: true});
   if (j.ok) {
+    if (elsewhere) storeTargetHost = targetHost;
     envInps.forEach(inp => { inp.value = ''; inp.type = 'password'; });
     if (j.version) {
       if (!storeVersions) storeVersions = {};
@@ -1180,7 +1205,8 @@ async function installStore(id, btn) {
     }
     const nm = (storeItems && storeItems.find(x => x.id === id) || {}).name || id;
     const where = targetHost !== 'local' ? (' sur ' + targetHost) : '';
-    toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9' + where + ' avec succ\u00e8s', 'ok');
+    if (j.added === 0) toast(nm + ' \u00e9tait d\u00e9j\u00e0 install\u00e9' + where, 'warn');
+    else toast(nm + (j.version ? ' ' + fmtStoreVer(j.version) : '') + ' install\u00e9' + where + ' avec succ\u00e8s', 'ok');
     await load();
     renderStoreItems();
     if (targetHost === 'local' && !localClientState().paired) {

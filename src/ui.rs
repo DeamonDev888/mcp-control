@@ -2010,6 +2010,39 @@ mod tests {
         );
     }
 
+    /// Un item installé sur une machine reste installable sur les autres.
+    #[test]
+    fn boutique_item_installe_reste_installable_sur_une_autre_machine() {
+        let table: Vec<String> = act_table().into_iter().map(|(k, _)| k).collect();
+        assert!(table.contains(&"install-store-elsewhere".to_string()));
+        assert!(
+            fn_body(APP_JS, "renderStoreItems").contains(r#"data-act="install-store-elsewhere""#),
+            "une carte installée doit proposer les autres machines"
+        );
+        let install = fn_body(APP_JS, "installStore");
+        assert!(
+            install.contains("storeInstallTargets(item)")
+                && install.contains("!elsewhere && targetHost !== storeTargetHost"),
+            "installStore() doit cibler une machine sans l'item, sans changer la machine affichée avant succès"
+        );
+    }
+
+    /// « Config MCP » d'une machine SSH ne doit jamais ouvrir la fiche locale homonyme.
+    #[test]
+    fn boutique_config_mcp_ssh_vise_la_machine_affichee() {
+        let body = fn_body(APP_JS, "storeOpenConf");
+        assert!(
+            body.contains("host === 'local'") && body.contains("s.transport_info.port === port")
+        );
+    }
+
+    /// La version du moteur distant est annoncée au premier contact et affichée.
+    #[test]
+    fn machines_ssh_affichent_la_version_du_moteur() {
+        assert!(fn_body(APP_JS, "renderMachines").contains("sshEngineVerdict(h)"));
+        assert!(fn_body(APP_JS, "load").contains("announceSshEngines()"));
+    }
+
     #[test]
     fn bouton_accueil_barre_titre_ramene_au_dashboard_initial() {
         let html = INDEX_HTML.replace("\r\n", "\n");
@@ -2899,6 +2932,24 @@ mod tests {
         assert!(
             row.contains("${obsClosed}"),
             "le badge doit être rendu dans la ligne"
+        );
+    }
+
+    /// Les adresses MCP d'un agent sont écrites pour la machine où il tourne.
+    #[test]
+    fn swarm_config_mcp_distingue_agent_local_et_distant() {
+        let spec = fn_body(SWARM_JS, "swarmBuildMccMcpSpec");
+        assert!(
+            spec.contains("swarmEngineOn(from)") && spec.contains("blocked("),
+            "un agent distant utilise SON moteur, et un serveur hors d'atteinte est signalé"
+        );
+        assert!(
+            fn_body(SWARM_JS, "swarmEngineOn").contains("st.cli_path"),
+            "la commande du pont est celle de la machine de l'agent, pas bridge_command local"
+        );
+        assert!(
+            fn_body(SWARM_JS, "swarmAgentMcpAddGateway").contains("swarmGatewaySpec()")
+                && fn_body(SWARM_JS, "renderSwarmMcpSection").contains("swarm-mcp-adapt")
         );
     }
 

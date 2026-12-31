@@ -745,20 +745,23 @@ async function swarmAgentMcpWriteEntry(op, key, jsonSpec, hermesSpec, toastMsg) 
   }
 }
 
-async function swarmAgentMcpAddSwarmAgent(key, url, name) {
-  const cleanKey = swarmSanitizeMcpKey(key || name);
-  const cleanUrl = String(url || '').trim();
-  if (!cleanKey || !cleanUrl) {
-    toast('URL MCP de l\u2019agent Swarm introuvable (d\u00e9marrez-le en r\u00e9sident)', 'err', 2800);
+async function swarmAgentMcpAddSwarmAgent(key, instId) {
+  const ag = swarmAgentMcpCandidates().find(a => a.key === key && a.instId === (instId || ''));
+  const spec = ag && ag.spec;
+  if (!spec || spec.reason) {
+    toast((spec && spec.reason) || 'URL MCP de l\u2019agent Swarm introuvable (d\u00e9marrez-le en r\u00e9sident)', 'err', 3500);
     return;
   }
-  await swarmAgentMcpWriteEntry(
-    'upsert',
-    cleanKey,
-    {type: 'http', url: cleanUrl},
-    {url: cleanUrl},
-    `Agent Swarm \u00ab ${name || cleanKey} \u00bb ajout\u00e9 (A2A)`
-  );
+  await swarmAgentMcpWriteEntry('upsert', ag.key, spec.jsonSpec, spec.hermesSpec, `Agent Swarm \u00ab ${ag.name} \u00bb ajout\u00e9 (A2A)`);
+}
+
+/* Réécrit une entrée faite pour cette machine-ci avec l'adresse valable chez l'agent. */
+async function swarmAgentMcpAdapt(key) {
+  const files = (swarmCfgData && swarmCfgData.files) || {};
+  const item = swarmParseMcpEntries(files, swarmActiveCfgRunner()).find(x => x.key === key);
+  const spec = item && item.mismatch && item.mismatch.spec;
+  if (!spec) { toast('Aucune adresse \u00e9quivalente sur la machine de l\u2019agent', 'err', 3000); return; }
+  await swarmAgentMcpWriteEntry('upsert', key, spec.jsonSpec, spec.hermesSpec, `\u00ab ${key} \u00bb adapt\u00e9 \u00e0 ${swarmMachineName(swarmAgentMachine())}`);
 }
 
 async function swarmAgentMcpAddFromMcc(sid) {
@@ -766,8 +769,8 @@ async function swarmAgentMcpAddFromMcc(sid) {
   const s = (typeof byId === 'function' ? byId(sid) : null)
     || swarmMcpCandidates().find(t => t.id === sid);
   const spec = swarmBuildMccMcpSpec(s);
-  if (!spec) {
-    toast('Serveur MCP Control introuvable ou sans endpoint exploitable', 'err', 2600);
+  if (!spec || spec.reason) {
+    toast((spec && spec.reason) || 'Serveur MCP Control introuvable ou sans endpoint exploitable', 'err', 3500);
     return;
   }
   await swarmAgentMcpWriteEntry(
@@ -780,12 +783,13 @@ async function swarmAgentMcpAddFromMcc(sid) {
 }
 
 async function swarmAgentMcpAddGateway() {
-  const gwUrl = swarmGatewayMcpUrl();
+  const spec = swarmGatewaySpec();
+  if (spec.reason) { toast(spec.reason, 'err', 3500); return; }
   await swarmAgentMcpWriteEntry(
     'upsert',
     'mcp-control',
-    {type: 'http', url: gwUrl},
-    {url: gwUrl},
+    spec.jsonSpec,
+    spec.hermesSpec,
     'Passerelle MCP Control ajout\u00e9e'
   );
 }

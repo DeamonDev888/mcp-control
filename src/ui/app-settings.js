@@ -776,6 +776,29 @@ function sshEditCancel(clearFields) {
     sshFillForm({ip: '', user: '', port: null, identity_file: '', auto_install_cli: true});
   }
 }
+/* Verdict de version du moteur MCP Control d'une machine SSH ; null si inconnue. */
+function sshEngineVerdict(h) {
+  const st = h && h.status;
+  if (!st || typeof st.engine_up_to_date !== 'boolean' || !st.cli_version) return null;
+  const ref = st.engine_reference_version || '';
+  return st.engine_up_to_date
+    ? {ok: true, txt: `moteur v${st.cli_version} \u00e0 jour`}
+    : {ok: false, txt: `moteur v${st.cli_version} obsol\u00e8te \u2014 v${ref} disponible`};
+}
+/* Premier contact SSH réussi avec une machine : annonce la version de son moteur.
+   Les machines déjà connues au chargement de la page ne sont pas annoncées. */
+let _sshEngineSeen = null;
+function announceSshEngines() {
+  const hosts = (state && state.settings && state.settings.ssh_hosts) || [];
+  const premier = !_sshEngineSeen;
+  if (premier) _sshEngineSeen = new Set();
+  hosts.forEach(h => {
+    const v = sshEngineVerdict(h);
+    if (!v || _sshEngineSeen.has(h.ip)) return;
+    _sshEngineSeen.add(h.ip);
+    if (!premier) toast(h.ip + ' : ' + v.txt, v.ok ? 'ok' : 'warn', v.ok ? 3500 : 7000);
+  });
+}
 function renderMachines() {
   if (!state) return;
   const hosts = state.settings.ssh_hosts || [];
@@ -799,6 +822,10 @@ function renderMachines() {
       : st.cli_running ? `<span class="tag tag-ok ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) + ' ' : ''}:${esc(String(st.cli_port || 5090))}</span>`
       : st.cli_installed ? `<span class="tag ssh-cli-tag">CLI ${st.cli_version ? 'v' + esc(st.cli_version) : 'pr\u00eat'} (arr\u00eat\u00e9)</span>`
       : '<span class="tag tag-err">CLI absent</span>';
+    const verdict = sshEngineVerdict(h);
+    const engBadge = verdict
+      ? `<span class="tag ${verdict.ok ? 'tag-ok' : 'tag-warn'}" title="${esc(verdict.txt)}">${verdict.ok ? '\u00e0 jour' : 'obsol\u00e8te'}</span>`
+      : (st && st.cli_running) ? '<span class="tag" title="Le moteur distant n\u2019a pas annonc\u00e9 sa version">version inconnue</span>' : '';
     const sysdBadge = (st && st.systemd_active === true) ? '<span class="tag tag-ok">systemd</span>' : '';
     const mcpDupBadge = (st && (st.mcp_proc_count || 0) > 1)
       ? `<span class="tag tag-warn" title="${esc(st.mcp_proc_count)} processus mcp-control en cours">${esc(st.mcp_proc_count)}\u00d7 mcp-control</span>` : '';
@@ -826,7 +853,7 @@ function renderMachines() {
       ? `<button type="button" class="primary" data-act="ssh-update-cli" data-id="${esc(h.ip)}" data-user="${esc(h.user)}" title="Mettre \u00e0 jour le CLI mcp-control sur ${esc(h.ip)}"${dis}>${ic('download')} Mettre &agrave; jour CLI${st.cli_latest_version ? ' (v' + esc(st.cli_latest_version) + ')' : ''}</button>`
       : '';
     return `<div class="machine-row">
-      <div class="l1"><span class="dot ${dotCls}"></span><span class="nm">${esc(hostDisp)}</span><span class="tag http">${esc(h.user)}</span>${osBadge}${cliBadge}${sysdBadge}${mcpDupBadge}${swarmDupBadge}${peerBadge}${latBadge}</div>
+      <div class="l1"><span class="dot ${dotCls}"></span><span class="nm">${esc(hostDisp)}</span><span class="tag http">${esc(h.user)}</span>${osBadge}${cliBadge}${engBadge}${sysdBadge}${mcpDupBadge}${swarmDupBadge}${peerBadge}${latBadge}</div>
       <div class="l2">${parts.join(' &middot; ')}</div>${errBox}
       <div class="macts">
         <button type="button" data-act="ssh-test" data-id="${esc(h.ip)}" data-user="${esc(h.user)}"${dis}>${ic('activity')} Tester</button>
@@ -884,6 +911,8 @@ async function sshTest(ip, user) {
       msg.textContent = `\u2717 ${ip} : ${j.error || '\u00e9chec du test SSH'}`;
     }
     await load();
+    const verdict = j.ok ? sshEngineVerdict(((state && state.settings.ssh_hosts) || []).find(h => h.ip === ip)) : null;
+    if (msg && verdict) msg.textContent += ' \u2014 ' + verdict.txt;
     renderMachines();
   } finally {
     _sshBusyIps.delete(ip);

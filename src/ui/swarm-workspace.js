@@ -114,9 +114,17 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
     ? candidates.filter(c => (String(c.label || '') + ' ' + String(c.id || '') + ' ' + String(c.server_name || '')).toLowerCase().includes(q))
     : candidates;
 
-  const configuredKeys = new Set(configured.map(c => c.key.toLowerCase()));
-  const gwUrl = swarmGatewayMcpUrl();
-  const gwActive = configured.some(c => c.source === 'gateway' || c.key.toLowerCase() === 'mcp-control' || c.url === gwUrl);
+  const gwSpec = swarmGatewaySpec();
+  const gwText = gwSpec.reason || (gwSpec.endpoint + ' \u2014 expose tous les serveurs de ce moteur MCP Control');
+  const gwActive = configured.some(c => c.source === 'gateway');
+  const machine = swarmAgentMachine();
+  const isRemote = machine !== 'local';
+  const machineTag = m => m === 'local'
+    ? '<span class="tag sw-idle" title="Tourne sur ce poste">LOCAL</span>'
+    : `<span class="tag sse" title="Tourne sur la machine distante ${esc(m)}">DISTANT ${esc(m)}</span>`;
+  const viewHtml = `<div class="sw-mcp-view" role="note">${machineTag(machine)} <span>${isRemote
+    ? `Cet agent tourne sur <b>${esc(machine)}</b> : <code>127.0.0.1</code> d&eacute;signe cette machine-l&agrave;, et les adresses ci-dessous sont &eacute;crites pour elle.${gwSpec.reason ? '' : ` Les entr&eacute;es HYBRIDE passent par son moteur : appairez-y le client avec <code>mcp-control auth pair ${esc(gwSpec.endpoint.replace(/\/mcp$/, ''))}</code>.`}`
+    : 'Cet agent tourne sur ce poste : les serveurs distants passent par le pont MCP Control local.'}</span></div>`;
 
   const configuredHtml = configured.length
     ? `<div class="sw-mcp-rows">${configured.map(item => {
@@ -128,6 +136,7 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
                   ? `<span class="tag swarm-res"><span class="dot ${esc(item.mccServer.state || 'DOWN')}"></span> MCP Control</span>`
                   : '<span class="d-meta-pill">Personnalis&eacute;</span>'));
         const ep = item.endpoint || '(non sp&eacute;cifi&eacute;)';
+        const mm = item.mismatch;
         return `<div class="sw-mcp-row">
           <div class="sw-mcp-row-l">
             <div class="sw-mcp-row-info">
@@ -135,10 +144,13 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
               <span class="d-meta-pill">${esc(item.modeTag)}</span>
               ${srcBadge}
               ${item.enabled === false ? '<span class="tag sw-off">d&eacute;sactiv&eacute;</span>' : ''}
+              ${mm ? '<span class="tag tag-warn">adresse d&rsquo;une autre machine</span>' : ''}
             </div>
             <div class="sw-mcp-row-ep" title="${esc(ep)}">${esc(ep)}</div>
+            ${mm ? `<div class="sw-mcp-row-ep">${mm.spec ? '&rarr; ' + esc(mm.spec.endpoint) : esc(mm.reason)}</div>` : ''}
           </div>
           <div class="sw-toolbar">
+            ${mm && mm.spec ? `<button type="button" class="primary" data-act="swarm-mcp-adapt" data-key="${esc(item.key)}" ${isReadOnly ? 'disabled' : ''} title="R\u00e9\u00e9crire cette entr\u00e9e pour ${esc(machine)}">Adapter</button>` : ''}
             <button type="button" class="danger" data-act="swarm-mcp-remove" data-key="${esc(item.key)}" ${isReadOnly ? 'disabled' : ''} title="Retirer ${esc(item.key)} de cet agent">${ic('trash')} Supprimer</button>
           </div>
         </div>`;
@@ -147,22 +159,22 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
 
   const multiInst = ((swarmData && swarmData.instances) || []).length > 1;
   const swarmAgentRowsHtml = swarmAgents.map(ag => {
-    const existing = configured.find(c =>
-      c.key.toLowerCase() === ag.key.toLowerCase()
-      || c.key.toLowerCase() === ag.name.toLowerCase()
-      || c.key.toLowerCase() === ('swarm-' + ag.name.toLowerCase())
-      || (ag.url && c.url && c.url === ag.url)
-    );
+    const names = [ag.key.toLowerCase(), ag.name.toLowerCase(), 'swarm-' + ag.name.toLowerCase()];
+    const existing = configured.find(c => ag.url && c.target === ag.url)
+      // Même nom, mais adresse d'un homonyme (autre instance ou machine) : pas celui-ci.
+      || configured.find(c => names.includes(c.key.toLowerCase())
+        && !swarmAgents.some(o => o !== ag && o.url && o.url === c.target));
     const isAdded = Boolean(existing);
     const removeKey = existing ? existing.key : ag.key;
     const toolsN = ag.toolsCount != null ? `${ag.toolsCount} outils` : '';
-    const ep = ag.url || 'R\u00e9sident OFF \u2014 d\u00e9marrer en r\u00e9sident pour obtenir son URL MCP';
+    const ep = ag.url || ag.reason || 'R\u00e9sident OFF \u2014 d\u00e9marrer en r\u00e9sident pour obtenir son URL MCP';
     return `<div class="sw-mcp-row ${isAdded ? 'is-added' : ''}">
       <div class="sw-mcp-row-l">
         <div class="sw-mcp-row-info">
           <span class="dot ${ag.isUp ? 'UP' : 'DOWN'}"></span>
           <b>${esc(ag.name)}</b>
           <span class="tag sw-a2a">A2A</span>
+          ${machineTag(ag.machine)}
           ${ag.runner ? `<span class="d-meta-pill">${esc(ag.runner)}</span>` : ''}
           ${multiInst && ag.instLabel ? `<span class="d-meta-pill">${esc(ag.instLabel)}</span>` : ''}
           ${toolsN ? `<span class="d-meta-pill">${esc(toolsN)}</span>` : ''}
@@ -174,7 +186,8 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
         ${isAdded
           ? `<button type="button" class="danger" data-act="swarm-mcp-remove" data-key="${esc(removeKey)}" ${isReadOnly ? 'disabled' : ''}>Retirer</button>`
           : (ag.url
-              ? `<button type="button" class="primary" data-act="swarm-mcp-add-agent" data-key="${esc(ag.key)}" data-url="${esc(ag.url)}" data-name="${esc(ag.name)}" ${isReadOnly ? 'disabled' : ''}>+ Ajouter</button>`
+              ? `<button type="button" class="primary" data-act="swarm-mcp-add-agent" data-key="${esc(ag.key)}" data-inst="${esc(ag.instId)}" ${isReadOnly ? 'disabled' : ''}>+ Ajouter</button>`
+              : ag.reason ? `<button type="button" disabled title="${esc(ag.reason)}">Inaccessible</button>`
               : (ag.instId && ag.runner !== 'autoclaw'
                   ? `<button type="button" data-act="swarm-agent-start" data-inst="${esc(ag.instId)}" data-name="${esc(ag.name)}" data-runner="${esc(ag.runner || '')}" title="D\u00e9marrer cet agent en r\u00e9sident pour l\u2019ajouter comme serveur MCP">${ic('play')} D\u00e9marrer</button>`
                   : '<button type="button" disabled>R&eacute;sident OFF</button>'))}
@@ -185,16 +198,9 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
   const mccRowsHtml = filteredCands.map(t => {
     const spec = swarmBuildMccMcpSpec(t);
     if (!spec) return '';
-    const sn = typeof srvName === 'function' ? srvName(t) : '';
-    const agLow = t.swarm_agent ? String(t.swarm_agent).toLowerCase() : '';
-    const existing = configured.find(c =>
-      c.key.toLowerCase() === spec.key.toLowerCase()
-      || (t.id && c.key.toLowerCase() === String(t.id).toLowerCase())
-      || (sn && c.key.toLowerCase() === sn.toLowerCase())
-      || (agLow && c.key.toLowerCase() === agLow)
-      || (t.hybrid_path && c.endpoint.includes(t.hybrid_path))
-    );
-    const isAdded = Boolean(existing) || configuredKeys.has(spec.key.toLowerCase());
+    const existing = configured.find(c => c.mccServer && c.mccServer.id === t.id)
+      || configured.find(c => !c.mccServer && !spec.reason && c.key.toLowerCase() === spec.key.toLowerCase());
+    const isAdded = Boolean(existing);
     const removeKey = existing ? existing.key : spec.key;
     const toolsN = t.tools_count != null ? `${t.tools_count} outils` : '';
     const kindBadge = t.swarm_kind === 'resident'
@@ -206,14 +212,16 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
           <span class="dot ${esc(t.state || 'DOWN')}"></span>
           <b>${esc(t.label || t.id)}</b>
           ${kindBadge}
+          ${machineTag(swarmTargetMachine(t))}
           ${toolsN ? `<span class="d-meta-pill">${esc(toolsN)}</span>` : ''}
           ${isAdded ? '<span class="tag sw-idle">Actif</span>' : ''}
         </div>
-        <div class="sw-mcp-row-ep" title="${esc(spec.endpoint)}">${esc(spec.endpoint)}</div>
+        <div class="sw-mcp-row-ep" title="${esc(spec.reason || spec.endpoint)}">${esc(spec.reason || spec.endpoint)}</div>
       </div>
       <div class="sw-toolbar">
         ${isAdded
           ? `<button type="button" class="danger" data-act="swarm-mcp-remove" data-key="${esc(removeKey)}" ${isReadOnly ? 'disabled' : ''}>Retirer</button>`
+          : spec.reason ? `<button type="button" disabled title="${esc(spec.reason)}">Inaccessible</button>`
           : `<button type="button" class="primary" data-act="swarm-mcp-add-mcc" data-sid="${esc(t.id)}" ${isReadOnly ? 'disabled' : ''}>+ Ajouter</button>`}
       </div>
     </div>`;
@@ -249,7 +257,7 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
           <textarea id="swMcpCustomEnv" placeholder="API_KEY=$MY_KEY"></textarea>
         </div>`
       : `<div class="sw-field">
-          <label for="swMcpCustomUrl"><span>URL MCP HTTP(S)</span></label>
+          <label for="swMcpCustomUrl"><span>URL MCP HTTP(S)</span>${isRemote ? `<span class="sw-lbl-hint">vue depuis ${esc(machine)}</span>` : ''}</label>
           <input id="swMcpCustomUrl" placeholder="ex. http://127.0.0.1:3100/mcp">
         </div>`}
     <div class="sw-toolbar">
@@ -259,6 +267,7 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
   </div>` : '';
 
   return `<div class="sw-mcp-mgr">
+    ${viewHtml}
     <div class="sw-mcp-section">
       <div class="sw-sec-head">
         <h2>Serveurs MCP configur&eacute;s <span class="sw-tab-badge">${esc(String(configured.length))}</span></h2>
@@ -291,15 +300,16 @@ function renderSwarmMcpSection(filesMap, activeRunner, isReadOnly) {
               <span class="dot UP"></span>
               <b>Passerelle MCP Control</b>
               <span class="tag swarm">GATEWAY</span>
-              <span class="d-meta-pill">HTTP</span>
+              ${machineTag(machine)}
+              <span class="d-meta-pill">HYBRIDE</span>
               ${gwActive ? '<span class="tag sw-idle">Actif</span>' : ''}
             </div>
-            <div class="sw-mcp-row-ep" title="${esc(gwUrl)}">${esc(gwUrl)} &mdash; expose tous les serveurs MCP Control</div>
+            <div class="sw-mcp-row-ep" title="${esc(gwText)}">${esc(gwText)}</div>
           </div>
           <div class="sw-toolbar">
             ${gwActive
               ? `<button type="button" class="danger" data-act="swarm-mcp-remove" data-key="mcp-control" ${isReadOnly ? 'disabled' : ''}>Retirer</button>`
-              : `<button type="button" class="primary" data-act="swarm-mcp-add-gw" ${isReadOnly ? 'disabled' : ''}>+ Ajouter Passerelle</button>`}
+              : `<button type="button" class="primary" data-act="swarm-mcp-add-gw" ${isReadOnly || gwSpec.reason ? 'disabled' : ''}>+ Ajouter Passerelle</button>`}
           </div>
         </div>
         ${mccRowsHtml || '<div class="sw-empty">Aucun serveur MCP Control ne correspond &agrave; ce filtre.</div>'}

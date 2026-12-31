@@ -380,6 +380,48 @@ pub fn ssh_bootstrap_opts(
     ssh_bootstrap_opts_locked(state, host_cfg, force_install, force_update)
 }
 
+/// Version de référence des moteurs `mcp-control` : dernière release connue, sinon
+/// la version de ce moteur.
+pub(super) fn engine_reference_version(state: &Arc<AppState>) -> String {
+    lockv(&state.update_latest)
+        .clone()
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// Le moteur distant est-il à jour ? `None` : version inconnue (moteur absent,
+/// arrêté ou muet), donc aucun verdict.
+pub(super) fn engine_up_to_date(
+    status: &crate::types::SshHostStatus,
+    reference: &str,
+) -> Option<bool> {
+    status
+        .cli_version
+        .as_deref()
+        .map(|cur| !version_newer(reference, cur))
+}
+
+/// Journalise le verdict de version après un contact SSH réussi.
+fn log_engine_version(state: &Arc<AppState>, ip: &str, status: &crate::types::SshHostStatus) {
+    let reference = engine_reference_version(state);
+    let Some(ok) = engine_up_to_date(status, &reference) else {
+        return;
+    };
+    let cur = status.cli_version.as_deref().unwrap_or("?");
+    if ok {
+        add_log(
+            state,
+            "info",
+            &format!("[ssh {ip}] moteur MCP Control à jour (v{cur})"),
+        );
+    } else {
+        add_log(
+            state,
+            "warn",
+            &format!("[ssh {ip}] moteur MCP Control obsolète : v{cur}, v{reference} disponible"),
+        );
+    }
+}
+
 fn status_from_env(env: &probe::RemoteEnvInfo, latency_ms: u64) -> crate::types::SshHostStatus {
     crate::types::SshHostStatus {
         os: Some(env.os.clone()),
@@ -466,6 +508,7 @@ pub fn ssh_test_host(state: &Arc<AppState>, host_cfg: &crate::types::SshHost) ->
             }
         ),
     );
+    log_engine_version(state, ip, &status);
     status_json(&status, true, true)
 }
 
@@ -605,6 +648,7 @@ fn ssh_bootstrap_opts_locked(
     let was_running = status.cli_running;
     let prev_port = status.cli_port;
     let mut updated_cli = false;
+    let mut engine_started = false;
     if force_update || (!status.cli_installed && (host_cfg.auto_install_cli || force_install)) {
         add_log(
             state,
@@ -692,6 +736,7 @@ fn ssh_bootstrap_opts_locked(
         if updated_cli && was_running {
             match probe::ssh_restart_cli(&target, &env.os, cli_path, prev_port) {
                 Ok(port) => {
+                    engine_started = true;
                     status.cli_running = true;
                     status.cli_port = Some(port);
                     status.last_error = None;
@@ -717,6 +762,7 @@ fn ssh_bootstrap_opts_locked(
         } else if !status.cli_running {
             match probe::ssh_ensure_cli_running(&target, &env.os, cli_path) {
                 Ok(port) => {
+                    engine_started = true;
                     status.cli_running = true;
                     status.cli_port = Some(port);
                     status.last_error = None;
@@ -739,6 +785,18 @@ fn ssh_bootstrap_opts_locked(
             set_ssh_status(state, ip, status.clone());
         }
     }
+
+    // La version vient du moteur en marche : un moteur que l'on vient de lancer ne
+    // l'avait pas encore annoncée lors de l'inspection initiale.
+    if engine_started {
+        if let Ok(env2) = probe::ssh_inspect_remote(&target, 8) {
+            if env2.cli_version.is_some() {
+                status.cli_version = env2.cli_version;
+                set_ssh_status(state, ip, status.clone());
+            }
+        }
+    }
+    log_engine_version(state, ip, &status);
 
     let cfg_dir_fallback = env.cli_config_dir.clone().or_else(|| {
         status

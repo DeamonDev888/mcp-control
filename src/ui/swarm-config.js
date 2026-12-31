@@ -30,26 +30,72 @@ function swarmSanitizeMcpKey(raw) {
     .replace(/^-+|-+$/g, '') || 'agent';
 }
 
-function swarmResolveAgentMcpUrl(ag, matchedRes, currentInstId) {
-  const sameInst = Boolean(currentInstId && ag && ag._instanceId === currentInstId);
-  const directUrl = String((ag && ag.resident && ag.resident.url) || '').trim();
-  const resUrl = String((matchedRes && matchedRes.url) || '').trim();
-  if (sameInst) {
-    return directUrl || resUrl;
+/* ===== Point de vue de l'agent =====
+   Une adresse MCP est lue par la machine où tourne l'agent, pas par celle qui affiche
+   cette page : `127.0.0.1` et la commande du pont n'y désignent pas la même chose. */
+function swarmAgentMachine() {
+  const inst = ((swarmData && swarmData.instances) || []).find(i => i.id === swarmSelectedInst);
+  return swarmInstMachine(inst);
+}
+const swarmSameMachine = (a, b) => normHostKey(a) === normHostKey(b);
+const swarmMachineName = m => m === 'local' ? 'ce poste' : m;
+function swarmUrlHost(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch (_) { return ''; }
+}
+/* Moteur MCP Control joignable en loopback depuis `machine` ; null s'il n'y tourne pas. */
+function swarmEngineOn(machine) {
+  if (machine === 'local') {
+    return {cmd: (state && state.bridge_command) || 'mcp-control', origin: window.location.origin};
   }
-  const targetScope = ag && ag._instanceId ? swarmInstHostScope(ag._instanceId) : '';
-  const isLoop = h => !h || h === '127.0.0.1' || h === 'localhost' || h === '::1';
-  if (directUrl) {
-    try {
-      const u = new URL(directUrl);
-      if (isLoop(u.hostname.toLowerCase()) && targetScope && !isLoop(targetScope)) {
-        u.hostname = targetScope.includes(':') ? '[' + targetScope + ']' : targetScope;
-        return u.toString();
-      }
-    } catch (_) {}
-    return directUrl;
+  const h = ((state && state.settings && state.settings.ssh_hosts) || []).find(x => swarmSameMachine(x.ip, machine));
+  const st = h && h.status;
+  if (!st || !st.cli_running || !st.cli_path) return null;
+  return {cmd: st.cli_path, origin: 'http://127.0.0.1:' + (st.cli_port || 5090)};
+}
+/* Origine de CE moteur vue du réseau ; '' s'il n'écoute qu'en loopback ou si son IP est inconnue. */
+function swarmLanOrigin() {
+  const bind = String((state && state.settings && state.settings.ui_bind) || '');
+  const wild = bind === '0.0.0.0' || bind === '::';
+  const host = wild ? window.location.hostname : bind;
+  if (!host || isLoopbackHost(host)) return '';
+  return window.location.protocol + '//' + hostForUrl(host.replace(/^\[|\]$/g, '')) + ':' + window.location.port;
+}
+function swarmHttpSpec(url) {
+  return {modeTag: 'HTTP', endpoint: url, jsonSpec: {type: 'http', url}, hermesSpec: {url}};
+}
+function swarmBridgeSpec(cmd, url) {
+  const mk = () => ({command: cmd, args: ['bridge', '--url', url]});
+  return {modeTag: 'HYBRIDE', endpoint: url, jsonSpec: mk(), hermesSpec: mk()};
+}
+/* Machine d'un candidat MCP : 'local' ou l'hôte distant. */
+function swarmTargetMachine(s) {
+  if (s._peer) return s._peer;
+  if (s.transport_info) return hostOf(s);
+  const h = swarmUrlHost(s.url);
+  return (!h || isLoopbackHost(h)) ? 'local' : h;
+}
+function swarmPeerServers(machine) {
+  if (machine === 'local') return [];
+  const peer = ((state && state.peers) || []).find(p => swarmSameMachine(p.ip, machine));
+  return (peer && Array.isArray(peer.servers)) ? peer.servers : [];
+}
+const swarmPeerOwnPort = ps => (ps.transport === 'http' && ps.transport_info
+  && (!ps.transport_info.host || isLoopbackHost(ps.transport_info.host) || ps.transport_info.host === '0.0.0.0'))
+  ? ps.transport_info.port : 0;
+
+/* Accès au résident d'un agent `machine` → `target` ; {reason} si aucun chemin n'existe. */
+function swarmAgentLinkSpec(directUrl, res, target, machine) {
+  const direct = String(directUrl || '').trim();
+  if (direct && (swarmSameMachine(target, machine) || !isLoopbackHost(swarmUrlHost(direct)))) {
+    return swarmHttpSpec(direct);
   }
-  return resUrl;
+  let port = '';
+  try { port = String(new URL(direct).port); } catch (_) {}
+  const live = (res && byId(res.id)) || (port && ((state && state.servers) || []).find(s =>
+    s.transport === 'http' && s.transport_info && swarmSameMachine(hostOf(s), target) && String(s.transport_info.port) === port)) || res;
+  if (live) return swarmBuildMccMcpSpec(live, machine);
+  if (!direct) return null;
+  return {reason: `N\u2019\u00e9coute que sur ${swarmMachineName(target)} \u2014 inaccessible depuis ${swarmMachineName(machine)}`};
 }
 
 function swarmAgentMcpCandidates() {
@@ -57,14 +103,18 @@ function swarmAgentMcpCandidates() {
   const curInstId = swarmSelectedInst || '';
   const out = [];
   const seen = new Set();
+  const machine = swarmAgentMachine();
 
   for (const a of swarmAllAgents()) {
     const nm = String(a.name || '').trim();
     if (!nm) continue;
     const low = nm.toLowerCase();
     if (low === selfName && (!curInstId || a._instanceId === curInstId)) continue;
-    const matchedRes = swarmFindResidentFor(nm, a._instanceId);
-    const url = swarmResolveAgentMcpUrl(a, matchedRes, curInstId);
+    const target = swarmInstMachine(((swarmData && swarmData.instances) || []).find(i => i.id === a._instanceId));
+    // Un homonyme suivi sur une autre machine n'est pas le résident de cet agent.
+    const found = swarmFindResidentFor(nm, a._instanceId);
+    const matchedRes = found && swarmSameMachine(swarmResMachine(found), target) ? found : null;
+    const spec = swarmAgentLinkSpec(a.resident && a.resident.url, matchedRes, target, machine);
     const sameInst = Boolean(curInstId && a._instanceId === curInstId);
     const isUp = Boolean((a.resident && a.resident.url) || (matchedRes && matchedRes.state === 'UP'));
     const dedup = (a._instanceId || '') + '::' + low;
@@ -77,7 +127,10 @@ function swarmAgentMcpCandidates() {
       instId: a._instanceId || '',
       instLabel: a._instanceLabel || a._instanceId || '',
       sameInst,
-      url,
+      machine: target,
+      spec,
+      url: (spec && spec.endpoint) || '',
+      reason: (spec && spec.reason) || '',
       isUp,
       toolsCount: (matchedRes && matchedRes.tools_count != null) ? matchedRes.tools_count : null,
     });
@@ -89,6 +142,8 @@ function swarmAgentMcpCandidates() {
     const low = nm.toLowerCase();
     if (low === selfName) continue;
     if (out.some(x => x.name.toLowerCase() === low)) continue;
+    const target = swarmResMachine(r);
+    const spec = swarmAgentLinkSpec('', r, target, machine);
     out.push({
       name: nm,
       key: swarmSanitizeMcpKey(nm),
@@ -96,7 +151,10 @@ function swarmAgentMcpCandidates() {
       instId: '',
       instLabel: '',
       sameInst: false,
-      url: String(r.url || '').trim(),
+      machine: target,
+      spec,
+      url: (spec && spec.endpoint) || '',
+      reason: (spec && spec.reason) || '',
       isUp: r.state === 'UP',
       toolsCount: r.tools_count != null ? r.tools_count : null,
     });
@@ -120,7 +178,23 @@ function swarmMcpCandidates() {
     const hasUrl = Boolean(s.url || (s.transport === 'http' && s.transport_info && s.transport_info.port));
     return hasHybrid || hasUrl;
   });
+  const machine = swarmAgentMachine();
+  // Agent distant : les serveurs de SON moteur (stdio compris) ne sont pas tous suivis ici.
+  for (const ps of swarmPeerServers(machine)) {
+    if (!ps || !ps.id || ps.enabled === false || ps.swarm_kind === 'instance') continue;
+    if (String(ps.server_name || '').toLowerCase() === 'mcp-control') continue;
+    if ((ps.swarm_agent || '').toLowerCase() === selfName && selfName) continue;
+    const port = swarmPeerOwnPort(ps);
+    if (port && raw.some(s => swarmTargetMachine(s) !== 'local' && swarmSameMachine(swarmTargetMachine(s), machine)
+      && s.transport_info && s.transport_info.port === port)) continue;
+    eligible.push(Object.assign({}, ps, {id: 'peer::' + ps.id, _peerId: ps.id, _peer: machine}));
+  }
+  const reach = new Map(eligible.map(s => {
+    const spec = swarmBuildMccMcpSpec(s, machine);
+    return [s, (!spec || spec.reason ? 2 : 0) + (swarmSameMachine(swarmTargetMachine(s), machine) ? 0 : 1)];
+  }));
   return eligible.slice().sort((a, b) => {
+    if (machine !== 'local' && reach.get(a) !== reach.get(b)) return reach.get(a) - reach.get(b);
     const upA = a.state === 'UP' ? 0 : 1;
     const upB = b.state === 'UP' ? 0 : 1;
     if (upA !== upB) return upA - upB;
@@ -375,33 +449,87 @@ function swarmUpdateHermesMcpSingle(rawYaml, op, key, spec) {
   return swarmUpdateHermesMcpYaml(rawYaml, managed, newBlocks);
 }
 
-function swarmBuildMccMcpSpec(s) {
+/* Entrée MCP à écrire pour qu'un agent de `machine` atteigne le serveur `s` ;
+   {key, reason} si cette machine n'a aucun chemin vers lui. */
+function swarmBuildMccMcpSpec(s, machine) {
   if (!s) return null;
-  const bCmd = (state && state.bridge_command) || 'mcp-control';
-  const hUrl = (typeof hybridUrl === 'function' && hybridUrl(s)) || (s.hybrid_path ? window.location.origin + s.hybrid_path : '');
-  const key = hUrl ? String(s.id || s.label) : (typeof srvName === 'function' ? srvName(s) : String(s.id || s.label || 'serveur'));
-  if (hUrl) {
-    return {
-      key,
-      modeTag: 'HYBRIDE',
-      endpoint: hUrl,
-      jsonSpec: {command: bCmd, args: ['bridge', '--url', hUrl]},
-      hermesSpec: {command: bCmd, args: ['bridge', '--url', hUrl]},
-    };
+  const from = machine || swarmAgentMachine();
+  const at = swarmTargetMachine(s);
+  const name = typeof srvName === 'function' ? srvName(s) : String(s.id || s.label || 'serveur');
+  const url = (s.transport === 'http' && s.transport_info ? srvUrl(s) : '') || s.url || '';
+  const blocked = reason => ({key: name, modeTag: 'INACCESSIBLE', endpoint: '', reason});
+
+  if (from === 'local') {
+    if (s.hybrid_path) {
+      const eng = swarmEngineOn('local');
+      return Object.assign({key: String(s.id || s.label)}, swarmBridgeSpec(eng.cmd, eng.origin + s.hybrid_path));
+    }
+    return url ? Object.assign({key: name}, swarmHttpSpec(url)) : null;
   }
-  const url = (typeof srvUrl === 'function' && s.transport === 'http' && s.transport_info ? srvUrl(s) : '') || s.url || '';
-  if (!url) return null;
-  return {
-    key,
-    modeTag: 'HTTP',
-    endpoint: url,
-    jsonSpec: {type: 'http', url},
-    hermesSpec: {url},
-  };
+
+  if (swarmSameMachine(at, from)) {
+    // Même machine distante : loopback, ou pont de SON moteur (stdio, serveur protégé).
+    const port = s.transport_info && s.transport_info.port;
+    const ps = s._peer ? s : swarmPeerServers(from).find(x => port && swarmPeerOwnPort(x) === port);
+    if (ps && (ps.hybrid_path || ps.transport === 'stdio')) {
+      const eng = swarmEngineOn(from);
+      if (!eng) return blocked(`Passe par le moteur MCP Control de ${from}, arr\u00eat\u00e9 ou inconnu \u2014 d\u00e9marrez-le dans Machines`);
+      const id = ps._peerId || ps.id;
+      return Object.assign({key: s._peer ? name : String(s.id)},
+        swarmBridgeSpec(eng.cmd, eng.origin + (ps.hybrid_path || '/mcp/s/' + id)));
+    }
+    if (!port) return null;
+    const ti = s.transport_info;
+    const host = s._peer && !swarmPeerOwnPort(s) ? ti.host : '127.0.0.1';
+    return Object.assign({key: name}, swarmHttpSpec(srvUrl({transport_info: Object.assign({}, ti, {host})})));
+  }
+
+  // Serveur d'une troisième machine vu directement sur le réseau.
+  if (at !== 'local' && !s.via_ssh && !s.hybrid_path && url) return Object.assign({key: name}, swarmHttpSpec(url));
+  // Sinon, le seul relais possible est CE moteur, s'il écoute sur le réseau.
+  const lan = swarmLanOrigin();
+  const eng = swarmEngineOn(from);
+  if (s.hybrid_path && lan && eng) {
+    return Object.assign({key: String(s.id || s.label)}, swarmBridgeSpec(eng.cmd, lan + s.hybrid_path));
+  }
+  return blocked(`Tourne sur ${swarmMachineName(at)} \u2014 inaccessible depuis ${from}`);
 }
 
-function swarmGatewayMcpUrl() {
-  return window.location.origin + '/mcp';
+/* `/mcp` exige une requête signée : la passerelle passe toujours par le pont. */
+function swarmGatewaySpec() {
+  const machine = swarmAgentMachine();
+  const eng = swarmEngineOn(machine);
+  if (!eng) return {reason: `Moteur MCP Control de ${machine} arr\u00eat\u00e9 ou inconnu \u2014 d\u00e9marrez-le dans Machines`};
+  return swarmBridgeSpec(eng.cmd, eng.origin + '/mcp');
+}
+
+/* URL réellement visée par une entrée configurée (directe ou derrière le pont). */
+function swarmEntryTarget(item) {
+  if (item.url) return item.url;
+  const args = item.args || [];
+  const i = args.indexOf('--url');
+  return i >= 0 && args[i + 1] ? args[i + 1] : '';
+}
+/* Entrée d'un agent distant écrite du point de vue de cette machine-ci :
+   {spec} pour la réécrire, {reason} si elle n'a pas d'équivalent, null si elle convient. */
+function swarmEntryMismatch(item, specs) {
+  const machine = swarmAgentMachine();
+  if (machine === 'local') return null;
+  const eng = swarmEngineOn(machine);
+  const target = swarmEntryTarget(item);
+  const localCmd = Boolean(item.command && item.args.includes('bridge') && state && item.command === state.bridge_command
+    && !(eng && eng.cmd === item.command));
+  const known = specs.some(x => x && x.endpoint && x.endpoint === target);
+  const localUrl = !known && ((state && state.servers) || []).some(s => {
+    if (s.hybrid_path && target === window.location.origin + s.hybrid_path) return true;
+    return s.transport === 'http' && s.transport_info && hostOf(s) === 'local' && target === srvUrl(s);
+  });
+  const localGw = target === window.location.origin + '/mcp' && target !== (eng && eng.origin + '/mcp');
+  if (!localCmd && !localUrl && !localGw) return null;
+  const spec = item.source === 'gateway' ? swarmGatewaySpec()
+    : (item.mccServer ? swarmBuildMccMcpSpec(item.mccServer, machine) : (item.swarmAgent && item.swarmAgent.spec));
+  if (spec && !spec.reason) return {spec};
+  return {reason: (spec && spec.reason) || `Adresse de ce poste, sans \u00e9quivalent sur ${machine}`};
 }
 
 function swarmParseMcpEntries(filesMap, runner) {
@@ -437,12 +565,15 @@ function swarmParseMcpEntries(filesMap, runner) {
 
   const cands = swarmMcpCandidates();
   const swarmAgents = swarmAgentMcpCandidates();
-  const gwUrl = swarmGatewayMcpUrl();
+  const gwUrl = swarmGatewaySpec().endpoint || '';
+  const candSpecs = cands.map(s => swarmBuildMccMcpSpec(s));
+  const allSpecs = candSpecs.concat(swarmAgents.map(a => a.spec));
   return rawList.map(item => {
     const kl = item.key.toLowerCase();
     const argsStr = (item.args || []).join(' ');
     const isBridge = item.command && item.args && item.args.includes('bridge') && argsStr.includes('/mcp/s/');
-    const isGateway = (item.url && item.url === gwUrl) || kl === 'mcp-control';
+    const target = swarmEntryTarget(item);
+    const isGateway = (target && target === gwUrl) || kl === 'mcp-control';
     let swarmAgent = null;
     let mccServer = null;
     if (!isGateway) {
@@ -450,9 +581,11 @@ function swarmParseMcpEntries(filesMap, runner) {
         a.key.toLowerCase() === kl
         || a.name.toLowerCase() === kl
         || ('swarm-' + a.name.toLowerCase()) === kl
-        || (item.url && a.url && item.url === a.url)
+        || (target && a.url && target === a.url)
       ) || null;
-      mccServer = cands.find(s => {
+      // L'adresse désigne le serveur mieux que son nom : des homonymes existent d'une machine à l'autre.
+      const byTarget = candSpecs.findIndex(x => x && x.endpoint && x.endpoint === target);
+      mccServer = (byTarget >= 0 ? cands[byTarget] : null) || cands.find(s => {
         const sn = typeof srvName === 'function' ? srvName(s) : '';
         if (s.id && s.id.toLowerCase() === kl) return true;
         if (sn && sn.toLowerCase() === kl) return true;
@@ -465,7 +598,9 @@ function swarmParseMcpEntries(filesMap, runner) {
     const modeTag = isBridge ? 'HYBRIDE' : (item.command ? 'STDIO' : 'HTTP');
     const endpoint = item.url || (item.command ? [item.command].concat(item.args || []).join(' ') : '');
     const source = isGateway ? 'gateway' : (swarmAgent ? 'swarm' : (mccServer ? 'mcc' : 'custom'));
-    return Object.assign({}, item, {modeTag, endpoint, source, mccServer, swarmAgent});
+    const out = Object.assign({}, item, {modeTag, endpoint, target, source, mccServer, swarmAgent});
+    out.mismatch = swarmEntryMismatch(out, allSpecs);
+    return out;
   });
 }
 

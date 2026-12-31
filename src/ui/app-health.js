@@ -67,6 +67,7 @@ async function load() {
         selectedId = null; detailCache = null; _lastSelectedSrvSig = ''; _detailEtag = null; _detailEtagId = null; _sigOverview = '';
       }
       render();
+      announceSshEngines();
       if (!_storeVersionsFetched) {
         _storeVersionsFetched = true;
         const hasStoreSrv = (state.servers || []).some(s => s.id && s.id.startsWith('store-'));

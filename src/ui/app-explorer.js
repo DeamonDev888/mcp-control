@@ -329,6 +329,8 @@ function groupHeadHtml(key, label, up, total, machine, bodyId) {
     const tipParts = [`Machine distante ${esc(label)}`];
     if (st && st.os) tipParts.push(`${esc(st.os)}${st.arch ? '/' + esc(st.arch) : ''}`);
     if (st && st.cli_running) tipParts.push(`CLI ${st.cli_version ? 'v' + esc(st.cli_version) + ' ' : ''}:${esc(st.cli_port || 5090)}`);
+    const verdict = sshEngineVerdict(hostCfg);
+    if (verdict) tipParts.push(esc(verdict.txt));
     if (st && Number.isFinite(st.latency_ms)) tipParts.push(`${esc(st.latency_ms)} ms`);
     if (st && st.last_error) tipParts.push(`erreur : ${esc(st.last_error)}`);
     tipParts.push('cliquer pour replier/d\u00e9plier');

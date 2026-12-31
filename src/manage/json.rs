@@ -382,10 +382,7 @@ fn annonces_non_suivies(state: &Arc<AppState>) -> usize {
 pub fn state_json(state: &Arc<AppState>) -> Value {
     let managed = managed_ids(state);
     let latest = lockv(&state.update_latest).clone();
-    let cli_target_ver = latest
-        .as_deref()
-        .unwrap_or(env!("CARGO_PKG_VERSION"))
-        .to_string();
+    let cli_target_ver = super::peers::engine_reference_version(state);
     // chaque verrou est pris et relâché isolément pour éviter de maintenir
     // 5 mutex simultanément (réduit la contention et tout risque d'inversion d'ordre).
     let (order, autostart, settings_val) = {
@@ -406,11 +403,8 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
                 "ssh_hosts": settings.ssh_hosts.iter().map(|h| {
                     let mut v = ssh_host_json(h);
                     if let (Value::Object(ref mut o), Some(st)) = (&mut v, get_ssh_status(state, &h.ip)) {
-                        let cli_upd = st.cli_installed
-                            && st
-                                .cli_version
-                                .as_deref()
-                                .is_some_and(|cur| version_newer(&cli_target_ver, cur));
+                        let up_to_date = super::peers::engine_up_to_date(&st, &cli_target_ver);
+                        let cli_upd = st.cli_installed && up_to_date == Some(false);
                         o.insert("status".into(), json!({
                             "os": st.os,
                             "arch": st.arch,
@@ -419,6 +413,8 @@ pub fn state_json(state: &Arc<AppState>) -> Value {
                             "cli_version": st.cli_version,
                             "cli_running": st.cli_running,
                             "cli_port": st.cli_port,
+                            "engine_up_to_date": up_to_date,
+                            "engine_reference_version": cli_target_ver.as_str(),
                             "cli_update_available": cli_upd,
                             "cli_latest_version": if cli_upd { Some(cli_target_ver.as_str()) } else { None },
                             "last_check_ts": st.last_check_ts,
