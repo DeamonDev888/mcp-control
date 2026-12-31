@@ -363,6 +363,46 @@ fn store_tradingview_mcp_release_os_et_versions() {
 }
 
 #[test]
+fn store_x_mcp_release_os() {
+    let item = find_store_item("x-mcp").expect("x-mcp présent dans la boutique");
+    assert_eq!(item.kind, "rust");
+    let spec = find_github_release("x-mcp").expect("spec GitHub Release pour x-mcp");
+    assert_eq!(spec.repo, "DeamonDev888/x-mcp");
+    assert_eq!(item.args, spec.port_args(spec.default_port).as_slice());
+
+    let assets: Vec<Value> = [
+        "x-mcp-windows-x86_64.exe",
+        "x-mcp-linux-x86_64",
+        "x-mcp-macos-aarch64",
+        "x-mcp-macos-x86_64",
+        "SHA256SUMS.txt",
+    ]
+    .iter()
+    .map(|name| {
+        json!({
+            "name": name,
+            "browser_download_url": format!("https://github.com/{}/releases/download/v3.1.1/{name}", spec.repo)
+        })
+    })
+    .collect();
+    let (_, assets) = parse_github_release_json(&json!({ "tag_name": "v3.1.1", "assets": assets }))
+        .expect("release JSON valide");
+    for (os, arch, expected) in [
+        ("windows", "x86_64", "x-mcp-windows-x86_64.exe"),
+        ("linux", "x86_64", "x-mcp-linux-x86_64"),
+        ("macos", "aarch64", "x-mcp-macos-aarch64"),
+        ("macos", "x86_64", "x-mcp-macos-x86_64"),
+    ] {
+        assert_eq!(
+            select_release_asset(spec, os, arch, &assets)
+                .expect(os)
+                .name,
+            expected
+        );
+    }
+}
+
+#[test]
 fn store_mcp_intruder_release_os_et_versions() {
     let it = find_store_item("mcp-intruder").expect("mcp-intruder présent dans la boutique");
     assert_eq!(it.name, "MCP Intruder");
@@ -536,7 +576,7 @@ fn store_hyperliquid_mcp_release_os_et_versions() {
 fn store_versions_tous_les_serveurs_ont_version_et_source() {
     let catalog = store_json();
     let arr = catalog.as_array().expect("store_json tableau");
-    assert_eq!(arr.len(), 94);
+    assert_eq!(arr.len(), 95);
     let versions = store_versions_json();
     for item in all_store_items() {
         assert!(
@@ -871,7 +911,7 @@ fn store_tous_les_serveurs_eligibles_mode_hybride_et_persistants() {
     });
 
     let items: Vec<&StoreItem> = all_store_items().collect();
-    assert_eq!(items.len(), 94, "la boutique doit exposer 94 serveurs");
+    assert_eq!(items.len(), 95, "la boutique doit exposer 95 serveurs");
     let secret_val = "secret-boutique-ne-doit-jamais-fuiter";
     {
         let mut servers = lockv(&state.servers);

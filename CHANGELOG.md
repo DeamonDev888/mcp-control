@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [0.8.87] - 2026-12-31
+
+### Ajouté
+
+- **X MCP (Rust + Obscura)** dans la Boutique (95 serveurs) : binaire natif des releases de
+  DeamonDev888/x-mcp, port 3170, empreinte vérifiée.
+
 ## [0.8.86] - 2026-12-30
 
 ### Corrigé

@@ -532,6 +532,17 @@ pub const STORE: &[StoreItem] = &[
         ],
         version: "0.2.2",
     },
+    StoreItem {
+        id: "x-mcp",
+        name: "X MCP (Rust + Obscura)",
+        desc: "Serveur MCP 100 % Rust pour X (Twitter) : 26 outils (lecture du fil, des profils et des listes, publication, interactions, gestion des listes). Obscura requis, compilé sans moteur de rendu (voir le README) ; la recherche ne fonctionne pas avec Obscura (DeamonDev888/x-mcp)",
+        cat: "Données",
+        kind: "rust",
+        program: "x-mcp",
+        args: &["--port", "3170"],
+        env_vars: &["OBSCURA_PATH", "X_SESSION_FILE", "X_TRANSLATE"],
+        version: "3.1.1",
+    },
 ];
 
 /// Spécification d'un serveur MCP distribué en binaire natif via GitHub Releases.
@@ -563,6 +574,17 @@ impl GitHubReleaseSpec {
 }
 
 pub const STORE_GITHUB_RELEASES: &[GitHubReleaseSpec] = &[
+    GitHubReleaseSpec {
+        id: "x-mcp",
+        repo: "DeamonDev888/x-mcp",
+        bin_name: "x-mcp",
+        asset_prefix: "x-mcp",
+        archive_assets: false,
+        use_bind_flag: false,
+        default_port: 3170,
+        port_end: 3189,
+        mcp_path: "/mcp",
+    },
     GitHubReleaseSpec {
         id: "swarm-control",
         repo: "DeamonDev888/swarm-control",

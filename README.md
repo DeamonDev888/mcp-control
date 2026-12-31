@@ -10,7 +10,7 @@
 
 - **Voir** tous tes serveurs MCP au même endroit (locaux, Docker/Podman, HTTPS ou distants en SSH) : l'app balaie les ports de ta machine et reconnaît **38 frameworks**.
 - **Savoir** tout de suite qui répond, qui est planté, et pour quelle raison (y compris un coffre Obsidian fermé ou un binaire bloqué par l'antivirus).
-- **Agir** : démarrer, arrêter, relancer automatiquement, couper un outil précis, tester un outil en direct, installer ou mettre à jour un serveur depuis la **Boutique (94 serveurs)** — en local ou sur une machine SSH.
+- **Agir** : démarrer, arrêter, relancer automatiquement, couper un outil précis, tester un outil en direct, installer ou mettre à jour un serveur depuis la **Boutique (95 serveurs)** — en local ou sur une machine SSH.
 - **Orchestrer** : onglet **Swarm** natif pour piloter `swarm-control`, ses agents résidents MCP, leurs configurations, les conversations et les runs parallèles multi-runners.
 - **Déléguer** : l'app est elle-même un serveur MCP signé Ed25519. Un assistant qui s'y connecte peut lister, relancer, installer et appeler les outils de tes serveurs (avec confirmation humaine).
 
@@ -327,7 +327,7 @@ cargo deny check
 |---|---|
 | `src/lib.rs` | serveur HTTP local (interface, `/api/*`, `/mcp`, `/mcp/s/<id>`), contrôle d'accès, boucle de surveillance |
 | `src/probe/` | sondage des serveurs (HTTP/HTTPS, stdio, SSH, Docker) et lancement des process |
-| `src/manage/` | actions, configuration, scans, pairs et SSH, boutique (94 serveurs), Obsidian natif, import, mise à jour |
+| `src/manage/` | actions, configuration, scans, pairs et SSH, boutique (95 serveurs), Obsidian natif, import, mise à jour |
 | `src/swarm/` | détection Swarm Control (`0.2.x` et suivantes), RPC, tâches asynchrones, bridge HTTP, actions `swarm_*` et 13 logos animés |
 | `src/auth/` | signatures Ed25519 (RFC 9421), TLS 1.3, trousseau, sessions scellées, confirmations humaines, anti-force brute |
 | `src/runtime.rs` | autoboot, délais de relance, historique des crashs |
