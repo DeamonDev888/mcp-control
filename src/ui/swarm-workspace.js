@@ -586,7 +586,7 @@ function renderSwarmAgentWorkspace(opts) {
         <div class="sw-lbl-hint">${esc(runnerDesc)}</div>
         ${sameNameRunners.length > 1 ? `<div class="sw-preset-row"><span>Profils disponibles :</span>${sameNameRunners.map(a => `<button type="button" class="sw-preset-chip ${a.runner === activeRunner ? 'is-sel' : ''}" data-act="swarm-inspect-agent" data-inst="${esc(a._instanceId)}" data-name="${esc(a.name)}" data-runner="${esc(a.runner || '')}">${esc(a.runner || '?')}</button>`).join('')}</div>` : ''}
         <div class="sw-toolbar">
-          <button type="button" data-act="swarm-clone-harness" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}" ${(!instId || isGlobalRo) ? 'disabled' : ''}>Dupliquer vers un autre harnais&hellip;</button>
+          <button type="button" data-act="swarm-change-harness" data-inst="${esc(instId)}" data-name="${esc(agName)}" data-runner="${esc(activeRunner)}" ${(!instId || isGlobalRo) ? 'disabled' : ''}>Changer de harnais&hellip;</button>
           ${['hermes', 'antigravity', 'claude', 'autoclaw', 'opencode', 'grokbot'].includes(activeRunner) ? `<button type="button" data-act="swarm-open-harness" data-harness="${esc(activeRunner)}">${ic('lock')} Comptes &amp; MAJ (${esc(activeRunner)})</button>` : ''}
         </div>
       </div>

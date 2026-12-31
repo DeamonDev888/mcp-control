@@ -369,7 +369,8 @@ function swarmParseHermesMcpServers(rawYaml) {
       continue;
     }
     if (!cur) continue;
-    if (indent === 4) {
+    // YAML admet une liste au même retrait que sa clé : `args:` puis `- x` sur 4 espaces.
+    if (indent === 4 && !(inArgsList && t.startsWith('- '))) {
       inArgsList = false;
       inEnvMap = false;
       const idx = t.indexOf(':');

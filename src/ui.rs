@@ -2937,6 +2937,25 @@ mod tests {
 
     /// Les adresses MCP d'un agent sont écrites pour la machine où il tourne.
     #[test]
+    fn swarm_changer_de_harnais_verifie_avant_de_supprimer() {
+        let f = fn_body(SWARM_JS, "swarmAgentChangeHarness");
+        let pos = |n: &str| f.find(n).unwrap_or_else(|| panic!("`{n}` attendu"));
+        let create = pos("swarm_create_agent");
+        let check = pos("copied.trim() !== prompt.trim()");
+        let carry = pos("swarmHarnessCarry(");
+        let delete = pos("swarm_delete_agent");
+        assert!(create < check && check < carry && carry < delete);
+        assert!(delete < pos("swarm_set_agent_class") && delete < pos("swarm_agent_start"));
+        assert!(f.contains("Garder les deux"));
+        assert!(!SWARM_JS.contains("swarmAgentCloneHarness"));
+        // `args:` suivi de `- x` au même retrait : la forme que l'UI écrit elle-même.
+        assert!(fn_body(SWARM_JS, "swarmParseHermesMcpServers")
+            .contains("indent === 4 && !(inArgsList && t.startsWith('- '))"));
+        // Aucun secret masqué ne doit être recopié comme une vraie valeur.
+        assert!(fn_body(SWARM_JS, "swarmHarnessMcp").contains("includes('***')"));
+    }
+
+    #[test]
     fn swarm_config_mcp_distingue_agent_local_et_distant() {
         let spec = fn_body(SWARM_JS, "swarmBuildMccMcpSpec");
         assert!(
@@ -2992,7 +3011,7 @@ mod tests {
             "swTokMax",
             "swCompEnabled",
             "swQuickModel",
-            "swarm-clone-harness",
+            "swarm-change-harness",
             "renderSwarmMcpSection",
         ] {
             assert!(

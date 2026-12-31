@@ -836,52 +836,196 @@ async function swarmAgentMcpRemove(key) {
   await swarmAgentMcpWriteEntry('remove', key, null, null, `Serveur MCP \u00ab ${key} \u00bb retir\u00e9`);
 }
 
-async function swarmAgentCloneHarness(instId, name, curRunner) {
-  const effInst = instId || swarmSelectedInst;
-  if (!effInst || !name) { toast('Instance ou agent manquant', 'err', 2400); return; }
-  const targetRunner = SWARM_NATIVE_RUNNERS.find(r => r !== curRunner) || 'claude';
+/* Pourquoi le harnais refuserait ce nom d'agent ; '' si le nom convient. */
+function swarmHarnessNameIssue(name, runner) {
+  if (runner === 'hermes' && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) return 'exige un nom en minuscules';
+  if (runner === 'autoclaw' && !/^[A-Za-z0-9_-]{2,40}$/.test(name)) return 'exige un nom de 2 \u00e0 40 caract\u00e8res';
+  return '';
+}
+
+function swarmHarnessFile(files, name) {
+  const raw = files && files[name];
+  return typeof raw === 'string' && raw !== 'MISSING' ? raw : '';
+}
+
+/* Entr\u00e9es MCP d'un profil : {servers, lost}. Une entr\u00e9e dont un secret est masqu\u00e9 n'est pas recopiable. */
+function swarmHarnessMcp(files, runner) {
+  const servers = {};
+  const lost = [];
+  if (runner === 'hermes') {
+    for (const e of swarmParseHermesMcpServers(swarmHarnessFile(files, 'settings.json'))) {
+      if (!e.enabled || JSON.stringify(e).includes('***') || (!e.url && !e.command)) { lost.push(e.key); continue; }
+      const spec = e.command ? {command: e.command, args: e.args} : {type: 'http', url: e.url};
+      if (Object.keys(e.env || {}).length) spec.env = e.env;
+      servers[e.key] = spec;
+    }
+    return {servers, lost};
+  }
+  const raw = swarmHarnessFile(files, '.mcp.json');
+  if (!raw) return {servers, lost};
+  let doc = null;
+  try { doc = JSON.parse(raw); } catch (_) { return {servers, lost: ['.mcp.json illisible']}; }
+  for (const [key, spec] of Object.entries((doc && doc.mcpServers) || {})) {
+    if (!spec || typeof spec !== 'object' || JSON.stringify(spec).includes('***')) lost.push(key);
+    else servers[key] = spec;
+  }
+  return {servers, lost};
+}
+
+/* Recopie serveurs MCP et planification sur le nouveau profil ; rend ce qui n'a pas pu suivre. */
+async function swarmHarnessCarry(base, from, oldFiles, to, newFiles) {
+  const lost = [];
+  const put = async (file, content) => {
+    const r = await postAction(Object.assign({action: 'swarm_update_config', runner: to, file, content}, base), {quiet: true});
+    return Boolean(r && r.ok);
+  };
+  const mcp = swarmHarnessMcp(oldFiles, from);
+  const names = Object.keys(mcp.servers);
+  const lostMcp = mcp.lost.slice();
+  let schedule = null;
+  if (from !== 'hermes') {
+    try { schedule = JSON.parse(swarmHarnessFile(oldFiles, 'settings.json') || '{}').schedule || null; } catch (_) {}
+  }
+  const settings = swarmHarnessFile(newFiles, 'settings.json');
+  const masked = settings.includes('***');
+
+  if (to === 'hermes') {
+    let yaml = settings;
+    let carried = 0;
+    for (const key of names) {
+      const spec = mcp.servers[key];
+      if (masked || !settings || (spec.headers && Object.keys(spec.headers).length)) { lostMcp.push(key); continue; }
+      yaml = swarmUpdateHermesMcpSingle(yaml, 'upsert', key, spec);
+      carried++;
+    }
+    if (carried && !(await put('settings.json', yaml))) lostMcp.push(...names.filter(k => !lostMcp.includes(k)));
+    if (schedule) lost.push('la t\u00e2che planifi\u00e9e');
+  } else if (to === 'antigravity' || to === 'autoclaw') {
+    lostMcp.push(...names);
+  } else if (names.length) {
+    const doc = {mcpServers: Object.assign({}, mcp.servers)};
+    if (!(await put('.mcp.json', JSON.stringify(doc, null, 2)))) lostMcp.push(...names);
+  }
+
+  if (to !== 'hermes') {
+    // R\u00e9\u00e9crire un settings.json aux secrets masqu\u00e9s les remplacerait par \u00ab *** \u00bb.
+    let doc = null;
+    if (!masked) { try { doc = JSON.parse(settings); } catch (_) {} }
+    const canSchedule = to !== 'autoclaw';
+    const enable = to === 'claude' && names.length > 0;
+    let ok = false;
+    if (doc && typeof doc === 'object' && ((schedule && canSchedule) || enable)) {
+      if (schedule && canSchedule) doc.schedule = schedule;
+      if (enable) doc.enabledMcpjsonServers = names;
+      ok = await put('settings.json', JSON.stringify(doc, null, 2));
+    }
+    if (schedule && !(ok && canSchedule)) lost.push('la t\u00e2che planifi\u00e9e');
+  }
+  if (lostMcp.length) lost.unshift(`serveurs MCP : ${lostMcp.join(', ')}`);
+  return lost;
+}
+
+/* Change le harnais d'un agent : le nouveau profil est cr\u00e9\u00e9 et v\u00e9rifi\u00e9 AVANT que l'ancien soit supprim\u00e9. */
+async function swarmAgentChangeHarness(instId, name, curRunner) {
+  const inst = instId || swarmSelectedInst;
+  if (!inst || !name || !curRunner) { toast('Instance ou agent manquant', 'err', 2400); return; }
+  if (!(await swarmConfirmDiscardCfg())) return;
+  swarmCfgDirty = false;
+  swarmPromptDirty = false;
+  swarmSkillDirty = false;
+  const profiles = swarmAllAgents().filter(a => a._instanceId === inst && (a.name || '').toLowerCase() === name.toLowerCase());
+  const agent = profiles.find(a => a.runner === curRunner) || {};
+  if (agent.running) { toast(`\u00ab ${name} \u00bb travaille : attends la fin de son tour`, 'err', 3200); return; }
+  const free = SWARM_NATIVE_RUNNERS.filter(r => r !== curRunner && !profiles.some(a => a.runner === r));
+  if (!free.length) { toast(`\u00ab ${name} \u00bb a d\u00e9j\u00e0 un profil sur chaque harnais`, 'err', 3200); return; }
+
   const res = await askConfirm({
-    title: `Dupliquer \u00ab ${name} \u00bb vers un autre harnais`,
-    msg: `Cr\u00e9e une copie du prompt de cet agent sur un autre harnais natif.`,
+    title: `Changer le harnais de \u00ab ${name} \u00bb`,
+    msg: `L'agent garde son nom et quitte ${SWARM_RUNNER_META[curRunner] || curRunner}. Prompt, skill, serveurs MCP et t\u00e2che planifi\u00e9e sont repris quand le nouveau harnais les accepte.`,
+    detail: curRunner === 'hermes'
+      ? 'Le profil Hermes sera supprim\u00e9 en entier : m\u00e9moire, sessions, skills et cl\u00e9s du profil compris. La conversation repart de z\u00e9ro.'
+      : 'Le profil actuel sera supprim\u00e9. La conversation, les variables ENV et le compte de l\'agent ne sont pas repris.',
     inputs: [
-      {id: 'runner', label: 'Harnais cible (claude | hermes | antigravity | autoclaw)', value: targetRunner},
-      {id: 'newName', label: 'Nom du nouvel agent', value: targetRunner === 'hermes' ? `${name.toLowerCase()}_${targetRunner}` : `${name}_${targetRunner}`},
+      {id: 'runner', type: 'select', label: 'Nouveau harnais', value: free.find(r => !swarmHarnessNameIssue(name, r)) || free[0],
+        options: free.map(r => {
+          const issue = swarmHarnessNameIssue(name, r);
+          return {value: r, label: (SWARM_RUNNER_META[r] || r) + (issue ? ` \u2014 ${issue}` : '')};
+        })},
+      {id: 'model', label: 'Mod\u00e8le (vide = d\u00e9faut du harnais)', value: ''},
     ],
-    okLabel: 'Dupliquer',
+    okLabel: 'Changer',
+    danger: true,
   });
   if (!res || typeof res !== 'object') return;
-  const rTarget = (res.runner || '').trim().toLowerCase();
-  const newName = (res.newName || '').trim();
-  if (!SWARM_NATIVE_RUNNERS.includes(rTarget)) {
-    toast('Harnais cible invalide (claude, hermes, antigravity ou autoclaw)', 'err', 3000);
-    return;
-  }
-  if (!newName) { toast('Nom du nouvel agent requis', 'err', 2400); return; }
-  if (rTarget === 'hermes' && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(newName)) {
-    toast('Hermes exige un identifiant en minuscules [a-z0-9_-]', 'err', 3200);
-    return;
-  }
-  if (rTarget === 'autoclaw' && !/^[A-Za-z0-9_-]{2,40}$/.test(newName)) {
-    toast('Zcode exige un identifiant de 2 \u00e0 40 caract\u00e8res [A-Za-z0-9_-]', 'err', 3200);
-    return;
-  }
-  const filesMap = (swarmCfgData && swarmCfgData.files) || {};
-  const prompt = String(filesMap['prompt.md'] || filesMap['SOUL.md'] || '').trim() || `Agent ${newName}`;
-  const model = swarmExtractAgentModel(filesMap, curRunner || 'claude', null, null).model;
-  const payload = {
-    action: 'swarm_create_agent',
-    instance_id: effInst,
-    name: newName,
-    runner: rTarget,
-    prompt,
-    resident: false,
-  };
-  if (model && rTarget === curRunner) payload.model = model;
-  const j = await postAction(payload);
-  if (j && j.ok) {
-    toast(`Agent \u00ab ${newName} \u00bb cr\u00e9\u00e9 sur ${rTarget}`, 'ok', 2800);
+  const to = res.runner;
+  if (!free.includes(to)) return;
+  const issue = swarmHarnessNameIssue(name, to);
+  if (issue) { toast(`${SWARM_RUNNER_META[to] || to} ${issue}`, 'err', 3200); return; }
+
+  const base = {instance_id: inst, name};
+  const refresh = async runner => {
+    await load();
     await swarmRefresh(false);
-    await swarmInspectAgent(effInst, newName, rTarget);
+    await swarmInspectAgent(inst, name, runner);
+  };
+  const old = await postAction(Object.assign({action: 'swarm_get_configs', runner: curRunner}, base));
+  if (!old || !old.ok) return;
+  const oldFiles = (old.data && old.data.files) || {};
+  const prompt = swarmHarnessFile(oldFiles, 'prompt.md') || swarmHarnessFile(oldFiles, 'SOUL.md');
+  if (!prompt.trim()) { toast('Prompt de l\'agent illisible : harnais inchang\u00e9', 'err', 3200); return; }
+
+  const create = Object.assign({action: 'swarm_create_agent', runner: to, prompt, resident: false}, base);
+  const skill = swarmHarnessFile(oldFiles, 'skill.md');
+  if (skill.trim()) create.skill = skill;
+  if (res.model) create.model = res.model;
+  const made = await postAction(create);
+  if (!made || !made.ok) return;
+
+  const fresh = await postAction(Object.assign({action: 'swarm_get_configs', runner: to}, base));
+  const newFiles = (fresh && fresh.ok && fresh.data && fresh.data.files) || {};
+  const copied = swarmHarnessFile(newFiles, 'prompt.md') || swarmHarnessFile(newFiles, 'SOUL.md');
+  if (copied.trim() !== prompt.trim()) {
+    toast(`Prompt non retrouv\u00e9 sur ${to} : l'ancien profil ${curRunner} est conserv\u00e9`, 'err', 5000);
+    await refresh(curRunner);
+    return;
   }
+  const lost = await swarmHarnessCarry(base, curRunner, oldFiles, to, newFiles);
+  if (made.data && made.data.skillError) lost.push('skill.md');
+  if (lost.length) {
+    const go = await askConfirm({
+      title: 'Tout n\'a pas pu \u00eatre repris',
+      msg: `Le profil ${to} est pr\u00eat, sans : ${lost.join(' ; ')}.`,
+      detail: `Supprimer quand m\u00eame l'ancien profil ${curRunner} ? Sinon, les deux profils restent.`,
+      okLabel: 'Supprimer l\'ancien',
+      cancelLabel: 'Garder les deux',
+      danger: true,
+    });
+    if (!go) { await refresh(to); return; }
+  }
+
+  const del = await postAction(Object.assign({action: 'swarm_delete_agent', runner: curRunner}, base));
+  const delErrors = (del && del.data && del.data.errors) || [];
+  if (!del || !del.ok || delErrors.length) {
+    toast(`Profil ${to} cr\u00e9\u00e9, mais l'ancien profil ${curRunner} n'a pas \u00e9t\u00e9 enti\u00e8rement supprim\u00e9`, 'err', 6000);
+    await refresh(to);
+    return;
+  }
+  // La suppression efface la classe m\u00e9moris\u00e9e sous ce nom : la reposer sur le nouveau profil.
+  if (agent.class) {
+    await postAction({action: 'swarm_set_agent_class', agent: name, class: agent.class, instance_id: inst, runner: to}, {quiet: true});
+  }
+  let note = '';
+  if (agent.resident) {
+    if (to === 'autoclaw') {
+      note = ' Il n\'est plus r\u00e9sident : Zcode travaille dans sa fen\u00eatre.';
+    } else {
+      const st = await postAction(Object.assign({action: 'swarm_agent_start', runner: to, follow: true}, base));
+      const url = st && st.ok && st.data && st.data.url;
+      if (!st || !st.ok) note = ' Son red\u00e9marrage en r\u00e9sident a \u00e9chou\u00e9.';
+      else if (url && agent.resident.url && url !== agent.resident.url) note = ` Nouvelle adresse MCP : ${url}`;
+    }
+  }
+  toast(`\u00ab ${name} \u00bb tourne maintenant sur ${SWARM_RUNNER_META[to] || to}.${note}`, 'ok', note ? 7000 : 3200);
+  await refresh(to);
 }
 
