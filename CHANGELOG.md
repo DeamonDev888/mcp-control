@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+## [0.8.89] - 2026-12-31
+
+### Ajouté
+
+- **Machines** : à la connexion SSH, le moteur MCP Control distant est comparé à la dernière version
+  connue. Le verdict (à jour, obsolète) est annoncé au premier contact, puis affiché dans Machines,
+  l'explorateur et le journal.
+
+### Corrigé
+
+- **Swarm** : la configuration MCP d'un agent est écrite pour la machine où il tourne. Un agent distant
+  reçoit des adresses et une commande de pont valables chez lui, les serveurs de son propre moteur sont
+  proposés, ceux qu'il ne peut pas joindre sont signalés, et une ancienne entrée peut être adaptée.
+- **Swarm** : la passerelle MCP Control est ajoutée par le pont signé ; en HTTP direct, elle répondait 401.
+- **Boutique** : un serveur déjà installé sur une machine peut être installé sur une autre
+  (bouton « Autre machine »). Sa carte ne proposait plus aucune installation, même vers un hôte SSH.
+- **Boutique** : « Config MCP » sur une machine SSH n'ouvre plus la fiche du serveur local du même nom.
+- **Machines** : la version d'un moteur distant démarré par la connexion SSH est maintenant lue.
+- Fiche **X MCP** de la Boutique à jour avec x-mcp 3.4.1 : 37 outils, recherche disponible, réveil
+  d'un agent par les mentions (`X_WATCH_URL`, `X_WATCH_ALLOW`).
+
 ## [0.8.88] - 2026-12-31
 
 ### Ajouté
